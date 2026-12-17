@@ -31,6 +31,9 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | D6 | **편의 기능 4묶음을 로드맵에 넣는다.** 편집 편의(분할 / 트림 / 리플, 키 시간 스케일, 폴더, Solo / Lock, 검색), Motion Trail + 가이드, Takes + 컷 썸네일, 검증 패널 + 영상 렌더 | 2026-12-17 |
 | D7 | **수직 슬라이스 먼저.** 런타임 코어 직후 UI 없이 데모 컷씬을 코드 빌더로 만들어 데이터 모델과 확장 API를 검증한 뒤 타임라인 UI를 만든다 | 2026-12-17 |
 | D8 | **독립된 공개 저장소** `godot-sequencer` (GitHub public)에서 개발한다. 특정 게임 프로젝트와 무관하다. "게임 프로젝트가 플러그인을 쓰는 모습"은 저장소 안의 `demo/`가 맡는다 | 2026-12-17 |
+| D9 | **라이선스 MIT** (`LICENSE`) | 2026-12-17 |
+| D10 | **지원 최소 버전 Godot 4.5.** 개발은 4.7 기준, 단위 시험과 문법 검사는 4.5 에서도 돌린다. 4.6 / 4.7 에서 생긴 API 는 쓰지 않는다 | 2026-12-17 |
+| D11 | **트랙 데이터와 동작 분리.** 시퀀스 파일은 플러그인 스크립트만 참조한다. 프로젝트 트랙은 `CineTrack` 데이터(`type` 이름)로 저장하고 동작은 등록한 `CineTrackHandler`가 맡는다. 핸들러가 없어도 시퀀스가 열리고 데이터가 보존된다 (RUNTIME 3.1, 6) | 2026-12-17 |
 
 ## 저장소 구성
 
@@ -38,7 +41,8 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 godot-sequencer/
   README.md                      영어. 저장소 소개
   docs/                          계획 문서 (한국어)
-  project.godot                  플러그인 개발 / 시험용 Godot 프로젝트 (0단계에서 추가)
+  LICENSE                        MIT
+  project.godot                  플러그인 개발 / 시험용 Godot 프로젝트
   addons/
     cine_sequencer/              코어. runtime/ 는 게임에 들어간다, editor/ 는 에디터 전용
     cine_tools/                  개발 전용 (D4). cine_sequencer 에만 의존. export 에서 통째로 제외
@@ -57,17 +61,20 @@ godot-sequencer/
 - 파일을 추가 / 수정하면 그 폴더의 `README.md`를 갱신한다.
 - 스크립트 문법 검사: `<godot console exe> --headless --path . --check-only -s res://<file>.gd` (`class_name` 추가
   후에는 `--headless --path . --import` 한 번).
+- 단위 시험: `<godot console exe> --headless --path . -s res://tests/run_tests.gd [-- <이름 필터>]`. 4.7 과 4.5
+  (D10) 둘 다 통과해야 한다. 시험 시퀀스 / 씬 재생성: `-s res://tests/build_test_sequences.gd`. 자세한 것은
+  `tests/README.md`.
+- 이 PC 의 엔진: `C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe`,
+  `C:\Godot_v4.5-stable_win64.exe\Godot_v4.5-stable_win64_console.exe`.
 - `addons/cine_sequencer/editor/`와 `addons/cine_tools/`의 스크립트에는 `class_name`을 쓰지 않는다 (RUNTIME 9).
 - 공개 저장소다. 특정 게임의 고유 내용(이름, 스토리, 소스 경로)을 코드나 문서에 넣지 않는다.
 - 커밋과 push 는 사용자가 요청할 때만.
 - 단계마다 "완료 기준"을 실제로 확인하고 체크한다. 확인 못 한 것은 체크하지 않고 이유를 진행 기록에 적는다.
-- 설계를 바꾸면 해당 설계 문서를 고치고, 진행 기록에 "무엇을 왜 바꿨는지" 한 줄 남긴다. 사용자 결정(D1 ~ D8)을
+- 설계를 바꾸면 해당 설계 문서를 고치고, 진행 기록에 "무엇을 왜 바꿨는지" 한 줄 남긴다. 사용자 결정(D1 ~ D11)을
   뒤집어야 하면 먼저 사용자에게 묻는다.
 
 ## 열린 질문 (진행 중 사용자에게 확인)
 
-- 라이선스. 공개 저장소지만 아직 라이선스 파일이 없다 (없으면 타인은 사용 권한이 없다).
-- 지원할 Godot 최소 버전.
 - 단축키를 UE와 얼마나 맞출지 (EDITOR 13의 표가 초안).
 - 오디오를 시퀀서에서 어디까지 다룰지. 지금 계획은 Audio 트랙을 8단계로 미룸.
 - 배포 형태: 저장소에서 `addons/` 복사, 릴리스 zip, Godot Asset Library 등록 중 무엇을 지원할지.
@@ -80,3 +87,31 @@ godot-sequencer/
   from current, Gate 마커, 이징 프리셋 키, 믹서형 트랙 API, 비결정 요소 정책, 골든 테스트, Pilot 우선.
 - 2026-12-17: 저장소를 특정 게임과 무관한 범용 플러그인 계획으로 정리. 게임 전용 문서 삭제, 로드맵의 컷씬 이전
   단계를 `demo/` 기반 수직 슬라이스로 교체.
+- 2026-12-17: 결정 D9 (MIT), D10 (Godot 4.5 이상), D11 (트랙 데이터 / 동작 분리) 확정.
+- 2026-12-17, 0단계: 저장소 뼈대 (`addons/cine_sequencer/`, `addons/cine_tools/`, `project.godot`, `tests/`, `demo/`,
+  `LICENSE`). 결과:
+  - 됨: export. 필터(RUNTIME 9)로 Windows 릴리스 export, 빌드에서 재생 / skip, pck 에 `editor/`, `cine_tools/` 없음.
+  - 됨: `--fixed-fps 30` 결정성. 두 번 실행한 프레임 덤프가 동일 (TOOLS 3.2).
+  - 됨 (headless 에디터 시험, 임시 프로브 플러그인으로 확인 후 삭제): 미리보기 상태 복구. 미리보기가 바꾼 값은 씬
+    저장 때 복구되어 파일에 안 남고 저장 뒤 재적용. owner 없는 `_CinePreview`, 스포너블, 락 카메라는 저장되지 않음.
+    씬 Undo 히스토리에 안 쌓임 (EDITOR 8).
+  - 됨: Undo 분리. 외부 `.tres` 편집은 GLOBAL 히스토리(id 0), 씬은 씬 히스토리로 분리 (EDITOR 7).
+  - 안 됨 -> 설계 변경: 알 수 없는 스크립트의 서브리소스가 든 `.tres`는 로드 자체가 실패한다. `_extra` 보존안은
+    불가. 대안으로 트랙 데이터 / 동작 분리(D11)를 채택하고 구현, 시험으로 확인 (RUNTIME 3.1).
+  - 됨: `@tool` 아닌 스크립트. `RefCounted` 래퍼를 `new()`로 만들면 에디터에서 동작, 씬 노드에 붙은 비 tool
+    스크립트는 placeholder 라 메서드 호출 실패. 어댑터 factory 패턴을 RUNTIME 6.2 에 기록. 데모 시연은 3단계.
+  - 사용자 확인 대기 (GUI 필요, 코드는 준비됨: `editor/panel.gd`, `editor/viewport_lock.gd`): 하단 패널 열림,
+    Pilot, Lock A / B / C / D, 락 중 기즈모 / 피킹, 대역 선택 후 기즈모 이동, Ctrl+Z 가 고르는 히스토리. 확인 절차는
+    `addons/cine_sequencer/README.md`의 "Stage 0 editor checks".
+  - 알려진 문제: Godot 4.5 에서 `--import`(에디터 시작)가 종료 시점에 segfault (exit 139). 가져오기와 클래스 등록은
+    끝난 뒤이고, 같은 프로젝트에서 시험 / 실행은 4.5 에서도 정상. 플러그인을 켜거나 main_scene 이 있으면 재현,
+    런타임 스크립트만 있을 때는 없음. 4.7 에서는 없음. 원인 미확인.
+- 2026-12-17, 1단계: 런타임 코어 구현 (`addons/cine_sequencer/runtime/`). 데이터 모델, 키 보간 4종 + 이징 기본 세트,
+  `CineRegistry`(트랙 핸들러 / 어댑터 / 이징 / 샘플러 / 시간 소스), 믹서형 평가기, 기본 트랙(Property, Transform,
+  Visibility, Spawn, Attach, Event, Time, Reference), `CineCamera` + Camera Cut(컷 블렌드, 게임 카메라 블렌드 인 /
+  아웃), `CinePlayer`, `CineBuilder`. 단위 시험 40개 / 1344 검사가 4.7, 4.5 모두 통과 (seek == 재생 일관성 포함).
+  빌더로 만든 시험 시퀀스(상자 2 + 카메라 2 + 이벤트 + 게이트)가 시험 씬과 export 빌드에서 재생 / seek / skip.
+  구현하며 정한 것: 키 시간은 구간 로컬 시간, 수치 아닌 키는 `CineSection.items`, 구간별 설정은 `params`,
+  `finished`는 끝 / skip / stop / abort 모두에서 한 번 방출 (`was_skipped`, `was_aborted`로 구분), seek 로 연 세션은
+  `play()`가 이어서 쓴다, 시간은 시퀀스 끝을 넘지 않게 자른다, 스포너블은 기본으로 끝날 때 해제 (Spawn 트랙
+  completion KEEP 이면 유지).

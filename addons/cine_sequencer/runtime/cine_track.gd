@@ -1,0 +1,225 @@
+@tool
+class_name CineTrack
+extends Resource
+## A track: sections plus the behaviour that turns "the sections active at time t" into changes on
+## its target (a bound node, an adapter object, or nothing for master tracks).
+##
+## Built-in tracks are subclasses inside the plugin. Project tracks are plain CineTrack resources
+## with `type` set to the registered name; their behaviour comes from the CineTrackHandler
+## registered under that name (DESIGN_RUNTIME 6). When no handler is registered the track is
+## "missing": it loads, saves back unchanged and is skipped by the evaluator.
+
+enum Completion { KEEP, RESTORE }
+
+## Registered type name of a project track ("" for built-in subclasses).
+@export var type: String = ""
+@export var id: StringName = &""
+@export var display_name: String = ""
+@export var sections: Array[CineSection] = []
+@export var muted: bool = false
+## Editor only meaning (preview), stored with the sequence.
+@export var solo: bool = false
+@export var locked: bool = false
+@export var completion: Completion = Completion.KEEP
+## When false the editor preview skips this track (game only effects).
+@export var eval_in_editor: bool = true
+## Track level settings of project tracks (the handler defines the keys).
+@export var settings: Dictionary = {}
+## Properties this script does not know (written by a newer or a different version) are kept here
+## and saved back, so data survives a round trip.
+@export var _extra: Dictionary = {}
+
+
+func _set(property: StringName, value: Variant) -> bool:
+	# Unknown stored property: keep it instead of dropping it.
+	if property.begins_with("metadata/") or property == &"script":
+		return false
+	for p in get_property_list():
+		if p.name == property:
+			return false
+	_extra[property] = value
+	return true
+
+
+# --- behaviour (built-in subclasses override, project tracks forward to their handler) ----------
+
+## active: [{section: CineSection, local_t: float, weight: float}, ...] sorted by row.
+func evaluate(t: float, active: Array, target: Object, ctx: CineContext) -> void:
+	var h := handler()
+	if h != null:
+		h.evaluate(self, t, active, target, ctx)
+
+
+## Pre-animated state of the target, used by restore and as the blend base.
+func capture(target: Object, ctx: CineContext) -> Variant:
+	var h := handler()
+	return h.capture(self, target, ctx) if h != null else null
+
+
+func restore(target: Object, state: Variant, ctx: CineContext) -> void:
+	var h := handler()
+	if h != null:
+		h.restore(self, target, state, ctx)
+
+
+## Called after a discontinuous time jump (seek, scrub, skip, loop gate wrap).
+func seeked(target: Object, ctx: CineContext) -> void:
+	var h := handler()
+	if h != null:
+		h.seeked(self, target, ctx)
+
+
+## [{name: StringName, type: CineChannel.ValueType, default: float, min: float, max: float}]
+func channels() -> Array:
+	var h := handler()
+	return h.channels(self) if h != null else []
+
+
+func section_label(section: CineSection) -> String:
+	var h := handler()
+	return h.section_label(self, section) if h != null else ""
+
+
+## Editable properties for a selected key / section in the editor inspector proxy.
+func key_properties(section: CineSection, key: Variant) -> Array:
+	var h := handler()
+	return h.key_properties(self, section, key) if h != null else []
+
+
+## Validator messages: [{level: "error" | "warning" | "info", text: String}]
+func validate(section: CineSection, ctx: CineContext) -> Array:
+	var h := handler()
+	if h == null and type != "":
+		return [{"level": "warning", "text": "Track type '%s' is not registered" % type}]
+	return h.validate(self, section, ctx) if h != null else []
+
+
+## Editor "Bake" command: precompute runtime dependent data.
+func bake(section: CineSection, ctx: CineContext) -> void:
+	var h := handler()
+	if h != null:
+		h.bake(self, section, ctx)
+
+
+## When true the evaluator skips the track if its binding did not resolve. Master tracks and
+## tracks that work without a target return false.
+func wants_target() -> bool:
+	var h := handler()
+	return h.wants_target() if h != null else true
+
+
+## When true the track is evaluated even with no active section (it needs to see the gaps).
+func always_evaluate() -> bool:
+	var h := handler()
+	return h.always_evaluate() if h != null else false
+
+
+# --- helpers -------------------------------------------------------------------------------------
+
+## The registered handler of a project track (null for built-ins and missing types).
+func handler() -> CineTrackHandler:
+	if type == "":
+		return null
+	return CineRegistry.track_handler(type)
+
+
+## A project track whose type is not registered: kept as data, not evaluated.
+func is_missing() -> bool:
+	return type != "" and handler() == null
+
+
+func type_name() -> String:
+	if type != "":
+		return type
+	return CineRegistry.name_of_track(self)
+
+
+func get_order() -> int:
+	return int(CineRegistry.track_info(type_name()).get("order", 0))
+
+
+func add_section(s: CineSection) -> CineSection:
+	sections.append(s)
+	return s
+
+
+## Active sections at sequence time t with their local time and weight, sorted by row.
+func active_at(t: float) -> Array:
+	var out: Array = []
+	for s in sections:
+		if s == null:
+			continue
+		var lt := s.active_local_time(t)
+		if is_nan(lt):
+			continue
+		out.append({"section": s, "local_t": lt, "weight": s.weight_at(t)})
+	if out.size() > 1:
+		out.sort_custom(func(a, b): return a.section.row < b.section.row)
+	return out
+
+
+## Mixes one numeric channel over the active sections (DESIGN_RUNTIME 4.3).
+## absolute: weighted average, the missing weight is filled with base.
+## additive: value * weight added on top.
+## relative: like absolute, but the value is an offset from the result at the section start.
+func mix(active: Array, channel_name: StringName, base: float) -> float:
+	var abs_sum := 0.0
+	var w_sum := 0.0
+	var add := 0.0
+	var found := false
+	for a in active:
+		var s: CineSection = a.section
+		var c: CineChannel = s.channels.get(channel_name)
+		if c == null:
+			continue
+		found = true
+		var v := c.sample(a.local_t)
+		var w: float = a.weight
+		match s.blend:
+			CineSection.Blend.ADDITIVE:
+				add += v * w
+			CineSection.Blend.RELATIVE:
+				var ref := _mix_without_relative(active_at(s.start), channel_name, base)
+				abs_sum += (ref + v) * w
+				w_sum += w
+			_:
+				abs_sum += v * w
+				w_sum += w
+	if not found:
+		return base
+	var result: float
+	if w_sum >= 1.0:
+		result = abs_sum / w_sum
+	else:
+		result = abs_sum + base * (1.0 - w_sum)
+	return result + add
+
+
+func _mix_without_relative(active: Array, channel_name: StringName, base: float) -> float:
+	var filtered: Array = []
+	for a in active:
+		if a.section.blend != CineSection.Blend.RELATIVE:
+			filtered.append(a)
+	return mix(filtered, channel_name, base)
+
+
+## True when any active section has the channel (so the track should write that value).
+static func has_channel(active: Array, channel_name: StringName) -> bool:
+	for a in active:
+		if a.section.channels.has(channel_name):
+			return true
+	return false
+
+
+## Mixed value of a discrete channel (bool / int / String): the top row with the highest weight wins.
+static func pick(active: Array, channel_name: StringName, fallback: Variant) -> Variant:
+	var best: Variant = fallback
+	var best_w := -1.0
+	for a in active:
+		var c: CineChannel = a.section.channels.get(channel_name)
+		if c == null:
+			continue
+		if a.weight >= best_w:
+			best_w = a.weight
+			best = c.sample_variant(a.local_t)
+	return best

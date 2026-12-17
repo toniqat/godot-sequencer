@@ -13,44 +13,44 @@
 
 만들기 전에 불확실한 것을 작게 시험한다. 결과에 따라 뒤 단계 설계를 고친다.
 
-- [ ] 저장소 뼈대: `addons/cine_sequencer/`, `addons/cine_tools/`, 시험 프로젝트(`project.godot`), `tests/`, `demo/`
+- [x] 저장소 뼈대: `addons/cine_sequencer/`, `addons/cine_tools/`, 시험 프로젝트(`project.godot`), `tests/`, `demo/`
 - [ ] 하단 패널 플러그인 뼈대, `CineSequence` 리소스 선택 시 열림 (EDITOR 2)
 - [ ] 뷰포트 Pilot: 에디터 카메라 transform 을 노드에 매 프레임 쓰기 (EDITOR 9.1)
 - [ ] 뷰포트 Lock 후보 A / B / C / D 시험, 채택 방식 기록 (EDITOR 9.2). 락 중 기즈모 / 피킹 동작 확인
-- [ ] 미리보기 상태 복구: `@tool` 미리보기에서 씬 노드 값을 바꾸고, 씬 저장 전에 복구 / 저장 후 재적용 (EDITOR 8)
+- [x] 미리보기 상태 복구: `@tool` 미리보기에서 씬 노드 값을 바꾸고, 씬 저장 전에 복구 / 저장 후 재적용 (EDITOR 8)
 - [ ] 스포너블 / 대역을 에디터에 띄웠을 때 씬에 저장되지 않고, 아웃라이너에서 선택해 기즈모로 움직일 수 있는지
       (EDITOR 8)
-- [ ] `EditorUndoRedoManager`로 외부 리소스(`.tres`) 편집의 Undo 가 씬 히스토리와 분리되는지 (EDITOR 7)
-- [ ] 알 수 없는 스크립트의 서브리소스가 든 `.tres`를 열었을 때 데이터 보존 가능 여부 (RUNTIME 3.1)
+- [x] `EditorUndoRedoManager`로 외부 리소스(`.tres`) 편집의 Undo 가 씬 히스토리와 분리되는지 (EDITOR 7)
+- [x] 알 수 없는 스크립트의 서브리소스가 든 `.tres`를 열었을 때 데이터 보존 가능 여부 (RUNTIME 3.1): 불가 -> D11
 - [ ] `@tool`이 아닌 프로젝트 스크립트(캐릭터 래퍼 등)를 에디터 미리보기에서 쓸 때의 제약과 안내 방법: 어댑터
       factory 에서 에디터용 경로를 따로 두는 패턴을 데모로 확인 (RUNTIME 6.2)
-- [ ] export: 시험 프로젝트를 export 해 `runtime/`이 들어가고 `editor/`, `cine_tools/`가 빠지는지 (RUNTIME 9)
-- [ ] `--fixed-fps 30`에서 같은 실행 두 번의 결과가 프레임 단위로 같은지: transform 을 덤프해 비교 (TOOLS 3.2)
+- [x] export: 시험 프로젝트를 export 해 `runtime/`이 들어가고 `editor/`, `cine_tools/`가 빠지는지 (RUNTIME 9)
+- [x] `--fixed-fps 30`에서 같은 실행 두 번의 결과가 프레임 단위로 같은지: transform 을 덤프해 비교 (TOOLS 3.2)
 
 완료 기준: 위 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
 
 ## 1단계: 런타임 코어 (UI 없음)
 
-- [ ] 데이터 모델: `CineSequence`, `CineBinding`, `CineTrack`, `CineSection`, `CineChannel`, `CineMarker`,
+- [x] 데이터 모델: `CineSequence`, `CineBinding`, `CineTrack`, `CineSection`, `CineChannel`, `CineMarker`,
       `format_version` (RUNTIME 3)
-- [ ] 키 보간 4종: constant, linear, ease(프리셋), cubic. 이징 등록 API 와 기본 세트 (RUNTIME 3.6)
-- [ ] `CineRegistry`: 트랙, 어댑터, 이징, 샘플러 (RUNTIME 6)
-- [ ] 평가기: 프레임 순서, 믹서형 `evaluate`, 블렌드 타입 absolute / additive / relative, 구간 ease, 외삽,
+- [x] 키 보간 4종: constant, linear, ease(프리셋), cubic. 이징 등록 API 와 기본 세트 (RUNTIME 3.6)
+- [x] `CineRegistry`: 트랙, 어댑터, 이징, 샘플러 (RUNTIME 6)
+- [x] 평가기: 프레임 순서, 믹서형 `evaluate`, 블렌드 타입 absolute / additive / relative, 구간 ease, 외삽,
       `clip_in` / `rate` (RUNTIME 4.2, 4.3)
-- [ ] 기본 트랙: Property, Transform, Visibility, Spawn, Attach, Event(Trigger / Repeater, 플래그), Time
+- [x] 기본 트랙: Property, Transform, Visibility, Spawn, Attach, Event(Trigger / Repeater, 플래그), Time
       (RUNTIME 3.5, 4.5, 4.7)
-- [ ] 카메라 런타임 최소: `CineCamera`, Camera Cut 트랙, 컷 간 블렌드, 게임플레이 블렌드 인 / 아웃, `output_camera`
+- [x] 카메라 런타임 최소: `CineCamera`, Camera Cut 트랙, 컷 간 블렌드, 게임플레이 블렌드 인 / 아웃, `output_camera`
       (CAMERA 2, 3)
-- [ ] `CinePlayer`: play / pause / stop / seek / skip / abort / play_range / origin / bind / time_source, 시그널
+- [x] `CinePlayer`: play / pause / stop / seek / skip / abort / play_range / origin / bind / time_source, 시그널
       (RUNTIME 7)
-- [ ] keep / restore 완료 모드, Blend from current (RUNTIME 4.4)
-- [ ] 마커, Gate / loop_gate, `hold_until_done`, `time` / `wall` 두 시계 (RUNTIME 4.6)
-- [ ] `seeked` 통지 (RUNTIME 4.8)
-- [ ] Reference 트랙, 평가 후 훅 `evaluated` (TOOLS 1)
-- [ ] `CineBuilder` (RUNTIME 8)
-- [ ] 단위 시험 (headless, `tests/`): 임의 시각 seek == 처음부터 재생, 보간 식, 블렌드 가중, 이벤트 발동 규칙(누락 /
+- [x] keep / restore 완료 모드, Blend from current (RUNTIME 4.4)
+- [x] 마커, Gate / loop_gate, `hold_until_done`, `time` / `wall` 두 시계 (RUNTIME 4.6)
+- [x] `seeked` 통지 (RUNTIME 4.8)
+- [x] Reference 트랙, 평가 후 훅 `evaluated` (TOOLS 1)
+- [x] `CineBuilder` (RUNTIME 8)
+- [x] 단위 시험 (headless, `tests/`): 임의 시각 seek == 처음부터 재생, 보간 식, 블렌드 가중, 이벤트 발동 규칙(누락 /
       중복 없음, 플래그), Gate, skip 끝 상태, restore
-- [ ] `addons/cine_sequencer/README.md` (영어): 개념, 빌더 사용법, 확장 API
+- [x] `addons/cine_sequencer/README.md` (영어): 개념, 빌더 사용법, 확장 API
 
 완료 기준: 빌더로 만든 `.tres` 시퀀스(상자 2개 + 카메라 2대 + 이벤트 + 게이트)가 시험 프로젝트에서 재생 / seek /
 skip 되고 단위 시험이 전부 통과. export 한 빌드에서도 재생됨.

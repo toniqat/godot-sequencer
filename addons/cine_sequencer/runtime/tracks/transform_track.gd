@@ -1,0 +1,107 @@
+@tool
+class_name CineTransformTrack
+extends CineTrack
+## Location, rotation (euler degrees, YXZ like Node3D) and scale of a Node3D, relative to the
+## player's origin. Channels: loc.x/y/z, rot.x/y/z, scale.x/y/z. A channel missing from every
+## active section keeps the captured value. Section param quat_interp: true slerps rotation
+## between keys (the rot channels should share key times).
+
+const LOC := [&"loc.x", &"loc.y", &"loc.z"]
+const ROT := [&"rot.x", &"rot.y", &"rot.z"]
+const SCL := [&"scale.x", &"scale.y", &"scale.z"]
+
+## Apply CinePlayer.origin. Off: values are in the parent's space as is.
+@export var use_origin := true
+
+
+func channels() -> Array:
+	var out: Array = []
+	for n in LOC + ROT:
+		out.append({"name": n, "type": CineChannel.ValueType.FLOAT, "default": 0.0})
+	for n in SCL:
+		out.append({"name": n, "type": CineChannel.ValueType.FLOAT, "default": 1.0})
+	return out
+
+
+func capture(target: Object, ctx: CineContext) -> Variant:
+	if not target is Node3D:
+		return null
+	return _read_local(target, ctx)
+
+
+func restore(target: Object, state: Variant, ctx: CineContext) -> void:
+	if target is Node3D and state is Transform3D:
+		_write_local(target, state, ctx)
+
+
+func evaluate(_t: float, active: Array, target: Object, ctx: CineContext) -> void:
+	if not target is Node3D or active.is_empty():
+		return
+	var base: Transform3D
+	var captured: Variant = ctx.pre.get(id)
+	if captured is Transform3D:
+		base = captured
+	else:
+		base = _read_local(target, ctx)
+	_write_local(target, compose(active, base), ctx)
+
+
+## Mixed local transform of the active sections over base.
+func compose(active: Array, base: Transform3D) -> Transform3D:
+	var bp := base.origin
+	var bs := base.basis.get_scale()
+	var br := base.basis.orthonormalized().get_euler(EULER_ORDER_YXZ) * (180.0 / PI)
+	var pos := Vector3(mix(active, LOC[0], bp.x), mix(active, LOC[1], bp.y), mix(active, LOC[2], bp.z))
+	var scl := Vector3(mix(active, SCL[0], bs.x), mix(active, SCL[1], bs.y), mix(active, SCL[2], bs.z))
+	var q: Quaternion
+	if active.size() == 1 and active[0].section.params.get("quat_interp", false) \
+			and has_channel(active, ROT[0]):
+		q = _quat_interp(active[0], br)
+		var w: float = active[0].weight
+		if w < 1.0:
+			q = Quaternion.from_euler(br * (PI / 180.0)).slerp(q, w)
+	else:
+		var rot := Vector3(mix(active, ROT[0], br.x), mix(active, ROT[1], br.y), mix(active, ROT[2], br.z))
+		q = Quaternion.from_euler(rot * (PI / 180.0))
+	return Transform3D(Basis(q).scaled(scl), pos)
+
+
+func _quat_interp(a: Dictionary, base_rot: Vector3) -> Quaternion:
+	var s: CineSection = a.section
+	var cx: CineChannel = s.channels.get(ROT[0])
+	var cy: CineChannel = s.channels.get(ROT[1])
+	var cz: CineChannel = s.channels.get(ROT[2])
+	var seg := cx.segment_alpha(a.local_t)
+	var i := int(seg.x)
+	var e0 := Vector3(_val(cx, i, base_rot.x), _val(cy, i, base_rot.y), _val(cz, i, base_rot.z))
+	var q0 := Quaternion.from_euler(e0 * (PI / 180.0))
+	if i + 1 >= cx.key_count():
+		return q0
+	var e1 := Vector3(_val(cx, i + 1, base_rot.x), _val(cy, i + 1, base_rot.y), _val(cz, i + 1, base_rot.z))
+	return q0.slerp(Quaternion.from_euler(e1 * (PI / 180.0)), seg.y)
+
+
+static func _val(c: CineChannel, i: int, fallback: float) -> float:
+	if c == null or c.key_count() == 0:
+		return fallback
+	return c.values[clampi(i, 0, c.key_count() - 1)]
+
+
+func _read_local(n: Node3D, ctx: CineContext) -> Transform3D:
+	if use_origin and n.is_inside_tree():
+		return ctx.origin.affine_inverse() * n.global_transform
+	return n.transform
+
+
+func _write_local(n: Node3D, xf: Transform3D, ctx: CineContext) -> void:
+	if use_origin and n.is_inside_tree():
+		n.global_transform = ctx.origin * xf
+	elif use_origin:
+		n.transform = ctx.origin * xf
+	else:
+		n.transform = xf
+
+
+## Euler values (degrees) of a transform for keying.
+static func euler_deg(xf: Transform3D) -> Vector3:
+	return xf.basis.orthonormalized().get_euler(EULER_ORDER_YXZ) * (180.0 / PI)

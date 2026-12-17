@@ -1,0 +1,13 @@
+; Development and test project for the cine_sequencer plugin.
+
+config_version=5
+
+[application]
+
+config/name="godot-sequencer"
+run/main_scene="res://tests/scenes/demo.tscn"
+config/features=PackedStringArray("4.5", "Forward Plus")
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/cine_sequencer/plugin.cfg")

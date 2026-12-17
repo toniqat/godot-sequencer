@@ -1,0 +1,633 @@
+@tool
+class_name CinePlayer
+extends Node
+## Plays a CineSequence: resolves bindings, advances time (gates, Time track), evaluates every
+## frame, writes the camera result to output_camera and emits events (DESIGN_RUNTIME 7).
+##
+## await player.play()           # resumes when the sequence ends (finished, skipped, stopped
+##                               # or aborted: finished is always emitted once per playback)
+
+signal started
+signal finished
+signal event(event_name: StringName, args: Array)
+signal gate_reached(gate_name: StringName)
+signal cut(camera_binding_id: StringName)
+## After every evaluation. Tools (recorder, ghosts) read results here; free when unconnected.
+signal evaluated(t: float, ctx: CineContext)
+
+@export var sequence: CineSequence
+@export var autoplay := false
+## Root for possess lookups. Empty: the owner of this node, else the current scene.
+@export var lookup_root: Node
+## Where spawnables are added. Empty: this node.
+@export var spawn_root: Node
+## The camera that renders. Empty: a Camera3D is created when the sequence has camera cuts.
+@export var output_camera: Camera3D
+## Origin node, followed every frame. Overridden by setting origin from code.
+@export var origin_node: Node3D
+@export var play_rate := 1.0
+## Name of a time source registered with CineRegistry.register_time_source ("" = process delta).
+@export var time_source_name: StringName = &""
+## 0..1 scale for Shake and Impulse (a "screen shake" game setting).
+@export_range(0.0, 1.0) var shake_scale := 1.0
+
+## Transform3D or Node3D. Sequence transforms are relative to it.
+var origin: Variant = null
+## () -> float delta seconds. Default: the process delta.
+var time_source: Callable
+## (scale: float) for Time tracks with scope "world".
+var time_scale_sink: Callable
+## () -> {transform: Transform3D, fov: float} for gameplay blend in / out.
+var game_camera: Callable
+## Editor preview: set by the editor plugin. Events without the editor flag do not fire, gates do
+## not stop time unless stop_at_gates is on.
+var in_editor := false
+var stop_at_gates := false
+
+## Current sequence time.
+var time := 0.0
+var was_skipped := false
+var was_aborted := false
+
+var _ctx: CineContext
+var _evaluator: CineEvaluator
+var _overrides: Dictionary = {}
+var _prepared: Dictionary = {}
+var _playing := false
+var _paused := false
+var _range_end := -1.0
+var _hold_sections: Array = []
+var _waiting: Dictionary = {}
+var _gate_queue: Array[StringName] = []
+var _made_camera := false
+var _prev_camera: Camera3D
+var _camera_taken := false
+var _last_cut: StringName = &""
+
+const _EPS := 1e-6
+
+
+func _ready() -> void:
+	if autoplay and sequence != null and not Engine.is_editor_hint():
+		play.call_deferred()
+
+
+func _process(delta: float) -> void:
+	if Engine.is_editor_hint() and not in_editor:
+		return
+	if not _playing or _paused:
+		return
+	var dt := delta
+	if time_source.is_valid():
+		dt = time_source.call()
+	elif time_source_name != &"":
+		var src := CineRegistry.time_source(time_source_name)
+		if src.is_valid():
+			dt = src.call()
+	advance(dt)
+
+
+func _exit_tree() -> void:
+	if _ctx != null:
+		abort()
+
+
+# --- public API ---------------------------------------------------------------------------------
+
+## Overrides a binding with a node before (or during) playback.
+func bind(binding_id: StringName, node: Node) -> void:
+	_overrides[binding_id] = node
+	if _ctx != null:
+		_ctx.targets[binding_id] = node
+		var b := sequence.find_binding(binding_id)
+		if b != null:
+			_make_adapter(b, node)
+
+
+func unbind(binding_id: StringName) -> void:
+	_overrides.erase(binding_id)
+
+
+## Instances spawnable templates ahead of play() so the first frame does not hitch.
+func prepare() -> void:
+	if sequence == null:
+		return
+	for b in sequence.all_bindings():
+		if b.kind == CineBinding.Kind.SPAWN and not _prepared.has(b.id):
+			var inst := _instance_spawn(b)
+			if inst != null:
+				_prepared[b.id] = inst
+
+
+func is_playing() -> bool:
+	return _playing
+
+
+func is_paused() -> bool:
+	return _paused
+
+
+func is_active() -> bool:
+	return _ctx != null
+
+
+func context() -> CineContext:
+	return _ctx
+
+
+## Starts playback at `from` seconds. Returns the finished signal (awaitable).
+func play(from := 0.0) -> Signal:
+	return _start(from, -1.0)
+
+
+func _start(from: float, range_end: float) -> Signal:
+	if _ctx != null and _playing:
+		_end(false)
+	_range_end = range_end
+	# A paused session opened by seek() is reused (its captured state stays valid).
+	if _ctx == null and not _begin():
+		finished.emit.call_deferred()
+		return finished
+	_waiting.clear()
+	time = clampf(from, 0.0, sequence.length)
+	_playing = true
+	_paused = false
+	_eval(time - _EPS, time, CineContext.Mode.PLAY)
+	started.emit()
+	if not _playing:
+		return finished
+	_check_end()
+	return finished
+
+
+## Plays between two label markers.
+func play_range(from_marker: StringName, to_marker: StringName) -> Signal:
+	var a := sequence.find_marker(from_marker) if sequence else null
+	var b := sequence.find_marker(to_marker) if sequence else null
+	if a == null or b == null:
+		push_error("CinePlayer.play_range: unknown marker")
+		finished.emit.call_deferred()
+		return finished
+	return _start(a.time, b.time)
+
+
+func pause() -> void:
+	_paused = true
+
+
+func resume() -> void:
+	_paused = false
+
+
+## Ends playback now: restore tracks are restored and spawnables freed. Emits finished.
+func stop() -> void:
+	if _ctx != null:
+		_end(true)
+
+
+## Jumps to t. Only events flagged on_scrub fire. Starts a paused session when none is active.
+func seek(t: float) -> void:
+	if sequence == null:
+		return
+	if _ctx == null:
+		if not _begin():
+			return
+		_playing = false
+	t = clampf(t, 0.0, sequence.length)
+	if t < time:
+		_waiting.clear()
+	var prev := time
+	time = t
+	_ctx.mode = CineContext.Mode.SEEK
+	_evaluator.notify_seeked(_ctx)
+	_eval(prev, t, CineContext.Mode.SEEK)
+
+
+func seek_marker(marker_name: StringName) -> void:
+	var m := sequence.find_marker(marker_name) if sequence else null
+	if m != null:
+		seek(m.time)
+
+
+## Opens a gate (marker gate, loop gate or a hold_until_done section's hold_gate).
+func open_gate(gate_name: StringName) -> void:
+	if _ctx != null:
+		_ctx.gates_open[gate_name] = true
+	_waiting.erase(gate_name)
+
+
+func is_waiting_at_gate() -> bool:
+	return not _waiting.is_empty()
+
+
+## Jumps to the end: opens every gate, fires the on_skip events ahead in time order, evaluates
+## the end state once and finishes (DESIGN_RUNTIME 7.1).
+func skip() -> void:
+	if _ctx == null or sequence == null:
+		return
+	was_skipped = true
+	for m in sequence.markers:
+		if m != null:
+			_ctx.gates_open[m.name] = true
+	for s in _hold_sections:
+		_ctx.gates_open[s.hold_gate] = true
+	_waiting.clear()
+	var end_t := sequence.length if _range_end < 0.0 else _range_end
+	var pending: Array = []
+	for e in _evaluator.entries:
+		if e.track is CineEventTrack and not e.track.muted:
+			var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+			for p in e.track.skip_items(time, end_t):
+				pending.append([p[0], p[1], target])
+	pending.sort_custom(func(a, b): return a[0] < b[0])
+	for p in pending:
+		_ctx.fire(p[1], p[2])
+	time = end_t
+	_ctx.mode = CineContext.Mode.SKIP
+	_evaluator.notify_seeked(_ctx)
+	_eval(end_t, end_t, CineContext.Mode.SKIP)
+	_end(false)
+
+
+## Immediate stop for scene changes and cancelled flows: no events, restore, free spawnables,
+## let go of the camera. Emits finished (was_aborted is true).
+func abort() -> void:
+	if _ctx == null:
+		return
+	was_aborted = true
+	_end(true)
+
+
+## Swaps in an edited sequence, keeping the current time (live link, editor).
+func reload(new_sequence: CineSequence) -> void:
+	if _ctx == null:
+		sequence = new_sequence
+		return
+	var t := time
+	var was_playing := _playing
+	var was_paused := _paused
+	_end_silent()
+	sequence = new_sequence
+	if not _begin():
+		return
+	_playing = was_playing
+	_paused = was_paused
+	time = t
+	_evaluator.notify_seeked(_ctx)
+	_eval(t, t, CineContext.Mode.SEEK)
+
+
+## Puts back every captured pre-animated value, whatever the track's completion mode. The editor
+## preview calls this before the scene is saved (then seek() re-applies the preview).
+func restore_all_captured() -> void:
+	if _ctx == null:
+		return
+	for i in range(_evaluator.entries.size() - 1, -1, -1):
+		var e: Dictionary = _evaluator.entries[i]
+		var track: CineTrack = e.track
+		if not _ctx.pre.has(track.id):
+			continue
+		var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+		if target == null or (target is Node and not is_instance_valid(target)):
+			continue
+		track.restore(target, _ctx.pre[track.id], _ctx)
+
+
+## Advances the clock by dt seconds and evaluates. Called from _process; call it directly for
+## fixed step playback (tests, recording).
+func advance(dt: float) -> void:
+	if _ctx == null or not _playing or _paused:
+		return
+	_ctx.dt = dt
+	_ctx.wall += dt
+	var from := time
+	var to := from + dt * play_rate * _evaluator.time_scale_at(from)
+	var end_t := sequence.length if _range_end < 0.0 else _range_end
+	if to > end_t:
+		to = end_t
+	var held := false
+	var gates_active := not in_editor or stop_at_gates
+	if gates_active and to > from:
+		for m in sequence.markers:
+			if m == null or not m.is_gate() or _ctx.is_gate_open(m.name):
+				continue
+			if m.kind == CineMarker.Kind.GATE:
+				if m.time >= from and m.time <= to:
+					to = m.time
+					held = true
+					_reach_gate(m.name)
+					break
+			elif from <= m.time and to > m.time:
+				# Loop gate: play up to it, then wrap back to loop_from.
+				time = m.time
+				_eval(from, m.time, CineContext.Mode.PLAY)
+				_reach_gate(m.name)
+				var span := m.time - m.loop_from
+				var over := to - m.time
+				from = m.loop_from
+				to = m.loop_from + (fmod(over, span) if span > _EPS else 0.0)
+				time = to
+				_evaluator.notify_seeked(_ctx)
+				_eval(from - _EPS, to, CineContext.Mode.PLAY)
+				_flush_gates()
+				return
+		for s in _hold_sections:
+			if _ctx.is_gate_open(s.hold_gate):
+				continue
+			if s.end >= from and s.end <= to:
+				to = s.end
+				held = true
+				_reach_gate(s.hold_gate)
+	time = to
+	_eval(from, to, CineContext.Mode.PLAY)
+	_flush_gates()
+	if not held:
+		_check_end()
+
+
+# --- internals ----------------------------------------------------------------------------------
+
+func _check_end() -> void:
+	if not _playing:
+		return
+	var end_t := sequence.length if _range_end < 0.0 else _range_end
+	if time >= end_t - _EPS:
+		_end(false)
+
+
+func _reach_gate(gate_name: StringName) -> void:
+	if _waiting.has(gate_name):
+		return
+	_waiting[gate_name] = true
+	# Emitted after this frame's evaluation, so handlers see the state at the gate.
+	_gate_queue.append(gate_name)
+
+
+func _flush_gates() -> void:
+	while not _gate_queue.is_empty():
+		gate_reached.emit(_gate_queue.pop_front())
+
+
+func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
+	_ctx.prev_time = prev
+	_ctx.mode = mode
+	_update_origin()
+	_evaluator.evaluate(t, _ctx)
+	_write_camera()
+	if evaluated.get_connections().size() > 0:
+		evaluated.emit(t, _ctx)
+
+
+func _update_origin() -> void:
+	var o: Variant = origin if origin != null else origin_node
+	if o is Node3D:
+		_ctx.origin = o.global_transform if o.is_inside_tree() else o.transform
+	elif o is Transform3D:
+		_ctx.origin = o
+	else:
+		_ctx.origin = Transform3D.IDENTITY
+
+
+func _begin() -> bool:
+	if sequence == null:
+		push_error("CinePlayer: no sequence")
+		return false
+	sequence.migrate()
+	sequence.ensure_ids()
+	was_skipped = false
+	was_aborted = false
+	_waiting.clear()
+	_last_cut = &""
+	_camera_taken = false
+	_ctx = CineContext.new()
+	_ctx.sequence = sequence
+	_ctx.player = self
+	_ctx.in_editor = in_editor
+	_ctx.game_camera = game_camera
+	_update_origin()
+	_evaluator = CineEvaluator.new(sequence)
+	var ok := true
+	for b in sequence.bindings:
+		if not _resolve(b, null):
+			ok = false
+	if not ok:
+		_free_spawned()
+		_ctx = null
+		return false
+	# Pre-animated state, used by restore and as the blend base.
+	for e in _evaluator.entries:
+		var track: CineTrack = e.track
+		var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+		_ctx.current_binding = e.binding
+		var st: Variant = track.capture(target, _ctx)
+		if st != null:
+			_ctx.pre[track.id] = st
+	_ctx.current_binding = &""
+	_hold_sections.clear()
+	for e in _evaluator.entries:
+		for s in e.track.sections:
+			if s != null and s.hold_until_done and s.hold_gate != &"":
+				_hold_sections.append(s)
+	var vp := get_viewport() if is_inside_tree() else null
+	var cur: Camera3D = vp.get_camera_3d() if vp != null else null
+	if cur != null and cur != output_camera:
+		_ctx.game_camera_at_start = CineCameraState.from_camera(cur)
+	elif output_camera != null:
+		_ctx.game_camera_at_start = CineCameraState.from_camera(output_camera)
+	return true
+
+
+func _lookup_base() -> Node:
+	if lookup_root != null:
+		return lookup_root
+	if owner != null:
+		return owner
+	if is_inside_tree():
+		var cs := get_tree().current_scene
+		if cs != null:
+			return cs
+	return get_parent()
+
+
+func _resolve(b: CineBinding, parent_node: Node) -> bool:
+	if b == null:
+		return true
+	var node: Node = _overrides.get(b.id)
+	if node == null and b.kind == CineBinding.Kind.SPAWN:
+		node = _spawn(b)
+	elif node == null:
+		node = _lookup(b, parent_node)
+		if node == null and in_editor and b.preview_template != null:
+			node = _spawn_stand_in(b)
+	if node == null and b.required:
+		push_error("CinePlayer: required binding '%s' did not resolve" % b.id)
+		return false
+	if node != null:
+		_ctx.targets[b.id] = node
+		_make_adapter(b, node)
+	var ok := true
+	for c in b.children:
+		if not _resolve(c, node):
+			ok = false
+	return ok
+
+
+func _lookup(b: CineBinding, parent_node: Node) -> Node:
+	var base := parent_node if parent_node != null else _lookup_base()
+	if b.lookup.has("path") and base != null:
+		return base.get_node_or_null(NodePath(str(b.lookup.path)))
+	if b.lookup.has("unique") and base != null:
+		return base.get_node_or_null(NodePath("%" + str(b.lookup.unique)))
+	if b.lookup.has("group") and is_inside_tree():
+		return get_tree().get_first_node_in_group(StringName(str(b.lookup.group)))
+	return null
+
+
+func _make_adapter(b: CineBinding, node: Node) -> void:
+	if b.adapter == &"":
+		return
+	var f := CineRegistry.adapter_factory(b.adapter)
+	if not f.is_valid():
+		push_warning("CinePlayer: adapter '%s' is not registered" % b.adapter)
+		return
+	_ctx.adapters[b.id] = f.call(node, _ctx)
+
+
+func _instance_spawn(b: CineBinding) -> Node:
+	if b.template != null:
+		return b.template.instantiate()
+	if b.spawn_class == &"CineCamera":
+		return CineCamera.new()
+	if b.spawn_class != &"" and ClassDB.can_instantiate(b.spawn_class):
+		return ClassDB.instantiate(b.spawn_class)
+	return null
+
+
+func _spawn(b: CineBinding) -> Node:
+	var inst: Node = _prepared.get(b.id)
+	_prepared.erase(b.id)
+	if inst == null:
+		inst = _instance_spawn(b)
+	if inst == null:
+		push_warning("CinePlayer: spawn binding '%s' has nothing to spawn" % b.id)
+		return null
+	inst.name = String(b.id)
+	var parent := spawn_root if spawn_root != null else self
+	_ctx.spawned[b.id] = inst
+	_ctx.spawn_parents[b.id] = parent
+	parent.add_child(inst)
+	return inst
+
+
+func _spawn_stand_in(b: CineBinding) -> Node:
+	var inst := b.preview_template.instantiate()
+	inst.name = String(b.id) + "_preview"
+	var parent := spawn_root if spawn_root != null else self
+	_ctx.spawned[b.id] = inst
+	_ctx.spawn_parents[b.id] = parent
+	parent.add_child(inst)
+	if inst is Node3D:
+		inst.global_transform = _ctx.origin * b.preview_transform
+	return inst
+
+
+func _keep_spawned(binding_id: StringName) -> bool:
+	var b := sequence.find_binding(binding_id)
+	if b == null:
+		return false
+	var st := b.find_track("Spawn")
+	return st != null and st.completion == CineTrack.Completion.KEEP and not was_aborted
+
+
+func _free_spawned(finishing := false) -> void:
+	if _ctx == null:
+		return
+	for id in _ctx.spawned:
+		var inst: Node = _ctx.spawned[id]
+		if not is_instance_valid(inst):
+			continue
+		if finishing and _keep_spawned(id):
+			continue
+		if inst.get_parent() != null:
+			inst.get_parent().remove_child(inst)
+		inst.queue_free()
+	_ctx.spawned.clear()
+
+
+func _restore_tracks() -> void:
+	for i in range(_evaluator.entries.size() - 1, -1, -1):
+		var e: Dictionary = _evaluator.entries[i]
+		var track: CineTrack = e.track
+		if track.completion != CineTrack.Completion.RESTORE or not _ctx.pre.has(track.id):
+			continue
+		var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+		if target == null or (target is Node and not is_instance_valid(target)):
+			continue
+		track.restore(target, _ctx.pre[track.id], _ctx)
+
+
+func _release_adapters() -> void:
+	for id in _ctx.adapters:
+		var a: Object = _ctx.adapters[id]
+		if a != null and is_instance_valid(a) and a.has_method("cine_release"):
+			a.cine_release()
+
+
+## Ends the playback session. `forced`: stop / abort (spawnables always freed).
+func _end(forced: bool) -> void:
+	if _ctx == null:
+		return
+	_end_silent(not forced)
+	finished.emit()
+
+
+func _end_silent(finishing := false) -> void:
+	_playing = false
+	_paused = false
+	_restore_tracks()
+	_release_adapters()
+	_free_spawned(finishing)
+	if time_scale_sink.is_valid() and not in_editor:
+		time_scale_sink.call(1.0)
+	_release_camera()
+	_ctx = null
+
+
+func _write_camera() -> void:
+	if _ctx.camera_out == null:
+		if _camera_taken:
+			_release_camera()
+		return
+	if in_editor and output_camera == null:
+		return
+	if output_camera == null:
+		if not is_inside_tree():
+			return
+		output_camera = Camera3D.new()
+		output_camera.name = "CineOutputCamera"
+		add_child(output_camera)
+		_made_camera = true
+	if not _camera_taken:
+		_camera_taken = true
+		var vp := output_camera.get_viewport()
+		_prev_camera = vp.get_camera_3d() if vp != null else null
+		if not in_editor and output_camera.is_inside_tree():
+			output_camera.make_current()
+	_ctx.camera_out.apply_to(output_camera)
+	if _ctx.camera_binding != _last_cut:
+		_last_cut = _ctx.camera_binding
+		cut.emit(_last_cut)
+
+
+func _release_camera() -> void:
+	if not _camera_taken:
+		return
+	_camera_taken = false
+	if _prev_camera != null and is_instance_valid(_prev_camera) and _prev_camera != output_camera \
+			and _prev_camera.is_inside_tree() and not in_editor:
+		_prev_camera.make_current()
+	_prev_camera = null
+	if _made_camera and output_camera != null:
+		output_camera.queue_free()
+		output_camera = null
+		_made_camera = false

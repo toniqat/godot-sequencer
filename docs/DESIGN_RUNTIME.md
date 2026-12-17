@@ -59,8 +59,13 @@ addons/cine_sequencer/
 - 리소스는 텍스트 `.tres`. 키는 Packed 배열로 둔다 (diff 가능, 로드 빠름).
 - `CineSequence.format_version` (int)을 두고, 로드 시 낮으면 `CineSequence._migrate(from)`가 올린다. 필드를 바꿀 때
   마이그레이션을 같이 쓴다.
-- 트랙 스크립트가 없어진 경우(프로젝트 트랙을 다른 프로젝트에서 열 때)에도 데이터를 잃지 않게, 알 수 없는 트랙은
-  `CineTrack` 기반으로 로드되고 원래 필드는 `_extra` 사전에 보존된다. 에디터는 회색 "missing" 레인으로 그린다.
+- **트랙 데이터와 동작을 분리한다 (결정 D11).** 0단계 시험 결과, `.tres`가 참조하는 스크립트 파일이 없으면 Godot
+  로더는 시퀀스 전체를 로드하지 못한다 (`[ext_resource] referenced non-existent resource`). 그래서 시퀀스 파일은
+  플러그인 스크립트만 참조한다. 기본 트랙은 플러그인 안의 서브클래스, 프로젝트 트랙은 `CineTrack` 데이터
+  (`type` = 등록 이름, `settings`, 구간)로 저장하고 동작은 등록된 `CineTrackHandler`가 맡는다 (6장). 핸들러가 등록되지
+  않은 트랙은 "missing": 로드 / 재저장 시 데이터가 그대로 남고 평가에서 빠진다. 에디터는 회색 레인으로 그린다
+  (시험: `tests/unit/test_extension.gd` `test_missing_track_type_survives`).
+- 같은 스크립트의 새 버전이 모르는 필드는 `CineTrack._extra`에 보존된다 (`_set` 훅).
 
 ### 3.2 CineSequence
 
@@ -101,11 +106,13 @@ addons/cine_sequencer/
 
 | 필드 | 설명 |
 |---|---|
+| `type` | 프로젝트 트랙의 등록 이름. 기본 트랙은 "" (스크립트가 종류를 정함) |
 | `id` | 고유 문자열 (Undo, 폴더, 라이브 링크가 참조) |
 | `sections` | Array[CineSection] |
 | `muted`, `solo`, `locked` | solo / locked 는 에디터 전용 의미지만 저장한다 |
 | `completion` | keep / restore |
 | `eval_in_editor` | false 면 에디터 미리보기에서 건너뜀 (게임 전용 효과) |
+| `settings` | 프로젝트 트랙의 트랙 단위 설정 (핸들러가 키를 정함) |
 
 `CineSection`:
 
@@ -119,8 +126,10 @@ addons/cine_sequencer/
 | `from_current` | true 면 ease_in 동안 "재생 직전 캡처값"에서 섞어 들어온다 (4.4) |
 | `clip_in`, `rate` | 구간 안 로컬 시간 = `clip_in + (t - start) * rate` |
 | `pre`, `post` | 구간 밖 외삽: none / hold / loop / pingpong |
+| `hold_until_done`, `hold_gate` | 구간 끝에서 `hold_gate`가 열릴 때까지 시간을 멈춤 (4.6) |
 | `channels` | 사전 이름 -> CineChannel (트랙 종류가 정의) |
-| 트랙별 데이터 | 서브클래스 필드 |
+| `items` | 수치가 아닌 키 배열. 각 항목은 `t`(구간 로컬 초)를 가진 사전 (이벤트 키, 포즈 키 등) |
+| `params` | 트랙별 구간 설정 (컷의 카메라 바인딩, Attach 부모 등) |
 
 구간이 없는 "무한 트랙"은 두지 않는다. Property / Transform 트랙도 구간 하나가 시퀀스 전체를 덮는 형태로 만든다
 (UE의 infinite section과 같은 효과를 `pre` / `post` hold 로 낸다).
@@ -304,9 +313,10 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 ### 6.1 CineRegistry
 
 ```gdscript
-CineRegistry.register_track(script: Script, info: Dictionary)
+CineRegistry.register_track(handler: CineTrackHandler or Script, info: Dictionary)
 #   info: { name: "Pose", menu: "Character/Pose", binding_filter: Callable(node) -> bool,
 #           master: false, order: 10, color: Color, icon: Texture2D }
+#   name 은 시퀀스 파일에 저장된다 (CineTrack.type). 바꾸면 기존 시퀀스의 트랙이 missing 이 된다.
 CineRegistry.register_adapter(name: StringName, factory: Callable)      # 6.2
 CineRegistry.register_ease(name: StringName, fn: Callable)              # 3.6
 CineRegistry.register_sampler(name: StringName, sampler: Callable)      # TOOLS: 녹화용
@@ -322,19 +332,29 @@ CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
 - 트랙은 `ctx.adapter(binding_id)`로 꺼낸다. 런타임에서는 이미 있는 객체를 찾아 돌려주고(게임이 이미 만든 래퍼),
   에디터에서는 대역 노드로 새로 만든다. 이 차이는 프로젝트의 factory 안에 가둔다.
 - 재생이 끝나면 `ctx`가 어댑터의 `cine_release()`(있으면)를 부른다.
+- **`@tool`이 아닌 프로젝트 스크립트** (0단계 시험): 에디터에서 `@tool` 코드가 `load(path).new()`로 만든
+  `RefCounted` 객체는 메서드가 정상 동작한다. 반면 편집 중인 씬의 노드에 붙은 `@tool`이 아닌 스크립트는
+  placeholder 라서 메서드 호출이 실패한다 (`Attempt to call a method on a placeholder instance`). 그래서 factory 는
+  에디터(`ctx.in_editor`)에서 노드 스크립트의 메서드를 부르지 말고, 래퍼 객체를 새로 만들어 노드 트리를 직접
+  다루게 한다. 이 패턴은 3단계 `demo/`의 캐릭터 어댑터로 보여 준다.
 
-### 6.3 트랙 스크립트가 구현할 것
+### 6.3 트랙 핸들러가 구현할 것
+
+프로젝트 트랙은 `CineTrackHandler`를 상속한 핸들러로 만든다. 모든 메서드는 첫 인자로 트랙(`CineTrack`: 구간,
+`settings`, `mix()` 같은 헬퍼)을 받는다. 핸들러 하나가 그 종류의 모든 트랙을 맡으므로 재생별 상태는 `ctx`에 둔다.
+기본 트랙은 같은 메서드를 `CineTrack` 서브클래스에서 트랙 인자 없이 오버라이드한다.
 
 | 항목 | 필수 | 설명 |
 |---|---|---|
-| `evaluate(t, active, target, ctx)` | 예 | 4.3 |
+| `evaluate(track, t, active, target, ctx)` | 예 | 4.3 |
 | `capture` / `restore` | restore 또는 from_current 를 지원하려면 | |
-| `seeked(target, ctx)` | 아니오 | 4.8 |
-| `channels()` | 수치 키가 있으면 | 채널 이름, 형, 기본값, 범위. 커브 에디터와 키 버튼이 읽는다 |
-| `section_label(section)` | 아니오 | 타임라인 막대에 쓸 글자 |
-| `key_properties(section, key)` | 아니오 | 키 / 구간 선택 시 인스펙터에 보일 편집 속성 (enum 목록 포함) |
-| `validate(section, ctx)` | 아니오 | 검증 패널용 경고 목록 반환 (EDITOR 10) |
-| `bake(section, ctx)` | 아니오 | 에디터 명령 "Bake": 런타임 의존 데이터를 미리 계산 (nav 경로 등) |
+| `seeked(track, target, ctx)` | 아니오 | 4.8 |
+| `channels(track)` | 수치 키가 있으면 | 채널 이름, 형, 기본값, 범위. 커브 에디터와 키 버튼이 읽는다 |
+| `section_label(track, section)` | 아니오 | 타임라인 막대에 쓸 글자 |
+| `key_properties(track, section, key)` | 아니오 | 키 / 구간 선택 시 인스펙터에 보일 편집 속성 (enum 목록 포함) |
+| `validate(track, section, ctx)` | 아니오 | 검증 패널용 경고 목록 반환 (EDITOR 10) |
+| `bake(track, section, ctx)` | 아니오 | 에디터 명령 "Bake": 런타임 의존 데이터를 미리 계산 (nav 경로 등) |
+| `wants_target()`, `always_evaluate()` | 아니오 | 대상 없이도 평가 / 활성 구간이 없어도 평가 |
 
 ## 7. CinePlayer
 
@@ -412,7 +432,9 @@ b.save("res://demo/sequences/pickup.tres")
 exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
 ```
 
-- 시험 프로젝트를 실제로 export 해 릴리스에서 시퀀스가 재생되는지 확인한다 (0단계).
+- 0단계 확인 (2026-12-17, Godot 4.7, Windows 릴리스 템플릿): 위 필터로 export 한 빌드에서 시험 시퀀스가 재생 /
+  skip 되고, pck 에 `runtime/`이 있고 `editor/`, `cine_tools/`는 없다. 프로젝트 설정의 `editor_plugins` 목록은
+  문자열로만 남고 문제를 일으키지 않는다.
 - export 에서 빠지는 폴더의 스크립트에는 `class_name`을 쓰지 않는다. 전역 클래스 캐시에는 남는데 pck 에는 없는
   상태가 되어 로드 오류의 원인이 된다. 그 폴더 안에서는 `preload` 상수로 서로 참조한다.
 - 게임 코드가 `cine_tools`를 직접 참조하지 않는다. 디버그 진입은 `ResourceLoader.exists` 확인 후 `load()` (TOOLS 2).

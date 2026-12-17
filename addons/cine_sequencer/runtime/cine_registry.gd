@@ -1,0 +1,197 @@
+@tool
+class_name CineRegistry
+extends RefCounted
+## Global registry for track types, binding adapters, easing presets, samplers and time sources.
+## The plugin never references project code: a project registers its own types here once at
+## startup (and in the editor through the project setting "cine_sequencer/register_script").
+
+const BUILTIN_TRACKS := {
+	"Property": "res://addons/cine_sequencer/runtime/tracks/property_track.gd",
+	"Transform": "res://addons/cine_sequencer/runtime/tracks/transform_track.gd",
+	"Visibility": "res://addons/cine_sequencer/runtime/tracks/visibility_track.gd",
+	"Spawn": "res://addons/cine_sequencer/runtime/tracks/spawn_track.gd",
+	"Attach": "res://addons/cine_sequencer/runtime/tracks/attach_track.gd",
+	"Event": "res://addons/cine_sequencer/runtime/tracks/event_track.gd",
+	"Time": "res://addons/cine_sequencer/runtime/tracks/time_track.gd",
+	"Reference": "res://addons/cine_sequencer/runtime/tracks/reference_track.gd",
+	"Camera Cut": "res://addons/cine_sequencer/runtime/camera/camera_cut_track.gd",
+}
+
+const BUILTIN_INFO := {
+	"Property": {"menu": "Property", "order": -200},
+	"Transform": {"menu": "Transform", "order": -200},
+	"Visibility": {"menu": "Visibility", "order": -200},
+	"Spawn": {"menu": "Spawn", "order": -300},
+	"Attach": {"menu": "Attach", "order": 200},
+	"Event": {"menu": "Event", "order": 1000, "master_ok": true},
+	"Time": {"menu": "Time", "order": -1000, "master": true},
+	"Reference": {"menu": "Reference", "order": -200},
+	"Camera Cut": {"menu": "Camera/Camera Cut", "order": 400, "master": true},
+}
+
+static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}
+static var _adapters: Dictionary = {}      # name -> Callable(node, ctx) -> Object
+static var _eases: Dictionary = {}         # name -> Callable(u) -> float
+static var _samplers: Dictionary = {}      # name -> Callable(target) -> Dictionary
+static var _time_sources: Dictionary = {}  # name -> Callable() -> float
+static var _builtins_done := false
+
+
+static func _ensure_builtins() -> void:
+	if _builtins_done:
+		return
+	_builtins_done = true
+	for n in BUILTIN_TRACKS:
+		if not _tracks.has(n):
+			var info: Dictionary = BUILTIN_INFO[n].duplicate()
+			info["name"] = n
+			info["builtin"] = true
+			_tracks[n] = {"script": load(BUILTIN_TRACKS[n]), "info": info}
+	for n in CineEase.NAMES:
+		if not _eases.has(n):
+			_eases[n] = CineEase.callable_for(n)
+	for a in CineEase.ALIASES:
+		if not _eases.has(a):
+			_eases[a] = CineEase.callable_for(a)
+
+
+# --- tracks -------------------------------------------------------------------------------------
+
+## Registers a project track type. handler: a CineTrackHandler instance, or a script extending
+## CineTrackHandler. info keys: name (required, stored in the sequence: do not rename), menu,
+## binding_filter: Callable(node) -> bool, master: bool, order: int (evaluation order, default 0),
+## color: Color, icon: Texture2D.
+static func register_track(handler: Variant, info: Dictionary) -> void:
+	_ensure_builtins()
+	var n: String = info.get("name", "")
+	assert(n != "", "register_track: info.name is required")
+	assert(not BUILTIN_TRACKS.has(n), "register_track: '%s' is a built-in track name" % n)
+	var h: Object = handler.new() if handler is Script else handler
+	assert(h is CineTrackHandler, "register_track: handler must extend CineTrackHandler")
+	var i := info.duplicate()
+	if not i.has("order"):
+		i["order"] = 0
+	_tracks[n] = {"handler": h, "info": i}
+
+
+static func unregister_track(name: String) -> void:
+	if not BUILTIN_TRACKS.has(name):
+		_tracks.erase(name)
+
+
+static func track_handler(name: String) -> CineTrackHandler:
+	_ensure_builtins()
+	var e: Dictionary = _tracks.get(name, {})
+	return e.get("handler")
+
+
+static func track_names() -> PackedStringArray:
+	_ensure_builtins()
+	return PackedStringArray(_tracks.keys())
+
+
+## Script of a built-in track (null for project tracks).
+static func track_script(name: String) -> Script:
+	_ensure_builtins()
+	var e: Dictionary = _tracks.get(name, {})
+	return e.get("script")
+
+
+static func track_info(name: String) -> Dictionary:
+	_ensure_builtins()
+	var e: Dictionary = _tracks.get(name, {})
+	return e.get("info", {})
+
+
+## Name of a built-in track instance, by its script ("" when unknown).
+static func name_of_track(track: Object) -> String:
+	_ensure_builtins()
+	var s: Script = track.get_script()
+	for n in _tracks:
+		if _tracks[n].get("script") == s:
+			return n
+	return ""
+
+
+## A new track of a registered type: the built-in subclass, or CineTrack data with `type` set.
+static func create_track(name: String) -> CineTrack:
+	var s := track_script(name)
+	if s != null:
+		return s.new()
+	if track_handler(name) != null:
+		var t := CineTrack.new()
+		t.type = name
+		return t
+	push_error("CineRegistry: unknown track type '%s'" % name)
+	return null
+
+
+# --- adapters -----------------------------------------------------------------------------------
+
+static func register_adapter(name: StringName, factory: Callable) -> void:
+	_adapters[name] = factory
+
+
+static func adapter_factory(name: StringName) -> Callable:
+	return _adapters.get(name, Callable())
+
+
+# --- easing -------------------------------------------------------------------------------------
+
+static func register_ease(name: StringName, fn: Callable) -> void:
+	_ensure_builtins()
+	_eases[String(name)] = fn
+
+
+static func has_ease(name: String) -> bool:
+	_ensure_builtins()
+	return _eases.has(name)
+
+
+static func ease_names() -> PackedStringArray:
+	_ensure_builtins()
+	return PackedStringArray(_eases.keys())
+
+
+## Applies a preset. Unknown names fall back to linear (the validator reports them).
+static func apply_ease(name: String, u: float) -> float:
+	_ensure_builtins()
+	if name == "" or name == "linear":
+		return u
+	var fn: Callable = _eases.get(name, Callable())
+	if not fn.is_valid():
+		return u
+	return fn.call(u)
+
+
+# --- samplers and time sources ------------------------------------------------------------------
+
+static func register_sampler(name: StringName, sampler: Callable) -> void:
+	_samplers[name] = sampler
+
+
+static func sampler(name: StringName) -> Callable:
+	return _samplers.get(name, Callable())
+
+
+static func sampler_names() -> Array:
+	return _samplers.keys()
+
+
+static func register_time_source(name: StringName, source: Callable) -> void:
+	_time_sources[name] = source
+
+
+static func time_source(name: StringName) -> Callable:
+	return _time_sources.get(name, Callable())
+
+
+## Test helper: forget everything a project registered and restore the built-in set.
+static func reset() -> void:
+	_tracks.clear()
+	_adapters.clear()
+	_eases.clear()
+	_samplers.clear()
+	_time_sources.clear()
+	_builtins_done = false
+	_ensure_builtins()

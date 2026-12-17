@@ -1,0 +1,27 @@
+@tool
+class_name CineMarker
+extends Resource
+## A named point in time. label: a name for play_range / seek_marker and snapping. gate: time
+## cannot pass this point until the gate is opened. loop_gate: until opened, time loops over
+## [loop_from, time].
+
+enum Kind { LABEL, GATE, LOOP_GATE }
+
+@export var name: StringName = &""
+@export var time: float = 0.0
+@export var kind: Kind = Kind.LABEL
+@export var color: Color = Color(0.9, 0.75, 0.3)
+## loop_gate only: where the loop jumps back to.
+@export var loop_from: float = 0.0
+
+
+static func make(marker_name: StringName, t: float, marker_kind: Kind = Kind.LABEL) -> CineMarker:
+	var m := CineMarker.new()
+	m.name = marker_name
+	m.time = t
+	m.kind = marker_kind
+	return m
+
+
+func is_gate() -> bool:
+	return kind != Kind.LABEL

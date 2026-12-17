@@ -1,0 +1,86 @@
+@tool
+class_name CineContext
+extends RefCounted
+## State handed to every track during evaluation: resolved bindings, origin, clocks, captured
+## pre-animated values and the camera result. One context lives for one playback.
+
+enum Mode { PLAY, SEEK, SKIP }
+
+var sequence: CineSequence
+var player: Node
+## Editor preview. The one place editor specific branches read from (DESIGN_RUNTIME 4.1).
+var in_editor := false
+var origin := Transform3D.IDENTITY
+## Sequence time (stops at gates) and wall time since play started (never stops).
+var time := 0.0
+var wall := 0.0
+var prev_time := 0.0
+var dt := 0.0
+var mode: Mode = Mode.PLAY
+## Binding of the track being evaluated (&"" for master tracks).
+var current_binding: StringName = &""
+## binding id -> Node (the resolved or spawned node)
+var targets: Dictionary = {}
+## binding id -> Object returned by the binding's adapter factory
+var adapters: Dictionary = {}
+## binding id -> spawned instance (kept even while removed from the tree by a Spawn track)
+var spawned: Dictionary = {}
+## binding id -> Node the spawned instance is added under while it exists
+var spawn_parents: Dictionary = {}
+## track id -> captured pre-animated state
+var pre: Dictionary = {}
+## Gates opened during this playback.
+var gates_open: Dictionary = {}
+## Free form flags a project can use.
+var flags: Dictionary = {}
+## Camera: result of the cut track this frame (null = no cut active) and its camera binding.
+var camera_out: CineCameraState
+var camera_binding: StringName = &""
+## () -> {transform: Transform3D, fov: float} for gameplay blend in / out.
+var game_camera: Callable
+## Captured game camera state at play start (blend in when game_camera is not set).
+var game_camera_at_start: CineCameraState
+
+
+func target(binding_id: StringName) -> Node:
+	return targets.get(binding_id)
+
+
+## The adapter object of a binding, or the node itself when it has no adapter.
+func adapter(binding_id: StringName) -> Object:
+	if adapters.has(binding_id):
+		return adapters[binding_id]
+	return targets.get(binding_id)
+
+
+func is_gate_open(gate_name: StringName) -> bool:
+	return gates_open.has(gate_name)
+
+
+## Emits a named event or calls a method on the target, honouring the editor flag.
+func fire(item: Dictionary, target_obj: Object, extra_args: Array = []) -> void:
+	if in_editor and not item.get("editor", false):
+		return
+	var args: Array = item.get("args", []).duplicate()
+	args.append_array(extra_args)
+	var method: String = item.get("method", "")
+	if method != "" and target_obj != null:
+		if target_obj.has_method(method):
+			target_obj.callv(method, args)
+		else:
+			push_warning("CineSequencer: '%s' has no method '%s'" % [target_obj, method])
+		return
+	var event_name: StringName = item.get("name", &"")
+	if event_name != &"" and player != null and player.has_signal("event"):
+		player.emit_signal("event", event_name, args)
+
+
+## Game camera state now (from the callback, else the state captured at play start).
+func game_camera_state() -> CineCameraState:
+	if game_camera.is_valid():
+		var d: Dictionary = game_camera.call()
+		var s := CineCameraState.new()
+		s.transform = d.get("transform", Transform3D.IDENTITY)
+		s.fov = d.get("fov", 75.0)
+		return s
+	return game_camera_at_start

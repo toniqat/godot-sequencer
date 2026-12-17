@@ -4,14 +4,20 @@ A cutscene sequencer for the Godot editor, in the style of the Unreal Engine 5 L
 Timeline: a timeline panel with bindings, tracks, sections and keys, camera cuts with blends, camera rigs, a curve
 editor, subsequences, and a runtime player that evaluates a sequence as a pure function of time.
 
-Status: planning. No code yet.
+Status: runtime core done (stage 1): data model, evaluator, built-in tracks, camera cuts, player,
+code builder, headless tests. The editor timeline UI is next. See `docs/ROADMAP.md`.
+
+Requires Godot 4.5 or later (developed on 4.7). MIT license.
 
 ## Layout
 
 | Path | Role |
 |---|---|
 | `docs/` | Development plan (Korean). Start at `docs/README.md`, then `docs/ROADMAP.md` |
-| `addons/cine_sequencer/` | The plugin (planned): `runtime/` ships with the game, `editor/` is editor only |
-| `addons/cine_tools/` | Development only add-on (planned): take recorder, golden tests, live link |
+| `addons/cine_sequencer/` | The plugin: `runtime/` ships with the game, `editor/` is editor only. Usage: its `README.md` |
+| `addons/cine_tools/` | Development only add-on (planned, stage 2): take recorder, golden tests, live link |
+| `demo/` | Example project side code using the extension API (planned, stage 3) |
+| `tests/` | Headless unit tests, the test sequence and scene |
+| `project.godot` | Development and test project |
 
-Target engine: Godot 4.7 (GDScript).
+Run the tests: `godot --headless --path . -s res://tests/run_tests.gd` (details in `tests/README.md`).

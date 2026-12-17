@@ -1,0 +1,97 @@
+@tool
+class_name CinePropertyTrack
+extends CineTrack
+## Animates one property (or sub property path, "position:x") of the bound object. The value type
+## decides the channels: value (float, int, bool, String), x / y (Vector2), x / y / z (Vector3),
+## r / g / b / a (Color). bool, int and String use constant interpolation only.
+
+@export var property: NodePath = NodePath("")
+@export var value_type: Variant.Type = TYPE_FLOAT
+
+
+static func channel_names_for(type: Variant.Type) -> Array:
+	match type:
+		TYPE_VECTOR2:
+			return [&"x", &"y"]
+		TYPE_VECTOR3:
+			return [&"x", &"y", &"z"]
+		TYPE_VECTOR4, TYPE_QUATERNION:
+			return [&"x", &"y", &"z", &"w"]
+		TYPE_COLOR:
+			return [&"r", &"g", &"b", &"a"]
+	return [&"value"]
+
+
+static func channel_type_for(type: Variant.Type) -> CineChannel.ValueType:
+	match type:
+		TYPE_BOOL:
+			return CineChannel.ValueType.BOOL
+		TYPE_INT:
+			return CineChannel.ValueType.INT
+		TYPE_STRING, TYPE_STRING_NAME:
+			return CineChannel.ValueType.STRING
+	return CineChannel.ValueType.FLOAT
+
+
+func channels() -> Array:
+	var out: Array = []
+	for n in channel_names_for(value_type):
+		out.append({"name": n, "type": channel_type_for(value_type), "default": 0.0})
+	return out
+
+
+func section_label(_section: CineSection) -> String:
+	return String(property)
+
+
+func capture(target: Object, _ctx: CineContext) -> Variant:
+	if target == null or property.is_empty():
+		return null
+	return target.get_indexed(property)
+
+
+func restore(target: Object, state: Variant, _ctx: CineContext) -> void:
+	if target != null and state != null:
+		target.set_indexed(property, state)
+
+
+func evaluate(_t: float, active: Array, target: Object, ctx: CineContext) -> void:
+	if target == null or property.is_empty() or active.is_empty():
+		return
+	var base: Variant = ctx.pre.get(id)
+	if base == null:
+		base = target.get_indexed(property)
+	var v: Variant = compose(active, base)
+	if v != null:
+		target.set_indexed(property, v)
+
+
+## Mixed value of the active sections, components missing in every section taken from base.
+func compose(active: Array, base: Variant) -> Variant:
+	match value_type:
+		TYPE_BOOL, TYPE_INT, TYPE_STRING, TYPE_STRING_NAME:
+			if not has_channel(active, &"value"):
+				return null
+			var v: Variant = pick(active, &"value", base)
+			if value_type == TYPE_STRING_NAME:
+				return StringName(str(v))
+			return v
+		TYPE_FLOAT:
+			if not has_channel(active, &"value"):
+				return null
+			return mix(active, &"value", float(base) if base != null else 0.0)
+		TYPE_VECTOR2:
+			var b: Vector2 = base if base is Vector2 else Vector2.ZERO
+			return Vector2(mix(active, &"x", b.x), mix(active, &"y", b.y))
+		TYPE_VECTOR3:
+			var b: Vector3 = base if base is Vector3 else Vector3.ZERO
+			return Vector3(mix(active, &"x", b.x), mix(active, &"y", b.y), mix(active, &"z", b.z))
+		TYPE_VECTOR4:
+			var b: Vector4 = base if base is Vector4 else Vector4.ZERO
+			return Vector4(mix(active, &"x", b.x), mix(active, &"y", b.y), mix(active, &"z", b.z),
+					mix(active, &"w", b.w))
+		TYPE_COLOR:
+			var b: Color = base if base is Color else Color.WHITE
+			return Color(mix(active, &"r", b.r), mix(active, &"g", b.g), mix(active, &"b", b.b),
+					mix(active, &"a", b.a))
+	return null

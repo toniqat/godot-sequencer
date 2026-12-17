@@ -1,0 +1,84 @@
+@tool
+class_name CineEventTrack
+extends CineTrack
+## Trigger keys (section items) and Repeater sections (DESIGN_RUNTIME 4.5).
+##
+## Trigger item: {t: local seconds, name: StringName, method: String, args: Array,
+##   on_scrub: bool, on_skip: bool, editor: bool, reverse: bool}
+## With method set, the method is called on the bound object (or its adapter). Otherwise the
+## player emits event(name, args).
+## Repeater section: params {repeater: true, name, method, args, editor}. Fires every played frame
+## while active, with local_t and dt appended to args.
+
+
+func always_evaluate() -> bool:
+	return true
+
+
+func wants_target() -> bool:
+	return false
+
+
+func section_label(section: CineSection) -> String:
+	if section.params.get("repeater", false):
+		return "Repeat " + str(section.params.get("name", section.params.get("method", "")))
+	return ""
+
+
+## Sequence time of an item key (NAN when outside its section).
+static func item_time(s: CineSection, item: Dictionary) -> float:
+	var lt: float = item.get("t", 0.0)
+	var r := s.rate if absf(s.rate) > 1e-9 else 1.0
+	var st := s.start + (lt - s.clip_in) / r
+	if st < s.start - 1e-6 or st > s.end + 1e-6:
+		return NAN
+	return st
+
+
+func evaluate(t: float, _active: Array, target: Object, ctx: CineContext) -> void:
+	if muted:
+		return
+	var prev := ctx.prev_time
+	var fired: Array = []
+	for s in sections:
+		if s == null:
+			continue
+		if s.params.get("repeater", false):
+			if ctx.mode == CineContext.Mode.PLAY and t >= s.start and t <= s.end:
+				ctx.fire(s.params, target, [s.local_time(t), ctx.dt])
+			continue
+		for item in s.items:
+			var st := item_time(s, item)
+			if is_nan(st):
+				continue
+			var hit := false
+			match ctx.mode:
+				CineContext.Mode.PLAY:
+					if t >= prev:
+						hit = prev < st and st <= t
+					else:
+						hit = item.get("reverse", false) and t <= st and st < prev
+				CineContext.Mode.SEEK:
+					if item.get("on_scrub", false):
+						hit = (prev < st and st <= t) or (t <= st and st < prev)
+			if hit:
+				fired.append([st, item])
+	fired.sort_custom(func(a, b): return a[0] < b[0])
+	for f in fired:
+		ctx.fire(f[1], target)
+
+
+## Items with on_skip in (from, to], as [[time, item], ...] sorted by time.
+func skip_items(from: float, to: float) -> Array:
+	var out: Array = []
+	for s in sections:
+		if s == null or s.params.get("repeater", false):
+			continue
+		for item in s.items:
+			if not item.get("on_skip", false):
+				continue
+			var st := item_time(s, item)
+			if not is_nan(st) and st > from and st <= to:
+				out.append([st, item])
+	out.sort_custom(func(a, b): return a[0] < b[0])
+	return out

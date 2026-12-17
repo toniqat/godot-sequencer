@@ -1,0 +1,183 @@
+# Cine Sequencer
+
+A cutscene sequencer for Godot 4.5+ in the style of the Unreal Engine Level Sequence editor and
+Unity Timeline. A sequence is a resource (`.tres`) with bindings, tracks, sections and keys. A
+`CinePlayer` node evaluates it as a pure function of time, so seeking anywhere gives the same result
+as playing up to that point.
+
+Status: runtime core (stage 1) done. The editor has a stage 0 skeleton panel (preview scrub, spike
+tools); the timeline UI comes in stage 4. Plan and design notes: `docs/` (Korean).
+
+## Folders
+
+| Path | Role |
+|---|---|
+| `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export |
+| `runtime/` | Ships with the game. Every script is `@tool` (the editor preview runs the same code) |
+| `runtime/tracks/` | Built-in tracks |
+| `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track |
+| `editor/` | Editor only, excluded from export, no `class_name` (use `preload`) |
+
+### runtime/
+
+| File | Class | What it is |
+|---|---|---|
+| `cine_sequence.gd` | `CineSequence` | The asset: length, fps, bindings, master tracks, markers, `format_version` |
+| `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene or built-in class), adapter, stand-in |
+| `cine_track.gd` | `CineTrack` | Track base: sections, mute / solo / lock, completion (keep / restore), mixer helper `mix()` |
+| `cine_track_handler.gd` | `CineTrackHandler` | Behaviour of a project track type (extension API) |
+| `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params |
+| `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted) |
+| `cine_marker.gd` | `CineMarker` | Label, gate, loop gate |
+| `cine_ease.gd` | `CineEase` | Default easing presets |
+| `cine_registry.gd` | `CineRegistry` | Track types, adapters, eases, samplers, time sources |
+| `cine_context.gd` | `CineContext` | Per playback state handed to tracks |
+| `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order |
+| `cine_player.gd` | `CinePlayer` | The player node |
+| `cine_builder.gd` | `CineBuilder` | Build sequences from code |
+| `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
+| `tracks/transform_track.gd` | `CineTransformTrack` | Location, rotation (euler, optional quaternion slerp), scale, relative to the player origin |
+| `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
+| `tracks/spawn_track.gd` | `CineSpawnTrack` | When a spawnable is in the tree |
+| `tracks/attach_track.gd` | `CineAttachTrack` | Follow another binding's node / socket with an offset |
+| `tracks/event_track.gd` | `CineEventTrack` | Trigger keys and repeater sections; flags on_scrub, on_skip, editor, reverse |
+| `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion) |
+| `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
+| `camera/cine_camera.gd` | `CineCamera` | Cut camera (values only, renders nothing) |
+| `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp) |
+| `camera/camera_cut_track.gd` | `CineCameraCutTrack` | Cuts, cut blends, gameplay camera blend in / out |
+
+### editor/
+
+| File | What it is |
+|---|---|
+| `panel.gd` | Bottom panel "Sequencer": open a sequence, preview on the edited scene, scrub, stage 0 spike buttons |
+| `viewport_lock.gd` | Viewport Pilot and the four Lock candidates (A to D). Only the adopted one will stay |
+
+## Concepts
+
+- **Time** is in seconds. `fps` is for display and snapping only.
+- **Bindings** resolve once when playback starts. `CinePlayer.bind(id, node)` overrides any binding
+  from code (characters created at runtime).
+- **Sections** carry the keys. Key times are section local: `local = clip_in + (t - start) * rate`.
+  Numeric keys live in `channels`, other keys (events, named poses) in `items` (`{t, ...}`), section
+  settings in `params`.
+- **Mixing**: a track receives every active section with its weight. absolute sections are a
+  weighted average (missing weight filled with the value captured at play start), additive sections
+  add on top, relative sections offset from the result at their start.
+- **Purity**: evaluation depends only on time and the values captured at play start. The exceptions
+  are events (fire when time passes them), blend from current, and documented non deterministic
+  effects.
+- **Gates**: a gate marker stops time until `open_gate(name)`. A loop gate loops a range until opened.
+  A section with `hold_until_done` holds at its end until `hold_gate` is opened. Evaluation keeps
+  running while held (`ctx.wall` keeps counting).
+- **Completion**: tracks with completion RESTORE put back the captured value when playback ends.
+  Spawnables are freed at the end unless their Spawn track is set to KEEP.
+
+## Playing a sequence
+
+```gdscript
+var player := CinePlayer.new()
+player.sequence = preload("res://cutscenes/intro.tres")
+add_child(player)
+player.bind(&"hero", hero_node)              # runtime override
+player.origin = spot.global_transform        # play relative to a spot
+player.event.connect(_on_cine_event)         # named events
+player.gate_reached.connect(func(g): ...)    # call player.open_gate(g) when ready
+await player.play()                          # finished: end, skip, stop or abort
+```
+
+| Member | Notes |
+|---|---|
+| `play(from)`, `play_range(a, b)` | Return the `finished` signal |
+| `pause()`, `resume()`, `stop()`, `abort()` | stop / abort restore and free spawnables; `finished` is still emitted once |
+| `seek(t)`, `seek_marker(name)` | Only `on_scrub` events fire. Starts a paused session when none is active |
+| `skip()` | Opens every gate, fires the `on_skip` events ahead in order, evaluates the end, finishes |
+| `advance(dt)` | Fixed step playback for tests and recording |
+| `output_camera` | Camera that renders; one is created when the sequence has cuts and none is set |
+| `game_camera` | `() -> {transform, fov}` for blending in / out of gameplay. Default: the camera current at play start |
+| `time_source`, `time_scale_sink` | Custom clock; receiver for world time scale |
+| `reload(sequence)` | Swap the sequence and keep the time (live link, editor) |
+| signals | `started`, `finished`, `event`, `gate_reached`, `cut`, `evaluated(t, ctx)` |
+
+## Building sequences from code
+
+```gdscript
+var b := CineBuilder.new(6.0, 30)
+var box := b.possess("box", {path = "Box", required = true})
+var cam := b.spawn_camera("cam_a", {fov = 50.0})
+b.transform(box).pos_key(0.0, Vector3.ZERO).pos_key(2.0, Vector3(3, 0, 0), "in_out")
+b.property(box, "scale", TYPE_VECTOR3).key(0.0, Vector3.ONE).key(1.0, Vector3(2, 2, 2), "out_back")
+b.transform(cam).xf_key(0.0, cam_xf)
+b.cut(0.0, cam).from_game(0.5, "in_out")
+b.marker(&"wait", 3.0, CineMarker.Kind.GATE)
+b.event(3.0, &"pickup", {on_skip = true})
+b.save("res://cutscenes/intro.tres")         # refuses files marked authored by the editor
+```
+
+Interpolation names: `""` / `"linear"`, `"constant"`, `"cubic"`, or any registered ease preset
+(`in_out`, `out_back`, `in_out_sine`...). `at_ms()` / `then(ms)` give a cursor for porting `await`
+chains.
+
+## Extension API
+
+The plugin never references project code. A project registers its own types once at startup:
+
+```gdscript
+CineRegistry.register_track(PoseHandler, {name = "Pose", menu = "Character/Pose", order = 10})
+CineRegistry.register_adapter(&"character", func(node, ctx): return CharacterWrapper.new(node))
+CineRegistry.register_ease(&"in_out", MyEasing.in_out)   # override a default preset
+CineRegistry.register_sampler(&"character", func(target): return {...})
+```
+
+A project track is a `CineTrackHandler`. Sequences store the track as plain `CineTrack` data with
+`type = "Pose"`, so a sequence still loads (and keeps its data) where the handler is not registered;
+such tracks are skipped. Do not rename a registered track type.
+
+```gdscript
+@tool
+extends CineTrackHandler
+
+func evaluate(track: CineTrack, t: float, active: Array, target: Object, ctx: CineContext) -> void:
+	# active: [{section, local_t, weight}], target: the adapter (or the node)
+	var amount := track.mix(active, &"amount", 0.0)
+	target.set_amount(amount)
+
+func capture(track, target, ctx): return target.get_amount()        # restore / blend base
+func restore(track, target, state, ctx): target.set_amount(state)
+```
+
+Optional: `seeked`, `channels`, `section_label`, `key_properties`, `validate`, `bake`,
+`wants_target`, `always_evaluate`. Keep per playback state in `ctx`, not in the handler.
+
+In the editor, scripts attached to scene nodes run only if they are `@tool` (others are placeholders).
+An adapter factory can still create a non `@tool` `RefCounted` wrapper with `new()` and use it.
+
+## Export
+
+Exclude the editor parts only, so the runtime ships with the game:
+
+```
+exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
+```
+
+## Stage 0 editor checks (need a person at the editor)
+
+Open the project in Godot 4.7 with the plugin enabled, open `res://tests/scenes/demo.tscn`, then
+double click `res://tests/sequences/standard.tres` in the FileSystem dock. The "Sequencer" bottom
+panel opens. Messages go to the panel log and the Output dock.
+
+1. **Panel**: the panel opens on the sequence and the title shows `standard.tres`. Drag the slider:
+   the boxes move and the light changes. Selecting the `CinePlayer` node in the scene also opens it.
+2. **Save safety**: scrub to 4 s, press Ctrl+S. `git diff tests/scenes/demo.tscn` shows no change, and
+   the boxes stay where the preview put them.
+3. **Pilot**: select `_CinePreview/cam_a` (press "Select stand-in" to select a spawned node), toggle
+   Pilot, fly the editor camera (right mouse + WASD). The camera node should follow. Toggle off.
+4. **Lock**: pick each Lock mode A to D in turn while scrubbing. For each, note: does the viewport show
+   the cut camera result? Does it stay there while you scrub and move the mouse? Are gizmos and click
+   picking usable? Does "Off" give back the normal editor view?
+5. **Stand-in**: "Select stand-in" selects a spawned camera. Is a move gizmo shown, can it be dragged?
+6. **Undo**: press "Undo history check" (adds 1 s to the length). Press Ctrl+Z with the 3D view
+   focused, then again with the panel focused. Which one undoes it? Is the scene marked modified?
+
+Report the results; the adopted Lock mode is recorded in `docs/DESIGN_EDITOR.md` 9.2.
