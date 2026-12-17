@@ -339,7 +339,9 @@ func advance(dt: float) -> void:
 				held = true
 				_reach_gate(s.hold_gate)
 	time = to
+	_ctx.holding = held
 	_eval(from, to, CineContext.Mode.PLAY)
+	_ctx.holding = false
 	_flush_gates()
 	if not held:
 		_check_end()

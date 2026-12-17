@@ -231,12 +231,42 @@ static func time_source(name: StringName) -> Callable:
 	return _time_sources.get(name, Callable())
 
 
+## Project setting naming the project's registration script: a script with a static
+## `register()` that calls the register_* functions.
+const REGISTER_SETTING := "cine_sequencer/register_script"
+
+
+## Runs the project's registration script named by the project setting REGISTER_SETTING (the
+## editor plugin calls this; a game may call it at startup instead of calling its script
+## directly). Returns false when the setting is empty or the script has no static register().
+static func load_project_registration() -> bool:
+	var path := str(ProjectSettings.get_setting(REGISTER_SETTING, ""))
+	if path == "":
+		return false
+	var script := load(path) as Script
+	if script == null:
+		push_error("CineRegistry: cannot load the register script '%s'" % path)
+		return false
+	for m in script.get_script_method_list():
+		if m.name == "register" and (int(m.flags) & METHOD_FLAG_STATIC):
+			script.call("register")
+			return true
+	push_error("CineRegistry: '%s' has no static func register()" % path)
+	return false
+
+
 ## Test helper: forget everything a project registered and restore the built-in set.
 static func reset() -> void:
+	clear()
+	_ensure_builtins()
+
+
+## Empties the registry, built-ins included (they come back on the next use). The editor plugin
+## calls it on exit: scripts and callables left in static variables crash the editor at exit.
+static func clear() -> void:
 	_tracks.clear()
 	_adapters.clear()
 	_eases.clear()
 	_samplers.clear()
 	_time_sources.clear()
 	_builtins_done = false
-	_ensure_builtins()

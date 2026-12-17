@@ -28,6 +28,8 @@ editor/
 ## 2. 패널과 열기
 
 - `EditorPlugin.add_control_to_bottom_panel`로 하단 패널 "Sequencer".
+- 플러그인은 시작할 때 프로젝트 등록 스크립트(`cine_sequencer/register_script`)를 부르고 끝날 때 레지스트리를 비운다
+  (RUNTIME 6). 그래서 미리보기와 트랙 메뉴가 프로젝트 트랙을 안다.
 - `_handles()`: `CineSequence` 리소스를 열거나(파일 시스템 더블클릭), 씬에서 `CinePlayer` 노드를 선택하면 열린다.
 - **미리보기 맥락**: 시퀀스는 "지금 편집 중인 씬" 위에서 미리본다. 씬에 `CinePlayer`가 있으면 그 노드의 `origin`과
   바인딩 오버라이드 설정을 쓰고, 없으면 임시 플레이어를 만든다. 시퀀스에 `preview_scene` 힌트(경로)가 있어 다른

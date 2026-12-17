@@ -5,7 +5,7 @@ Unity Timeline. A sequence is a resource (`.tres`) with bindings, tracks, sectio
 `CinePlayer` node evaluates it as a pure function of time, so seeking anywhere gives the same result
 as playing up to that point.
 
-Status: runtime core (stage 1) done. The editor has a stage 0 skeleton panel (preview scrub, spike
+Status: runtime core (stage 1) done, checked end to end by the demo project (`demo/`, stage 3). The editor has a stage 0 skeleton panel (preview scrub, spike
 tools); the timeline UI comes in stage 4. Plan and design notes: `docs/` (Korean).
 
 ## Folders
@@ -30,11 +30,11 @@ tools); the timeline UI comes in stage 4. Plan and design notes: `docs/` (Korean
 | `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted) |
 | `cine_marker.gd` | `CineMarker` | Label, gate, loop gate |
 | `cine_ease.gd` | `CineEase` | Default easing presets |
-| `cine_registry.gd` | `CineRegistry` | Track types, adapters, eases, samplers, time sources |
+| `cine_registry.gd` | `CineRegistry` | Track types, adapters, eases, samplers, time sources; runs the project's register script |
 | `cine_context.gd` | `CineContext` | Per playback state handed to tracks |
 | `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order |
 | `cine_player.gd` | `CinePlayer` | The player node |
-| `cine_builder.gd` | `CineBuilder` | Build sequences from code |
+| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains |
 | `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
 | `tracks/transform_track.gd` | `CineTransformTrack` | Location, rotation (euler, optional quaternion slerp), scale, relative to the player origin |
 | `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
@@ -70,7 +70,9 @@ tools); the timeline UI comes in stage 4. Plan and design notes: `docs/` (Korean
   effects.
 - **Gates**: a gate marker stops time until `open_gate(name)`. A loop gate loops a range until opened.
   A section with `hold_until_done` holds at its end until `hold_gate` is opened. Evaluation keeps
-  running while held (`ctx.wall` keeps counting).
+  running while held (`ctx.wall` keeps counting). While time holds at a time t, sections that start
+  exactly at t (without pre extrapolation) have not started yet: they begin when the gate opens,
+  so they do not overwrite what game code does during the wait. A seek to t evaluates them.
 - **Completion**: tracks with completion RESTORE put back the captured value when playback ends.
   Spawnables are freed at the end unless their Spawn track is set to KEEP.
 
@@ -119,9 +121,31 @@ Interpolation names: `""` / `"linear"`, `"constant"`, `"cubic"`, or any register
 (`in_out`, `out_back`, `in_out_sine`...). `at_ms()` / `then(ms)` give a cursor for porting `await`
 chains.
 
+### Porting a code cutscene exactly
+
+Record the code version first (`addons/cine_tools`), then port and compare with the golden diff.
+At a fixed frame rate Godot's timers do not wait exactly their nominal time:
+
+- `CineBuilder.timer_seconds(seconds, fps, after_timer)` / `then_timer(seconds)`: an
+  `await create_timer(seconds).timeout` lasts `floor(seconds * fps)` frames when the timer is created
+  in `_process` (the creation frame counts whole), one frame more when it is created in another
+  timer's timeout (every await of a chain after the first). Tweens have no such lag.
+- A timer callback runs after every node's `_process` of its frame; a sequence event fires inside
+  `CinePlayer._process`. An event that starts game code running in `_process` (a walk) goes one
+  frame after the time the code reached, or that code starts one frame early.
+- Something whose length depends on the game (a walk to a target): an event plus a gate at the
+  same time; the game opens the gate when it is done. Compare with `--align markers`.
+
+`demo/cutscenes/sequences.gd` ports `demo/cutscenes/pickup_code.gd` this way and matches it within
+0.0001 degrees.
+
 ## Extension API
 
-The plugin never references project code. A project registers its own types once at startup:
+The plugin never references project code. A project registers its own types once at startup,
+from a script with a `static func register()`. Name it in the project setting
+`cine_sequencer/register_script`: the editor plugin runs it when it starts (so previews, menus and
+validation know the project types), and a game can run the same with
+`CineRegistry.load_project_registration()` or call its script itself:
 
 ```gdscript
 CineRegistry.register_track(PoseHandler, {name = "Pose", menu = "Character/Pose", order = 10})
@@ -157,8 +181,14 @@ Built-in samplers: `transform` (global `pos`, `rot` as a quaternion, `scale` of 
 Optional: `seeked`, `channels`, `section_label`, `key_properties`, `validate`, `bake`,
 `wants_target`, `always_evaluate`. Keep per playback state in `ctx`, not in the handler.
 
-In the editor, scripts attached to scene nodes run only if they are `@tool` (others are placeholders).
-An adapter factory can still create a non `@tool` `RefCounted` wrapper with `new()` and use it.
+In the editor, scripts attached to scene nodes run only if they are `@tool` (others are placeholders:
+their `_ready` never ran and calling them fails). An adapter factory can still create a non `@tool`
+`RefCounted` wrapper with `new()` and use it: return the game's own wrapper in the game and build
+one on the node tree when `ctx.in_editor` (see `demo/demo_register.gd`).
+
+The registry keeps what a project registers in static variables. Scripts run with `-s` should call
+`CineRegistry.clear()` before `quit()`: project callables left there crash the engine at exit (the
+editor plugin does this when it exits).
 
 ## Export
 
@@ -171,7 +201,9 @@ exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine
 ## Stage 0 editor checks (need a person at the editor)
 
 Open the project in Godot 4.7 with the plugin enabled, open `res://tests/scenes/demo.tscn`, then
-double click `res://tests/sequences/standard.tres` in the FileSystem dock. The "Sequencer" bottom
+double click `res://tests/sequences/standard.tres` in the FileSystem dock. (The demo world
+`res://demo/world/demo_world.tscn` with `res://demo/sequences/duet.tres` shows project tracks: the
+friend's poses move and a stand-in hero appears.) The "Sequencer" bottom
 panel opens. Messages go to the panel log and the Output dock.
 
 1. **Panel**: the panel opens on the sequence and the title shows `standard.tres`. Drag the slider:

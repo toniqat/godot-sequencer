@@ -105,6 +105,28 @@ func test_diff_align_markers() -> void:
 	ok(r.ok, "aligned by markers\n" + Diff.format_report(r, false))
 
 
+func test_diff_align_tail_is_one_to_one() -> void:
+	# After the last marker time runs 1:1: a recording that holds its end state one frame longer
+	# (a tween reporting finished one step late) passes, a tail that moves differently fails.
+	var a := Recording.new("walk", 30)
+	var b := Recording.new("walk", 30)
+	a.add_source("hero", "transform")
+	b.add_source("hero", "transform")
+	_walk(a, 10, 20, 10)
+	_walk(b, 10, 30, 10)
+	a.put("hero", {"pos": Vector3(4, 0, 0)})
+	a.end_frame()
+	var r := Diff.compare(a, b, {align = "markers"})
+	ok(r.ok, "extra end frame\n" + Diff.format_report(r, false))
+	var c := Recording.new("walk", 30)
+	c.add_source("hero", "transform")
+	_walk(c, 10, 30, 0)
+	for i in 10:  # moves on after "stop": stretching the tail would hide this
+		c.put("hero", {"pos": Vector3(4.0 + 0.002 * i * i, 0, 0)})
+		c.end_frame()
+	ok(not Diff.compare(a, c, {align = "markers"}).ok, "different tail fails")
+
+
 func _walk(r: RefCounted, idle: int, walk: int, rest: int) -> void:
 	for i in idle:
 		r.put("hero", {"pos": Vector3.ZERO})

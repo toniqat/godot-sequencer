@@ -5,85 +5,24 @@
 
 - 각 단계는 앞 단계의 완료 기준을 채운 뒤 진행한다.
 - 괄호 안은 설계 문서의 절 (RUNTIME = `DESIGN_RUNTIME.md`, CAMERA, EDITOR, TOOLS).
-- 단계가 끝나면 체크하고 `README.md` 진행 기록에 한 줄. 확인 못 한 항목은 체크하지 않고 이유를 적는다.
+- 단계가 끝나면 `README.md` 진행 기록에 남기고 이 문서에서 그 단계를 지운다 (끝난 항목은 두지 않는다). 확인 못 한
+  항목은 지우지 않고 이유를 진행 기록에 적는다.
 - "시험 프로젝트"는 이 저장소 루트의 Godot 프로젝트(`project.godot`), "데모"는 그 안의 `demo/` 폴더다. 데모는
   플러그인을 쓰는 게임 프로젝트의 역할을 한다: 플러그인은 `demo/`를 참조하지 않고, `demo/`가 확장 API 로 등록한다.
 
-## 0단계: 스파이크 (막히는 API 확인)
+## 0단계 남은 항목: 사용자 GUI 확인
 
-만들기 전에 불확실한 것을 작게 시험한다. 결과에 따라 뒤 단계 설계를 고친다.
+0 ~ 3단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
+아래는 사람이 에디터 화면에서 봐야 하는 0단계 항목이다. 코드는 준비되어 있고 절차는
+`addons/cine_sequencer/README.md`의 "Stage 0 editor checks". 결과에 따라 4, 5단계 설계(EDITOR 7, 9)를 고친다.
 
-- [x] 저장소 뼈대: `addons/cine_sequencer/`, `addons/cine_tools/`, 시험 프로젝트(`project.godot`), `tests/`, `demo/`
-- [ ] 하단 패널 플러그인 뼈대, `CineSequence` 리소스 선택 시 열림 (EDITOR 2)
+- [ ] 하단 패널 열림: `CineSequence` 리소스 / `CinePlayer` 노드 선택 시 (EDITOR 2)
 - [ ] 뷰포트 Pilot: 에디터 카메라 transform 을 노드에 매 프레임 쓰기 (EDITOR 9.1)
 - [ ] 뷰포트 Lock 후보 A / B / C / D 시험, 채택 방식 기록 (EDITOR 9.2). 락 중 기즈모 / 피킹 동작 확인
-- [x] 미리보기 상태 복구: `@tool` 미리보기에서 씬 노드 값을 바꾸고, 씬 저장 전에 복구 / 저장 후 재적용 (EDITOR 8)
-- [ ] 스포너블 / 대역을 에디터에 띄웠을 때 씬에 저장되지 않고, 아웃라이너에서 선택해 기즈모로 움직일 수 있는지
-      (EDITOR 8)
-- [x] `EditorUndoRedoManager`로 외부 리소스(`.tres`) 편집의 Undo 가 씬 히스토리와 분리되는지 (EDITOR 7)
-- [x] 알 수 없는 스크립트의 서브리소스가 든 `.tres`를 열었을 때 데이터 보존 가능 여부 (RUNTIME 3.1): 불가 -> D11
-- [ ] `@tool`이 아닌 프로젝트 스크립트(캐릭터 래퍼 등)를 에디터 미리보기에서 쓸 때의 제약과 안내 방법: 어댑터
-      factory 에서 에디터용 경로를 따로 두는 패턴을 데모로 확인 (RUNTIME 6.2)
-- [x] export: 시험 프로젝트를 export 해 `runtime/`이 들어가고 `editor/`, `cine_tools/`가 빠지는지 (RUNTIME 9)
-- [x] `--fixed-fps 30`에서 같은 실행 두 번의 결과가 프레임 단위로 같은지: transform 을 덤프해 비교 (TOOLS 3.2)
+- [ ] 스포너블 / 대역을 아웃라이너(지금은 패널 버튼)에서 선택해 기즈모로 움직일 수 있는지 (EDITOR 8). Ctrl+Z 가 고르는
+      히스토리 (EDITOR 7)
 
-완료 기준: 위 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
-
-## 1단계: 런타임 코어 (UI 없음)
-
-- [x] 데이터 모델: `CineSequence`, `CineBinding`, `CineTrack`, `CineSection`, `CineChannel`, `CineMarker`,
-      `format_version` (RUNTIME 3)
-- [x] 키 보간 4종: constant, linear, ease(프리셋), cubic. 이징 등록 API 와 기본 세트 (RUNTIME 3.6)
-- [x] `CineRegistry`: 트랙, 어댑터, 이징, 샘플러 (RUNTIME 6)
-- [x] 평가기: 프레임 순서, 믹서형 `evaluate`, 블렌드 타입 absolute / additive / relative, 구간 ease, 외삽,
-      `clip_in` / `rate` (RUNTIME 4.2, 4.3)
-- [x] 기본 트랙: Property, Transform, Visibility, Spawn, Attach, Event(Trigger / Repeater, 플래그), Time
-      (RUNTIME 3.5, 4.5, 4.7)
-- [x] 카메라 런타임 최소: `CineCamera`, Camera Cut 트랙, 컷 간 블렌드, 게임플레이 블렌드 인 / 아웃, `output_camera`
-      (CAMERA 2, 3)
-- [x] `CinePlayer`: play / pause / stop / seek / skip / abort / play_range / origin / bind / time_source, 시그널
-      (RUNTIME 7)
-- [x] keep / restore 완료 모드, Blend from current (RUNTIME 4.4)
-- [x] 마커, Gate / loop_gate, `hold_until_done`, `time` / `wall` 두 시계 (RUNTIME 4.6)
-- [x] `seeked` 통지 (RUNTIME 4.8)
-- [x] Reference 트랙, 평가 후 훅 `evaluated` (TOOLS 1)
-- [x] `CineBuilder` (RUNTIME 8)
-- [x] 단위 시험 (headless, `tests/`): 임의 시각 seek == 처음부터 재생, 보간 식, 블렌드 가중, 이벤트 발동 규칙(누락 /
-      중복 없음, 플래그), Gate, skip 끝 상태, restore
-- [x] `addons/cine_sequencer/README.md` (영어): 개념, 빌더 사용법, 확장 API
-
-완료 기준: 빌더로 만든 `.tres` 시퀀스(상자 2개 + 카메라 2대 + 이벤트 + 게이트)가 시험 프로젝트에서 재생 / seek /
-skip 되고 단위 시험이 전부 통과. export 한 빌드에서도 재생됨.
-
-## 2단계: 도구 1차 (녹화와 골든)
-
-- [x] `addons/cine_tools/` 뼈대, 게임 쪽 조건부 로드 방식 (TOOLS 2). `plugin.cfg`(에디터 버튼)는 패널이 생긴 뒤로
-- [x] Recorder: 소스 / 샘플러, 고정 스텝 샘플, begin / end / mark (TOOLS 3.1, 3.2)
-- [x] 결과물: 골든 JSON, Reference 시퀀스 (TOOLS 3.3)
-- [x] Diff CLI: 허용 오차, 제외 채널, 마커 정렬, 종료 코드 (TOOLS 4)
-- [x] 1단계 시험 시퀀스의 골든을 떠서 저장소에 두고, 회귀 시험으로 연결 (TOOLS 4.5)
-
-완료 기준: 같은 시퀀스를 두 번 녹화해 diff 가 0 (결정적). 평가기 코드를 일부러 바꾸면 diff 가 실패를 잡아냄.
-
-## 3단계: 수직 슬라이스 (UI 없이 데모 컷씬)
-
-타임라인 UI 를 만들기 전에, "게임 프로젝트가 플러그인을 쓰는" 전체 경로를 데모로 한 번 끝까지 간다. 여기서 데이터
-모델과 확장 API 의 결함을 찾아 고친다.
-
-- [ ] `demo/` 프로젝트 쪽 코드: 등록 스크립트, 기본 도형으로 만든 관절 캐릭터 씬과 그 래퍼 클래스(포즈 사전을
-      적용), 어댑터 (RUNTIME 6)
-- [ ] 데모 프로젝트 트랙: Pose(이름 있는 포즈 사이 블렌드, 겹침 처리), 대사(구간 + `hold_until_done`), 화면 페이드
-      (RUNTIME 6.3)
-- [ ] 데모 컷씬 A (코드 버전): `await` 사슬과 트윈으로 짠 짧은 컷씬. 임의 위치에서 시작, 둘러보기, 가변 길이 걷기,
-      물건 줍기 이벤트, 게임 카메라로 블렌드 아웃
-- [ ] 컷씬 A 를 녹화해 골든 저장 -> 빌더로 시퀀스 버전 작성 -> 골든 비교 통과 (TOOLS 4). 가변 길이 구간의 처리
-      방식(Gate / 속도 채널 적분)을 여기서 확정 (RUNTIME 4.6)
-- [ ] 데모 컷씬 B (빌더로 처음부터): 카메라 한 대의 연속 샷 + 포즈 연속 + 대사 2줄(게이트) + 페이드
-- [ ] skip, abort, 재생 중 씬 전환, restore 가 두 컷씬에서 정상
-- [ ] 슬라이스에서 드러난 데이터 모델 / API 결함을 설계 문서에 반영하고 1단계 코드를 고침
-
-완료 기준: 두 데모 컷씬이 시퀀스로 재생되고 A 는 골든 통과. "UI 를 만들기 전에 고칠 설계 변경 목록"이 진행 기록에
-있고 전부 반영됨.
+완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
 
 ## 4단계: 타임라인 UI
 

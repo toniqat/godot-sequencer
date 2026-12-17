@@ -166,6 +166,37 @@ func test_gate_holds_until_opened() -> void:
 	p.abort()
 
 
+func test_section_at_gate_starts_when_opened() -> void:
+	# A section that starts at a gate time is not active while time holds there, so it leaves
+	# alone what game code does during the wait. A seek to that time still evaluates it.
+	var box := add_node(Node3D.new(), "Box") as Node3D
+	var b := CineBuilder.new(2.0, 30)
+	var bb := b.possess("box", {path = "Box"})
+	var tr := b.track(bb, "Property")
+	tr.track.property = NodePath("position:x")
+	tr.section(1.0, 2.0).channel_key(&"value", 1.0, 5.0, "constant")
+	var held := b.track(bb, "Property")
+	held.track.property = NodePath("position:y")
+	held.section(1.0, 2.0, {pre = CineSection.Extrap.HOLD}).channel_key(&"value", 1.0, 7.0, "constant")
+	b.marker(&"g", 1.0, CineMarker.Kind.GATE)
+	var p := make_player(b.build())
+	p.play()
+	for i in 40:
+		p.advance(DT)
+		box.position.x = -1.0  # game code writing the same value meanwhile
+	ok(p.is_waiting_at_gate(), "held")
+	near(box.position.x, -1.0, 1e-9, "section at the gate not evaluated while held")
+	near(box.position.y, 7.0, 1e-9, "a section with pre extrapolation is")
+	p.open_gate(&"g")
+	p.advance(DT)
+	near(box.position.x, 5.0, 1e-9, "starts when the gate opens")
+	p.abort()
+	var q := make_player(b.build())
+	q.seek(1.0)
+	near(box.position.x, 5.0, 1e-9, "seek to the gate time evaluates it")
+	q.abort()
+
+
 func test_loop_gate_and_hold_section() -> void:
 	var b := CineBuilder.new(4.0, 30)
 	b.marker(&"loop", 2.0, CineMarker.Kind.LOOP_GATE, 1.0)

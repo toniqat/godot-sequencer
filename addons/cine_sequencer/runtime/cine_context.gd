@@ -17,6 +17,9 @@ var wall := 0.0
 var prev_time := 0.0
 var dt := 0.0
 var mode: Mode = Mode.PLAY
+## True while time is held at a gate (or at the end of a hold_until_done section) this frame.
+## Sections that start exactly at the held time have not started yet (DESIGN_RUNTIME 4.6).
+var holding := false
 ## Binding of the track being evaluated (&"" for master tracks).
 var current_binding: StringName = &""
 ## binding id -> Node (the resolved or spawned node)

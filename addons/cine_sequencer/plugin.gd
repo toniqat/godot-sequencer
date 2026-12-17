@@ -10,6 +10,13 @@ var _button: Button
 
 
 func _enter_tree() -> void:
+	if not ProjectSettings.has_setting(CineRegistry.REGISTER_SETTING):
+		ProjectSettings.set_setting(CineRegistry.REGISTER_SETTING, "")
+	ProjectSettings.set_initial_value(CineRegistry.REGISTER_SETTING, "")
+	ProjectSettings.add_property_info({"name": CineRegistry.REGISTER_SETTING, "type": TYPE_STRING,
+			"hint": PROPERTY_HINT_FILE, "hint_string": "*.gd"})
+	# Project tracks, adapters and eases, so previews and menus know them.
+	CineRegistry.load_project_registration()
 	_panel = SequencerPanel.new()
 	_panel.plugin = self
 	_panel.custom_minimum_size = Vector2(0, 220)
@@ -22,6 +29,9 @@ func _exit_tree() -> void:
 		remove_control_from_bottom_panel(_panel)
 		_panel.queue_free()
 		_panel = null
+	# Drop the project's handlers and callables while their scripts are still alive: static
+	# dictionaries holding them crash the editor at exit otherwise.
+	CineRegistry.clear()
 
 
 func _handles(object: Object) -> bool:

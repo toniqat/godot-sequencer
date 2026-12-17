@@ -47,4 +47,5 @@ func _run() -> void:
 				for msg in t.failures:
 					print("         " + msg)
 	print("%d tests, %d checks, %d failed" % [total, checks, failed])
+	CineRegistry.clear()
 	quit(1 if failed > 0 else 0)

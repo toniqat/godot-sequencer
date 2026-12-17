@@ -34,6 +34,7 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | D9 | **라이선스 MIT** (`LICENSE`) | 2026-12-17 |
 | D10 | **지원 최소 버전 Godot 4.5.** 개발은 4.7 기준, 단위 시험과 문법 검사는 4.5 에서도 돌린다. 4.6 / 4.7 에서 생긴 API 는 쓰지 않는다 | 2026-12-17 |
 | D11 | **트랙 데이터와 동작 분리.** 시퀀스 파일은 플러그인 스크립트만 참조한다. 프로젝트 트랙은 `CineTrack` 데이터(`type` 이름)로 저장하고 동작은 등록한 `CineTrackHandler`가 맡는다. 핸들러가 없어도 시퀀스가 열리고 데이터가 보존된다 (RUNTIME 3.1, 6) | 2026-12-17 |
+| D12 | **가변 길이 구간은 Gate 정지로 표현.** 길이가 게임에 달린 일(걷기, 상호작용)은 이벤트 + 같은 시각의 게이트로 두고, 게임이 끝나면 게이트를 연다. 골든 비교는 `--align markers` (RUNTIME 4.6) | 2026-12-17 |
 
 ## 저장소 구성
 
@@ -69,8 +70,12 @@ godot-sequencer/
 - `addons/cine_sequencer/editor/`와 `addons/cine_tools/`의 스크립트에는 `class_name`을 쓰지 않는다 (RUNTIME 9).
 - 공개 저장소다. 특정 게임의 고유 내용(이름, 스토리, 소스 경로)을 코드나 문서에 넣지 않는다.
 - 커밋과 push 는 사용자가 요청할 때만.
-- 단계마다 "완료 기준"을 실제로 확인하고 체크한다. 확인 못 한 것은 체크하지 않고 이유를 진행 기록에 적는다.
-- 설계를 바꾸면 해당 설계 문서를 고치고, 진행 기록에 "무엇을 왜 바꿨는지" 한 줄 남긴다. 사용자 결정(D1 ~ D11)을
+- 단계마다 "완료 기준"을 실제로 확인한다. 끝난 항목 / 단계는 `ROADMAP.md`에서 지우고 진행 기록에 남긴다. 확인 못
+  한 것은 남겨 두고 이유를 진행 기록에 적는다.
+- 데모 자산 재생성: `-s res://demo/build_demo.gd` (`demo/cutscenes/sequences.gd`를 고친 뒤). 골든 회귀(실제 프레임):
+  `-s res://tests/run_golden.gd [-- --case=standard|pickup] [--update]`.
+- `-s`로 도는 스크립트에서 프로젝트 등록(`register()`)을 했으면 `quit()` 전에 `CineRegistry.clear()` (RUNTIME 6).
+- 설계를 바꾸면 해당 설계 문서를 고치고, 진행 기록에 "무엇을 왜 바꿨는지" 한 줄 남긴다. 사용자 결정(D1 ~ D12)을
   뒤집어야 하면 먼저 사용자에게 묻는다.
 
 ## 열린 질문 (진행 중 사용자에게 확인)
@@ -132,3 +137,34 @@ godot-sequencer/
   - 설계 변경: 샘플은 `evaluated` 훅이 아니라 프레임 시작(`process_frame`)에 한다 (트윈까지 반영, 코드 컷씬과 같은
     기준). 덤프도 같은 샘플 함수를 쓴다 (TOOLS 3.2, 4.5). JSON 에 채널 형(`types`)과 노드 경로(`path`)를 더함 (TOOLS
     4.2). `--align markers`는 프레임 사이를 보간 (TOOLS 4.3).
+- 2026-12-17, 3단계: 수직 슬라이스 (`demo/`). 사용자 결정: 가변 길이는 Gate (D12), 완료된 항목은 ROADMAP 에서 지움.
+  프로젝트 쪽: 등록 스크립트(`demo_register.gd`, 프로젝트 설정 `cine_sequencer/register_script`), 기본 도형 관절
+  캐릭터 + `@tool` 아닌 캐릭터 스크립트와 래퍼(`character_rig.gd`), `character` 어댑터, 프로젝트 이징 `smooth` / `snap`,
+  프로젝트 트랙 Pose(이름 포즈 블렌드, 블렌드 도중 키는 반쯤 섞인 포즈에서 시작) / Dialogue(`hold_until_done` 줄,
+  타이핑) / Fade, 샘플러 `character`. 컷씬 A: 코드 버전(`pickup_code.gd`, 타이머 await 사슬 + 트윈, 걷기 길이는 시작
+  위치에 달림)을 녹화해 `demo/golden/pickup.golden.json`으로 두고, 빌더로 옮긴 시퀀스(`build_pickup`, 걷기는 이벤트 +
+  게이트)를 비교. 컷씬 B(`build_duet`): 카메라 한 대 달리, 두 캐릭터 포즈, 대사 2줄(게이트), 페이드 인 / 아웃, 주인공
+  회전은 `from_current`. 결과:
+  - 됨: A 가 골든 통과. 최대 오차 0.000015 도 (`--align markers`). 시작 위치를 바꿔 걷기가 48 프레임 길어져도 통과.
+    pose 키를 한 프레임 옮기면 실패로 잡힘 (머리 12 도). `run_golden.gd`의 `pickup` 사례로 연결.
+  - 됨: 두 컷씬이 시퀀스로 재생. skip(A: `on_skip`으로 아이템 지급, 걷기는 셸이 끝냄), abort, 재생 중 씬 전환
+    (`change_scene_to_packed`: `_exit_tree`의 abort 로 finished 1 회, RESTORE 트랙 복구, 스포너블 해제)이 두 컷씬에서
+    정상. 실행(`demo_world.tscn --mode=...`)과 단위 시험(`test_demo.gd`) 둘 다.
+  - 됨: 0단계 남은 항목 중 "`@tool` 아닌 스크립트": headless 에디터(임시 프로브 플러그인, 확인 후 삭제)에서
+    `demo_world.tscn`을 열고 duet 미리보기. Friend 스크립트는 placeholder(`_ready` 안 돎)인데 어댑터가 래퍼를 만들어
+    포즈가 바뀌고, 대역 주인공이 `preview_transform`에 뜨고, 복구도 됨 (RUNTIME 6.2).
+  - 됨: 단위 시험 62개 / 1500 검사, 4.7 과 4.5 통과. 골든 두 사례 4.7 / 4.5 통과.
+  - UI 전에 고칠 설계 변경 목록 (전부 반영):
+    1. 등록 스크립트 설정이 설계에만 있고 구현이 없었다 -> `CineRegistry.load_project_registration()`, 플러그인 시작 시
+       호출, `project.godot`에 데모 등록 (RUNTIME 6, EDITOR 2).
+    2. 레지스트리 정적 변수에 프로젝트 Callable 이 남으면 종료 시 segfault (4.7 에서도) -> `CineRegistry.clear()`,
+       플러그인 `_exit_tree`와 `-s` 스크립트 끝에서 호출 (RUNTIME 6). 4.7 의 `--import` 종료 코드가 0 으로 돌아옴.
+    3. 게이트 시각에 시작하는 구간이 대기 중에도 평가되어 게임 코드(걷기 사이클)와 싸움 -> 멈춘 동안에는 그 시각에
+       시작하는 구간을 시작 전으로 봄 (`ctx.holding`, RUNTIME 4.6). 0.1 ms 미루는 우회를 없앰.
+    4. await 사슬의 실제 프레임 수가 명목과 다름 (타이머 생성 위치, 콜백 단계) -> `CineBuilder.timer_seconds()` /
+       `then_timer()`, 옮기기 규칙표 (RUNTIME 8.1).
+    5. diff 마커 정렬이 녹화 끝을 기준점으로 삼아 꼬리를 늘림 -> 마지막 기준점 뒤는 1:1 (TOOLS 4.3).
+    6. 녹화가 첫 프레임 뒤에 시작하면 jitter fix 때문에 앞 프레임이 고르지 않음 -> `--cine-record`면 녹화기 생성 시
+       jitter fix 0 (TOOLS 3.2).
+  - 발견 -> 반영: 셸 책임. 컷씬이 시작한 게임 코드(걷기)는 abort 때 셸이 멈추고 skip 때 끝낸다 (`demo_world.gd`).
+  - 알려진 문제 그대로: Godot 4.5 의 종료 시 segfault (139). 위 2 로 4.7 은 해결됐지만 4.5 는 남음. 결과 줄로 판정.

@@ -57,11 +57,22 @@ func evaluate(t: float, ctx: CineContext) -> void:
 			if target == null and track.wants_target():
 				continue
 		var active := track.active_at(t)
+		if ctx.holding and not active.is_empty():
+			active = not_started_at_hold(active, t)
 		if active.is_empty() and not track.always_evaluate():
 			continue
 		ctx.current_binding = e.binding
 		track.evaluate(t, active, target, ctx)
 	ctx.current_binding = &""
+
+
+## While time holds at t (a gate), a section starting exactly at t has not started: it begins
+## when the gate opens, so it does not overwrite what game code does during the wait. Sections
+## with pre extrapolation are active before their start anyway and stay.
+static func not_started_at_hold(active: Array, t: float) -> Array:
+	return active.filter(func(a: Dictionary) -> bool:
+		var s: CineSection = a.section
+		return not (s.pre == CineSection.Extrap.NONE and absf(s.start - t) < 1e-9))
 
 
 ## Calls seeked() on every track (after a discontinuous jump).

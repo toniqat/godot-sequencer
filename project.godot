@@ -8,6 +8,10 @@ config/name="godot-sequencer"
 run/main_scene="res://tests/scenes/demo.tscn"
 config/features=PackedStringArray("4.5", "Forward Plus")
 
+[cine_sequencer]
+
+register_script="res://demo/demo_register.gd"
+
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/cine_sequencer/plugin.cfg")

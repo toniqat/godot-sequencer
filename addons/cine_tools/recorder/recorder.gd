@@ -51,6 +51,9 @@ func _init() -> void:
 			_only = a.substr(14).split(",", false)
 		elif a.begins_with("--cine-out="):
 			out_dir = a.substr(11)
+	# Even steps from the first frame on, also when begin() comes later than this node.
+	if enabled:
+		Engine.physics_jitter_fix = 0.0
 
 
 func _enter_tree() -> void:

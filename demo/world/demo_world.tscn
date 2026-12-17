@@ -1,0 +1,76 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://demo/world/demo_world.gd" id="1_jxkpg"]
+[ext_resource type="PackedScene" path="res://demo/character/character.tscn" id="2_p7ei4"]
+[ext_resource type="Script" path="res://demo/character/demo_character.gd" id="3_fjy2i"]
+
+[sub_resource type="Environment" id="Environment_qjnu7"]
+background_mode = 1
+background_color = Color(0.55, 0.65, 0.75, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.6, 0.6, 0.65, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_i768a"]
+albedo_color = Color(0.45, 0.5, 0.4, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_knt8x"]
+size = Vector2(20, 20)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_to4tr"]
+albedo_color = Color(0.95, 0.75, 0.2, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_c1jkl"]
+size = Vector3(0.24, 0.24, 0.24)
+
+[node name="DemoWorld" type="Node3D" unique_id=417628898]
+script = ExtResource("1_jxkpg")
+
+[node name="Environment" type="WorldEnvironment" parent="." unique_id=169307556]
+environment = SubResource("Environment_qjnu7")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=97824461]
+transform = Transform3D(0.81915206, -0.46984634, 0.32898995, 0, 0.57357645, 0.81915206, -0.57357645, -0.6710101, 0.46984634, 0, 0, 0)
+shadow_enabled = true
+
+[node name="Floor" type="MeshInstance3D" parent="." unique_id=307802596]
+material_override = SubResource("StandardMaterial3D_i768a")
+mesh = SubResource("PlaneMesh_knt8x")
+
+[node name="Item" type="MeshInstance3D" parent="." unique_id=500573115]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.6, 0.12, -1.2)
+material_override = SubResource("StandardMaterial3D_to4tr")
+mesh = SubResource("BoxMesh_c1jkl")
+
+[node name="Friend" type="Node3D" parent="." unique_id=1140557412 instance=ExtResource("2_p7ei4")]
+transform = Transform3D(0.25881907, 0, 0.9659258, 0, 1, 0, -0.9659258, 0, 0.25881907, 3.3, 0, -0.1)
+script = ExtResource("3_fjy2i")
+
+[node name="GameCamera" type="Camera3D" parent="." unique_id=1599922589]
+transform = Transform3D(1, 0, 0, 0, 0.9524241, 0.30477569, 0, -0.30477569, 0.9524241, -2.5, 2.6, 6.8)
+current = true
+fov = 60.0
+
+[node name="CutsceneCamera" type="Camera3D" parent="." unique_id=836875155]
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=292434646]
+
+[node name="Fade" type="ColorRect" parent="HUD" unique_id=845325887]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
+
+[node name="Dialogue" type="Label" parent="HUD" unique_id=36306237]
+visible = false
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -120.0
+offset_bottom = -40.0
+theme_override_font_sizes/font_size = 28
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+horizontal_alignment = 1
+autowrap_mode = 3

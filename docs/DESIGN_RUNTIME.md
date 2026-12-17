@@ -267,6 +267,15 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
   플레이어는 `time`(멈춤)과 `wall`(재생 시작 후 실제 흐른 시간, 멈추지 않음) 두 시계를 `ctx`에 준다. 노이즈는 `wall`
   기준.
 - `skip()`은 모든 게이트를 연다. 에디터 미리보기에서 게이트는 무시된다 (툴바 토글로 "게이트에서 멈춤" 가능).
+- **게이트 시각에 시작하는 구간** (3단계에서 추가): 시간이 t 에 멈춰 있는 동안(게이트, `hold_until_done` 끝)에는
+  정확히 t 에 시작하는 구간(`pre` 외삽 없음)을 아직 시작 전으로 본다 (`ctx.holding`, `CineEvaluator.not_started_at_hold`).
+  게이트가 열리면 시작한다. 이유: 대기 중에 게임 코드가 같은 대상을 움직이는데(데모의 걷기 사이클), 게이트 시각에
+  걸친 구간이 매 프레임 기준 포즈를 덮어써서 싸웠다. 구간을 게이트 뒤로 조금 미루는 우회는 프레임 스냅 편집에서
+  표현할 수 없다. seek(t)는 멈춤이 아니므로 그 구간을 평가한다 (시험: `test_player.gd`
+  `test_section_at_gate_starts_when_opened`).
+- **가변 길이 구간은 Gate 로 표현한다** (결정 D12, 3단계 확정). 길이가 게임에 달린 일(목표까지 걷기, 상호작용)은
+  이벤트로 시작하고 같은 시각의 게이트에서 기다린다. 게임이 끝나면 `open_gate`. 속도 채널 적분 방식은 쓰지 않는다.
+  골든 비교는 `--align markers` (TOOLS 4.3). 데모 컷씬 A 의 `walk` / `walked`가 예.
 
 ### 4.7 Time 트랙
 
@@ -308,7 +317,14 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 ## 6. 확장 API (범용성의 핵심, D1)
 
 플러그인은 게임 코드를 절대 참조하지 않는다. 프로젝트 쪽 등록 스크립트가 시작 시 1회 등록한다
-(`@tool`. 에디터에서는 플러그인이 프로젝트 설정 `cine_sequencer/register_script` 경로를 읽어 호출한다).
+(`@tool`, `static func register()`. 에디터에서는 플러그인이 시작할 때 프로젝트 설정
+`cine_sequencer/register_script` 경로의 스크립트를 `CineRegistry.load_project_registration()`으로 부른다. 게임은
+같은 함수를 부르거나 자기 스크립트를 직접 부른다). 예: `demo/demo_register.gd`.
+
+- 레지스트리는 정적 변수에 등록 내용을 담는다. 프로젝트의 Callable / 핸들러가 남은 채 엔진이 종료되면 종료 시점에
+  segfault 가 난다 (3단계 발견, 4.7 에서도 재현). 그래서 플러그인은 `_exit_tree`에서 `CineRegistry.clear()`를
+  부르고, `-s`로 도는 스크립트(빌더, 시험 실행기)도 `quit()` 전에 부른다. 4.5 의 종료 segfault 는 이것과 별개로 남아
+  있다 (README 알려진 문제).
 
 ### 6.1 CineRegistry
 
@@ -337,7 +353,10 @@ CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
   `RefCounted` 객체는 메서드가 정상 동작한다. 반면 편집 중인 씬의 노드에 붙은 `@tool`이 아닌 스크립트는
   placeholder 라서 메서드 호출이 실패한다 (`Attempt to call a method on a placeholder instance`). 그래서 factory 는
   에디터(`ctx.in_editor`)에서 노드 스크립트의 메서드를 부르지 말고, 래퍼 객체를 새로 만들어 노드 트리를 직접
-  다루게 한다. 이 패턴은 3단계 `demo/`의 캐릭터 어댑터로 보여 준다.
+  다루게 한다. 이 패턴은 `demo/demo_register.gd`의 `character` 어댑터가 보여 준다: 게임에서는 캐릭터 스크립트가
+  만든 래퍼를 돌려주고, 에디터에서는 노드 트리 위에 래퍼를 새로 만든다. 3단계에서 headless 에디터(임시 프로브
+  플러그인)로 확인: `demo_world.tscn`의 Friend 노드 스크립트는 placeholder(`_ready` 안 돎)인데, 미리보기 seek 로
+  포즈가 바뀌고 복구도 된다.
 
 ### 6.3 트랙 핸들러가 구현할 것
 
@@ -423,6 +442,21 @@ b.save("res://demo/sequences/pickup.tres")
 - 빌더 스크립트는 headless 로 실행한다 (`-s res://.../build_<name>.gd`). 사용자가 에디터에서 그 시퀀스를
   손대기 시작하면 그 빌더는 다시 돌리지 않는다 (덮어씀 방지: 빌더는 대상 파일에 `authored = true` 메타가 있으면
   거부하고, 에디터는 첫 편집 저장 때 그 메타를 켠다).
+
+### 8.1 코드 컷씬을 프레임 단위로 똑같이 옮기기 (3단계 확인)
+
+`--fixed-fps`에서 측정한 Godot 의 동작 (4.5, 4.7). 이걸 모르고 명목 시간을 옮기면 await 하나마다 한 프레임씩 어긋난다.
+
+| 코드 | 실제 | 시퀀스로 옮길 때 |
+|---|---|---|
+| `_process`(또는 거기서 방출된 시그널)에서 만든 타이머 `await create_timer(d)` | 만든 프레임을 한 프레임으로 센다. 뒤 코드는 `floor(d * fps)` 프레임 뒤 (0.35 초 = 10 프레임) | `CineBuilder.timer_seconds(d, fps, false)` |
+| 다른 타이머의 timeout 안에서 만든 타이머 (await 사슬의 두 번째부터) | 다음 프레임부터 센다. 한 프레임 더 (0.8 초 = 25 프레임) | `timer_seconds(d, fps, true)`, 커서는 `then_timer(d)` |
+| 트윈 | 만든 프레임에 바로 한 스텝 진행. 지연 없음 | 시각 그대로 키 |
+| 타이머 콜백에서 `_process`로 도는 게임 동작 시작 (걷기) | 콜백은 그 프레임의 모든 노드 `_process` 뒤에 돈다 | 이벤트를 한 프레임 뒤에 둔다 (시퀀스 이벤트는 `CinePlayer._process` 안에서 발동해 한 프레임 이르다) |
+| 트윈 `finished` | 끝 값에 닿은 다음 스텝에 방출 (1/30 이 double 에서 조금 작다) | 녹화가 한 프레임 길다. diff 의 마커 정렬이 꼬리를 1:1 로 맞춘다 (TOOLS 4.3) |
+
+이 규칙으로 데모 컷씬 A 를 옮기면 코드 버전과 0.0001 도 안에서 같다 (`demo/cutscenes/sequences.gd`,
+`tests/run_golden.gd -- --case=pickup`).
 
 ## 9. export 필터
 

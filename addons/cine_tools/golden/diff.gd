@@ -144,16 +144,23 @@ static func _frame_map(a: RefCounted, b: RefCounted, o: Dictionary) -> Array:
 		var last: Array = anchors.back()
 		if pair[0] > last[0] and pair[1] > last[1] and pair[0] < a.frames - 1 and pair[1] < b.frames - 1:
 			anchors.append(pair)
-	anchors.append([a.frames - 1, b.frames - 1])
+	# Between anchors frames map by proportion. After the last anchor time runs 1:1 again (the
+	# end is not an event: a recording that ends a frame later, because a tween reports finished
+	# one step after it reached its end value, must not stretch the tail). Frames past the end of
+	# b compare with b's last frame, its final state.
 	var k := 0
+	var last_b := float(b.frames - 1)
 	for f in a.frames:
-		while k < anchors.size() - 2 and f > anchors[k + 1][0]:
+		while k < anchors.size() - 1 and f >= anchors[k + 1][0]:
 			k += 1
 		var a0: int = anchors[k][0]
-		var a1: int = anchors[k + 1][0]
 		var b0: int = anchors[k][1]
+		if k == anchors.size() - 1:
+			map[f] = minf(float(b0 + f - a0), last_b)
+			continue
+		var a1: int = anchors[k + 1][0]
 		var b1: int = anchors[k + 1][1]
-		map[f] = float(b0) if a1 == a0 else b0 + float(f - a0) * float(b1 - b0) / float(a1 - a0)
+		map[f] = b0 + float(f - a0) * float(b1 - b0) / float(a1 - a0)
 	return map
 
 

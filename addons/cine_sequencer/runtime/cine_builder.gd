@@ -59,6 +59,27 @@ func then(duration_ms: float) -> float:
 	return cursor
 
 
+## How long `await get_tree().create_timer(seconds).timeout` really waits at a fixed frame rate,
+## seen from a sequence, for porting await chains exactly (measured with --fixed-fps):
+## - a timer created during _process (or in a signal emitted from it) counts the frame it was
+##   created in as a whole frame, so what follows the await starts floor(seconds * fps) frames
+##   later (0.35 s at 30 fps: 10 frames, 0.333 s);
+## - a timer created inside another timer's timeout callback (in an await chain, every await
+##   that follows a timer await) starts counting in the next frame: one frame more.
+## Tweens have no such lag: a tween created anywhere before the end of a frame runs that frame.
+static func timer_seconds(seconds: float, fps: int, after_timer: bool) -> float:
+	var frames := floori(seconds * fps + 1e-6)
+	if after_timer:
+		frames += 1
+	return float(frames) / float(fps)
+
+
+## Moves the cursor past an `await create_timer(seconds)` (see timer_seconds) and returns it.
+func then_timer(seconds: float, after_timer := true) -> float:
+	cursor += timer_seconds(seconds, sequence.fps, after_timer)
+	return cursor
+
+
 # --- bindings ------------------------------------------------------------------------------------
 
 ## opts: path (NodePath string), unique, group, adapter, preview (PackedScene),

@@ -1,0 +1,290 @@
+extends "res://tests/test_base.gd"
+## The demo project (ROADMAP stage 3): its tracks, adapter and registration, and the two demo
+## cutscenes: seek == play, dialogue holds, fade, the walk gate, skip, abort and scene change.
+
+const Register := preload("res://demo/demo_register.gd")
+const Rig := preload("res://demo/character/character_rig.gd")
+const PoseTrack := preload("res://demo/tracks/pose_track.gd")
+const Sequences := preload("res://demo/cutscenes/sequences.gd")
+const Staging := preload("res://demo/cutscenes/staging.gd")
+const DemoEase := preload("res://demo/demo_ease.gd")
+const CHARACTER := "res://demo/character/character.tscn"
+const DT := 1.0 / 30.0
+
+
+## The nodes the demo sequences bind to, under a "World" node: Hero (bound at runtime), Friend,
+## HUD/Fade, HUD/Dialogue. Returns {world, hero, friend, fade, dialogue}.
+func _world() -> Dictionary:
+	Register.register()
+	var world := add_node(Node3D.new(), "World")
+	var hero: Node3D = load(CHARACTER).instantiate()
+	hero.name = "Hero"
+	world.add_child(hero)
+	hero.global_position = Staging.ITEM_SPOT
+	var friend: Node3D = load(CHARACTER).instantiate()
+	friend.name = "Friend"
+	world.add_child(friend)
+	friend.position = Staging.FRIEND_POS
+	friend.rotation_degrees.y = Staging.FRIEND_YAW
+	var hud := CanvasLayer.new()
+	hud.name = "HUD"
+	world.add_child(hud)
+	var fade := ColorRect.new()
+	fade.name = "Fade"
+	fade.color = Color(0, 0, 0, 0)
+	hud.add_child(fade)
+	var label := Label.new()
+	label.name = "Dialogue"
+	label.visible = false
+	hud.add_child(label)
+	return {"world": world, "hero": hero, "friend": friend, "fade": fade, "dialogue": label}
+
+
+func _player(w: Dictionary, seq: CineSequence) -> CinePlayer:
+	var p := CinePlayer.new()
+	p.sequence = seq
+	p.lookup_root = w.world
+	w.world.add_child(p)
+	p.bind(&"hero", w.hero)
+	return p
+
+
+func _pose_close(a: Dictionary, b: Dictionary, eps: float, msg: String) -> void:
+	var worst := 0.0
+	for j in Rig.JOINTS:
+		var qa: Quaternion = a[j]
+		var qb: Quaternion = b[j]
+		worst = maxf(worst, _angle_deg(qa, qb))
+	checks += 1
+	if worst > eps:
+		failures.append("%s: poses differ by %.4f deg" % [msg, worst])
+
+
+## Angle between two rotations in 64 bit math (acos of a 32 bit dot is ~0.05 deg noisy near 0).
+static func _angle_deg(qa: Quaternion, qb: Quaternion) -> float:
+	var sgn := -1.0 if qa.dot(qb) < 0.0 else 1.0
+	var a := [float(qa.x), float(qa.y), float(qa.z), float(qa.w)]
+	var b := [sgn * qb.x, sgn * qb.y, sgn * qb.z, sgn * qb.w]
+	var diff := 0.0
+	var sum := 0.0
+	for i in 4:
+		diff += (a[i] - b[i]) * (a[i] - b[i])
+		sum += (a[i] + b[i]) * (a[i] + b[i])
+	return rad_to_deg(4.0 * atan2(sqrt(diff), sqrt(sum)))
+
+
+# --- tracks, adapter, registration ----------------------------------------------------------------
+
+func test_pose_overlap_starts_from_half_blend() -> void:
+	Register.register()
+	var s := CineSection.make(0.0, 2.0)
+	s.add_item({"t": 0.0, "value": "look_left", "blend": 0.4})
+	s.add_item({"t": 0.2, "value": "crouch", "blend": 0.3})
+	var base := Rig.pose("idle")
+	var half := Rig.blend(base, Rig.pose("look_left"), DemoEase.smooth(0.5))
+	_pose_close(PoseTrack.pose_in_section(s, 0.2, base), half, 1e-4, "at the second key")
+	var want := Rig.blend(half, Rig.pose("crouch"), DemoEase.smooth(0.5))
+	_pose_close(PoseTrack.pose_in_section(s, 0.35, base), want, 1e-4, "second blend from the half pose")
+	_pose_close(PoseTrack.pose_in_section(s, 1.0, base), Rig.pose("crouch"), 1e-4, "settled")
+	_pose_close(PoseTrack.pose_in_section(s, -0.1, base), base, 1e-6, "before the first key")
+
+
+func test_pose_validate() -> void:
+	Register.register()
+	var t := CineRegistry.create_track("Pose")
+	var s := CineSection.make(0.0, 1.0)
+	s.add_item({"t": 0.0, "value": "idle"})
+	s.add_item({"t": 0.5, "value": "moonwalk", "ease": "nope"})
+	eq(t.validate(s, null).size(), 2, "unknown pose and ease")
+	eq(t.section_label(s), "idle > moonwalk", "label")
+
+
+func test_character_adapter_paths() -> void:
+	var w := _world()
+	var f := CineRegistry.adapter_factory(&"character")
+	var ctx := CineContext.new()
+	ok(f.call(w.hero, ctx) == w.hero.rig, "game: the rig the character script made")
+	ctx.in_editor = true
+	var ed: Object = f.call(w.hero, ctx)
+	ok(ed != w.hero.rig and ed.has_method("set_pose"), "editor: a new rig, the node script is not called")
+	var bare := add_node(Node3D.new(), "Bare")
+	var torso := Node3D.new()
+	torso.name = "Torso"
+	bare.add_child(torso)
+	ctx.in_editor = false
+	var r: Object = f.call(bare, ctx)
+	ok(r != null and r.joints.has(&"Torso"), "a node without the script still gets a rig")
+
+
+func test_register_script_setting() -> void:
+	eq(str(ProjectSettings.get_setting(CineRegistry.REGISTER_SETTING, "")), "res://demo/demo_register.gd",
+			"project setting")
+	CineRegistry.reset()
+	ok(CineRegistry.load_project_registration(), "registration ran")
+	for n in ["Pose", "Dialogue", "Fade"]:
+		ok(CineRegistry.track_names().has(n), n + " registered")
+	ok(CineRegistry.has_ease("smooth"), "project ease registered")
+	near(CineRegistry.apply_ease("smooth", 0.25), DemoEase.smooth(0.25), 1e-12, "same curve")
+
+
+func test_builder_timer_seconds() -> void:
+	near(CineBuilder.timer_seconds(0.7, 30, false), 0.7, 1e-9, "first await")
+	near(CineBuilder.timer_seconds(0.8, 30, true), 25.0 / 30.0, 1e-9, "chained await: one frame more")
+	near(CineBuilder.timer_seconds(0.35, 30, false), 10.0 / 30.0, 1e-9, "creation frame counts whole")
+	var b := CineBuilder.new(5.0, 30)
+	b.then_timer(0.4, false)
+	near(b.then_timer(0.4), 25.0 / 30.0, 1e-9, "cursor")
+
+
+func test_saved_sequences_reference_no_project_scripts() -> void:
+	# D11: a sequence file stores project tracks as data, never the project's scripts.
+	for path in ["res://demo/sequences/pickup.tres", "res://demo/sequences/duet.tres"]:
+		var text := FileAccess.get_file_as_string(path)
+		ok(text != "", path + " exists (demo/build_demo.gd)")
+		ok(not text.contains("demo/tracks") and not text.contains("demo_register"), path + " has no project script")
+		ok(text.contains("type = \"Pose\""), path + " has Pose tracks")
+	Register.register()
+	var built := Sequences.build_pickup()
+	var saved: CineSequence = load("res://demo/sequences/pickup.tres")
+	near(saved.length, built.length, 1e-9, "saved pickup is the built one (rebuild with build_demo.gd)")
+	eq(saved.find_marker(Sequences.WALK_GATE).time, built.find_marker(Sequences.WALK_GATE).time, "gate time")
+
+
+# --- cutscenes ------------------------------------------------------------------------------------
+
+## Plays seq in fixed steps, opening each gate as soon as it is reached. Returns
+## [[time, friend pose, hero transform, fade, visible characters], ...] for every step.
+func _play_states(w: Dictionary, seq: CineSequence) -> Array:
+	var p := _player(w, seq)
+	p.gate_reached.connect(func(g): p.open_gate(g))
+	var out: Array = []
+	p.play()
+	var guard := 0
+	while p.is_active() and guard < 2000:
+		out.append([p.time, w.friend.rig.get_pose(), w.hero.global_transform, w.fade.color.a,
+				w.dialogue.visible_characters if w.dialogue.visible else -2])
+		p.advance(DT)
+		guard += 1
+	return out
+
+
+func test_duet_seek_equals_play() -> void:
+	var w := _world()
+	var states := _play_states(w, Sequences.build_duet())
+	ok(states.size() > 200, "played")
+	for c in tree.root.get_children():
+		tree.root.remove_child(c)
+		c.free()
+	w = _world()
+	var p := _player(w, Sequences.build_duet())
+	for i in [5, 30, 47, 70, 95, 150, 200, states.size() - 3]:
+		var s: Array = states[i]
+		p.seek(s[0])
+		_pose_close(w.friend.rig.get_pose(), s[1], 1e-3, "friend pose at %.3f" % s[0])
+		near_xf(w.hero.global_transform, s[2], 1e-4, "hero turn at %.3f" % s[0])
+		near(w.fade.color.a, s[3], 1e-5, "fade at %.3f" % s[0])
+		eq(w.dialogue.visible_characters if w.dialogue.visible else -2, s[4], "dialogue at %.3f" % s[0])
+	p.abort()
+
+
+func test_duet_dialogue_holds_and_restores() -> void:
+	var w := _world()
+	var p := _player(w, Sequences.build_duet())
+	var gates: Array = []
+	p.gate_reached.connect(func(g): gates.append(g))
+	p.play()
+	near(w.fade.color.a, 1.0, 1e-6, "starts covered")
+	while p.time < 1.2 - 1e-6:
+		p.advance(DT)
+	ok(w.dialogue.visible, "line shown")
+	eq(w.dialogue.text, "Friend: Found something?", "speaker and text")
+	eq(w.dialogue.visible_characters, int(floor((p.time - 1.0) * 40.0)), "types on")
+	near(w.fade.color.a, 0.0, 1e-6, "faded in")
+	for i in 90:
+		p.advance(DT)
+	eq(gates, [&"line1"], "held at the first line")
+	near(p.time, 3.0, 1e-6, "time stops at the line end")
+	eq(w.dialogue.visible_characters, -1, "whole line while waiting")
+	p.open_gate(&"line1")
+	p.advance(DT)
+	ok(p.time > 3.0, "goes on")
+	ok(not w.dialogue.visible, "no line between the lines")
+	var finished := [false]
+	p.finished.connect(func(): finished[0] = true)
+	for i in 400:
+		if gates.size() == 2 and p.is_waiting_at_gate():
+			p.open_gate(&"line2")
+		p.advance(DT)
+	eq(gates, [&"line1", &"line2"], "second line held too")
+	ok(finished[0] and not p.was_skipped, "finished")
+	near(w.fade.color.a, 0.0, 1e-6, "fade restored after the fade out")
+	ok(not w.dialogue.visible, "dialogue restored")
+
+
+func test_pickup_walk_gate_and_skip() -> void:
+	var w := _world()
+	w.hero.global_position = Staging.HERO_START
+	var p := _player(w, Sequences.build_pickup())
+	var events: Array = []
+	p.event.connect(func(n, _a): events.append(n))
+	p.play()
+	var cams := p.get_children().filter(func(c): return c is CineCamera)
+	eq(cams.size(), 1, "cut camera spawned")
+	for i in 120:
+		p.advance(DT)
+	ok(p.is_waiting_at_gate(), "waits for the walk")
+	eq(events, [&"walk"], "walk event at the gate")
+	var gate := p.sequence.find_marker(Sequences.WALK_GATE)
+	near(p.time, gate.time, 1e-9, "held at the gate")
+	p.skip()
+	eq(events, [&"walk", &"pickup"], "on_skip event fired")
+	ok(p.was_skipped and not p.is_active(), "skipped and finished")
+	ok(not is_instance_valid(cams[0]) or cams[0].is_queued_for_deletion(), "cut camera freed")
+	ok(p.output_camera == null or not p.output_camera.current, "camera given back")
+
+
+func test_pickup_after_walk_resumes() -> void:
+	var w := _world()
+	var p := _player(w, Sequences.build_pickup())
+	var events: Array = []
+	p.event.connect(func(n, _a): events.append(n))
+	p.gate_reached.connect(func(g): p.open_gate(g))  # an instant walk
+	p.play()
+	for i in 300:
+		p.advance(DT)
+	eq(events, [&"walk", &"pickup"], "events in order")
+	ok(not p.is_active() and not p.was_skipped, "played to the end")
+	_pose_close(w.hero.rig.get_pose(), Rig.pose("idle"), 1e-3, "ends idle")
+
+
+func test_scene_change_aborts_and_restores() -> void:
+	for which in ["duet", "pickup"]:
+		var w := _world()
+		var p := _player(w, Sequences.build_duet() if which == "duet" else Sequences.build_pickup())
+		var finished := [false]
+		p.finished.connect(func(): finished[0] = true)
+		p.play()
+		for i in 45:
+			p.advance(DT)
+		# change_scene_to_*: the current scene leaves the tree, then is freed.
+		var world: Node = w.world
+		world.get_parent().remove_child(world)
+		ok(finished[0] and p.was_aborted, "finished once, aborted")
+		ok(not p.is_active(), "session closed")
+		near(w.fade.color.a, 0.0, 1e-6, "fade restored")
+		ok(not w.dialogue.visible, "dialogue restored")
+		ok(p.get_children().filter(func(c): return c is CineCamera and not c.is_queued_for_deletion()).is_empty(),
+				"spawned cameras freed")
+		world.free()
+
+
+func test_abort_keeps_game_state() -> void:
+	var w := _world()
+	var p := _player(w, Sequences.build_duet())
+	p.play()
+	for i in 45:
+		p.advance(DT)
+	p.abort()
+	ok(p.was_aborted and not p.was_skipped, "aborted")
+	near(w.fade.color.a, 0.0, 1e-6, "fade restored (RESTORE)")
+	ok(not w.dialogue.visible, "dialogue restored (RESTORE)")
