@@ -1,0 +1,147 @@
+# DESIGN_CAMERA: 컷, 블렌드, 리그, 노이즈, 임펄스
+
+카메라 기능은 전부 코어 플러그인에 둡니다 (결정 D5). 위치는 `addons/cine_sequencer/runtime/camera/`.
+Unity의 Cinemachine과 UE의 Cine Camera / Rig Rail / Look-at Tracking / Camera Shake 에 해당하는 부분입니다.
+
+## 1. 구조
+
+```
+runtime/camera/
+  cine_camera.gd            CineCamera (Node3D): 컷 카메라. 실제 렌더는 하지 않고 값만 가진다
+  cine_camera_state.gd      CineCameraState: transform, fov, near, far, focus_distance, aperture
+  cine_rig.gd               CineRig (기반): 리그가 카메라 상태를 만든다
+  rigs/rig_rail.gd          CineRigRail
+  rigs/rig_orbit.gd         CineRigOrbit
+  rigs/rig_framing.gd       CineRigFraming
+  rigs/rig_look_at.gd       CineRigLookAt
+  cine_noise_profile.gd     CineNoiseProfile (Resource)
+  cine_shake_pattern.gd     CineShakePattern (Resource)
+  cine_impulse.gd           CineImpulse (런타임 API + 소스)
+  tracks/camera_cut_track.gd, shake_track.gd, rig_track.gd
+```
+
+- **화면에 나가는 카메라는 하나**다: `CinePlayer.output_camera`. 기본은 플레이어가 만드는 `Camera3D`, 이 프로젝트는
+  메인 카메라를 넘긴다. 컷 카메라(`CineCamera`)는 값의 출처일 뿐이고 `Camera3D`가 아니다 (에디터에서는 기즈모용으로
+  프러스텀을 그린다).
+- 매 프레임 흐름: 각 `CineCamera`의 키 값 -> 그 카메라의 리그가 덮어씀 -> 컷 트랙이 현재 카메라(와 블렌드 상대)를
+  고름 -> 블렌드 -> 노이즈 / 쉐이크 / 임펄스를 더함 -> `output_camera`에 쓴다.
+
+## 2. CineCamera
+
+키로 가질 수 있는 채널: 위치, 회전, `fov`, `focus_distance`, `aperture`(DOF 양), `near`, `far`, `roll`.
+
+- DOF 는 `CameraAttributesPractical`의 near / far blur 로 옮긴다 (`focus_distance`, `aperture` -> blur 거리 / 양 변환식은
+  플러그인이 갖고, 프로젝트가 `dof_sink` 콜백으로 대체할 수 있다. 이 프로젝트의 Opening `_focus`는 near / far / 양을
+  직접 쓰므로 프로젝트 Focus 트랙으로 간다, PROJECT 3).
+- 보통 스포너블 바인딩으로 만든다 (시퀀스가 카메라를 소유). 맵 씬에 놓은 `CineCamera`를 possess 할 수도 있다.
+
+## 3. Camera Cut 트랙
+
+마스터 트랙. 구간 = 카메라 바인딩 id.
+
+| 구간 필드 | 설명 |
+|---|---|
+| `camera` | 바인딩 id |
+| `blend_in` | 초. 0 = 컷. 앞 구간의 카메라에서 이 카메라로 섞는다 |
+| `blend_curve` | 이징 프리셋 |
+| `blend_out` | 마지막 구간만: 게임 카메라로 섞어 나가는 시간 |
+| `from_game` | 첫 구간만: 게임 카메라에서 섞어 들어오는 시간 |
+| `lock_prev` | 블렌드 중 앞 카메라를 블렌드 시작 순간 값으로 얼릴지 (앞 카메라가 구간 밖에서 계속 움직이는 경우) |
+
+- 블렌드: 위치 lerp, 회전 slerp, fov / DOF lerp. 옵션 `arc`: 두 카메라가 같은 대상을 볼 때 직선 대신 대상 주위 호를
+  따라 섞는다 (Cinemachine의 spherical / cylindrical blend hint. 오피스 `_orbit` 같은 큰 회전에서 대상을 관통하지
+  않게).
+- **게임플레이 블렌드**: `CinePlayer.game_camera` 콜백이 매 프레임 게임 카메라의 transform / fov 를 준다. 블렌드
+  아웃이 끝나면 플레이어는 `output_camera`에서 손을 떼고 `finished`. 이 프로젝트의 "팔로우 카메라로 섞여 들어감"과
+  "전투 카메라로 이어짐"(`start_battle` `smooth_in`)이 여기에 해당한다.
+- 컷이 바뀌는 프레임에 `CinePlayer.cut` 시그널. 프로젝트는 이걸로 가림 처리(occlusion fade)나 TAA 히스토리 리셋을
+  한다.
+
+## 4. 리그
+
+리그는 `CineCamera`에 붙는 구간 트랙(`CineRigTrack`)이다. 구간 동안 그 리그가 카메라 상태를 만들고, 구간 밖에서는
+카메라 자체의 Transform 키가 쓰인다. 리그 구간끼리, 리그와 키 사이는 구간 ease 로 섞인다.
+리그의 수치 파라미터는 전부 채널이라 키를 줄 수 있다.
+
+### 4.1 Rail (UE Rig Rail, Cinemachine Dolly)
+
+- 대상: `Path3D` 바인딩. 채널 `position`(0..1 또는 미터), `offset`(Vector3), `roll`.
+- 방향: `path`(진행 방향) / `look_at`(4.4와 조합) / `keys`(카메라 회전 키 유지).
+- 에디터: 뷰포트에서 Path3D 를 평소처럼 편집. 웨이크의 드론 하강, 강제 획득의 "렌즈가 쫓아감"이 대상.
+
+### 4.2 Orbit
+
+- 채널: `center`(바인딩 + 소켓 + 오프셋), `yaw`, `pitch`, `distance`, `height`, `look_offset`.
+- 구면 좌표로 위치를 만들고 중심을 본다. 오피스의 "머리 주위를 천천히 돈다"가 대상. yaw 를 키 두 개와 `in_out`
+  이징으로 주면 기존 코드와 같은 식이 된다.
+
+### 4.3 Framing (Cinemachine Composer / Framing Transposer)
+
+대상들을 화면의 지정 위치에 두도록 카메라를 푼다. 위치가 매번 다른 컷씬(전투 안 컷씬, 강변 대화)의 핵심.
+**새로 구현한다** (D5). 전투 카메라 `src/render/camera_rig.gd`의 프레이밍 솔버는 참고만 하고, 전투는 그대로 둔다.
+
+| 파라미터 | 설명 |
+|---|---|
+| `targets` | [{binding, socket, weight, radius}] 여러 대상 (Target Group). 소켓은 어댑터가 제공하는 이름 (head, chest, feet) |
+| `screen` | 대상 무리의 중심이 놓일 화면 위치 (-1..1) |
+| `size` | 무리가 화면 높이에서 차지할 비율. 거리 또는 fov 로 맞춤 (`fit = distance / fov`) |
+| `yaw`, `pitch` | 대상 무리 기준 카메라 방향. `yaw_space = world / target_forward / line(a, b)` |
+| `dead_zone`, `soft_zone` | 이 영역 안에서는 카메라가 안 움직임 / 천천히 따라감 |
+| `damping` | 따라가는 지연 (초) |
+
+- 풀이: 대상 점들의 가중 중심과 경계 구를 구함 -> 방향(yaw, pitch)과 fov 로 거리 계산 -> `screen` 오프셋만큼 카메라를
+  횡이동(대상이 화면 그 위치에 오도록 역투영).
+- **damping 과 순수 함수**: 지연은 상태를 가진다. 재생 중에는 프레임 누적으로 계산하고, seek 직후에는 "수렴한 값"
+  (damping 0)으로 리셋한다. 에디터 스크럽은 항상 수렴값을 보여 주고, 툴바의 "시뮬레이션 미리보기"를 켜면 재생 시
+  지연이 보인다. `damping = 0`이면 완전한 순수 함수.
+- 옵션 `collide`: 카메라와 대상 사이에 장애물이 있으면 당김. 범용 구현은 물리 레이캐스트를 쓰고, 프로젝트가
+  `ray_fn` 콜백으로 대체한다 (이 프로젝트의 맵 충돌은 물리 엔진이 아니라 `FieldMap` 자체 박스이므로
+  `FieldMap.ray_t`를 연결).
+
+### 4.4 Look-at (UE Look at Tracking)
+
+- 위치는 키 / 다른 리그가 정하고, 회전만 대상을 향하게 한다. 채널 `target`, `screen`(화면에서 대상이 놓일 위치),
+  `damping`, `roll`.
+- Rail + Look-at 조합이 가장 흔하다 (레일 위를 가면서 인물을 본다).
+
+## 5. 노이즈와 쉐이크
+
+셋 다 컷 / 블렌드 결과 **위에 더하는 오프셋**(위치, 회전, fov)이다. 출처가 다르다.
+
+| 종류 | 출처 | 쓰임 |
+|---|---|---|
+| Noise | 카메라별 구간 트랙, 지속적 | 핸드헬드 (Opening 의 샷들) |
+| Shake | 마스터 구간 트랙, 구간 동안 | 연출된 흔들림 (보스 착지) |
+| Impulse | 런타임 API 호출, 일회성 | 게임 이벤트 / VFX 가 터뜨리는 충격 |
+
+### 5.1 CineNoiseProfile (Cinemachine Noise Profile)
+
+Resource. 위치 3축 + 회전 3축 각각에 (주파수, 진폭) 레이어 여러 개. 값 = 레이어들의 1D 노이즈 합.
+
+- 평가는 `noise(seed, axis, layer, wall_time * freq)`: 시간의 순수 함수, 시드 고정 (RUNTIME 4.8).
+- 구간 채널 `amplitude`, `frequency` 배수에 키를 줄 수 있다 (뛰는 장면에서 걸음에 맞춰 세게).
+- 코어가 프리셋을 리소스로 제공한다: `handheld_mild`, `handheld_normal`, `handheld_run`, `breathing`, `vehicle`.
+- Opening 의 `_lens` beat 흔들림(걸음 박자에 맞춘 상하 튐)은 노이즈가 아니라 주기 함수이므로, `CineNoiseProfile`에
+  레이어 종류 `sine`(주파수, 위상, 진폭)을 두어 같은 식을 재현한다.
+
+### 5.2 CineShakePattern
+
+Resource. 축별 진폭 / 주파수 / 파형(perlin, sine) + 길이 + 블렌드 인 / 아웃 + 감쇠 커브. Shake 트랙 구간이 참조.
+구간 채널 `scale`.
+
+### 5.3 CineImpulse
+
+- `CineImpulse.emit(world_pos, pattern, strength)`: 정적 API. 재생 중인 모든 `CinePlayer`(와 옵션으로 프로젝트의
+  게임 카메라 리스너)가 거리 감쇠를 적용해 받는다.
+- 시퀀스 안에서는 Event 트랙의 내장 액션 "Impulse"로 건다 (바인딩 위치에서 발생).
+- 일회성이고 호출 시점에 의존하므로 seek 로 지나치면 발생하지 않는다 (비결정 요소로 분류).
+- 프로젝트 설정 "화면 흔들림"(`GameSettings`)은 `CinePlayer.shake_scale`(0..1)로 연결한다. Noise 는 연출이므로
+  기본적으로 이 값의 영향을 받지 않고(`noise_follows_shake_scale` 옵션), Shake 와 Impulse 는 받는다.
+
+## 6. 완료 기준에 쓸 시험
+
+- 컷 블렌드: 두 카메라 사이 블렌드의 중간 시각 값이 lerp / slerp 식과 일치 (headless 단위 시험).
+- Orbit: 오피스 `_orbit`의 샘플 시각 transform 과 골든 비교 (TOOLS 3).
+- Framing: 대상 2개를 임의 위치에 두었을 때 화면 투영 위치가 `screen` +- 허용 오차 안, 대상 경계가 화면 밖으로
+  나가지 않음 (headless: 투영 행렬로 계산).
+- Noise: 같은 시드와 시각에서 값이 같음, seek 후 값 == 재생으로 도달한 값.
