@@ -30,6 +30,19 @@ static func make_nodes(root: Node) -> Dictionary:
 	return {"box1": box1, "box2": box2, "light": light, "game_camera": game_cam}
 
 
+## Recorder sources for the standard sequence (cine_tools): the boxes, the light and the camera
+## that renders `node`'s viewport. Used by the test scene and the golden regression test.
+static func record_sources(root: Node, node: Node) -> Array:
+	return [
+		{name = "box1", target = root.get_node("Box1"), sampler = "transform"},
+		{name = "box2", target = root.get_node("Box2"), sampler = "transform"},
+		{name = "light", target = root.get_node("Light"), sampler = "property:light_energy"},
+		{name = "light_color", target = root.get_node("Light"), sampler = "property:light_color"},
+		{name = "camera", sampler = "camera", target = func() -> Object:
+			return node.get_viewport().get_camera_3d() if node.is_inside_tree() else null},
+	]
+
+
 static func build_sequence() -> CineSequence:
 	var b := CineBuilder.new(LENGTH, 30)
 	var box1 := b.possess("box1", {path = "Box1", required = true})

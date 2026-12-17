@@ -57,11 +57,11 @@ skip 되고 단위 시험이 전부 통과. export 한 빌드에서도 재생됨
 
 ## 2단계: 도구 1차 (녹화와 골든)
 
-- [ ] `addons/cine_tools/` 뼈대, 게임 쪽 조건부 로드 방식 (TOOLS 2)
-- [ ] Recorder: 소스 / 샘플러, 고정 스텝 샘플, begin / end / mark (TOOLS 3.1, 3.2)
-- [ ] 결과물: 골든 JSON, Reference 시퀀스 (TOOLS 3.3)
-- [ ] Diff CLI: 허용 오차, 제외 채널, 마커 정렬, 종료 코드 (TOOLS 4)
-- [ ] 1단계 시험 시퀀스의 골든을 떠서 저장소에 두고, 회귀 시험으로 연결
+- [x] `addons/cine_tools/` 뼈대, 게임 쪽 조건부 로드 방식 (TOOLS 2). `plugin.cfg`(에디터 버튼)는 패널이 생긴 뒤로
+- [x] Recorder: 소스 / 샘플러, 고정 스텝 샘플, begin / end / mark (TOOLS 3.1, 3.2)
+- [x] 결과물: 골든 JSON, Reference 시퀀스 (TOOLS 3.3)
+- [x] Diff CLI: 허용 오차, 제외 채널, 마커 정렬, 종료 코드 (TOOLS 4)
+- [x] 1단계 시험 시퀀스의 골든을 떠서 저장소에 두고, 회귀 시험으로 연결 (TOOLS 4.5)
 
 완료 기준: 같은 시퀀스를 두 번 녹화해 diff 가 0 (결정적). 평가기 코드를 일부러 바꾸면 diff 가 실패를 잡아냄.
 

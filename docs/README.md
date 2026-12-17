@@ -115,3 +115,20 @@ godot-sequencer/
   `finished`는 끝 / skip / stop / abort 모두에서 한 번 방출 (`was_skipped`, `was_aborted`로 구분), seek 로 연 세션은
   `play()`가 이어서 쓴다, 시간은 시퀀스 끝을 넘지 않게 자른다, 스포너블은 기본으로 끝날 때 해제 (Spawn 트랙
   completion KEEP 이면 유지).
+- 2026-12-17, 2단계: 도구 1차 (`addons/cine_tools/`: `recorder/recorder.gd`, `recorder/recording.gd`,
+  `golden/dump.gd`, `golden/diff.gd`). 코어에 기본 샘플러(`transform`, `camera`, `property:<path>`) 추가. 사용자 결정:
+  회귀용 골든은 `tests/golden/`에 커밋, 회귀는 단위 시험(실제 프레임 없는 덤프)과 실제 프레임 실행(`tests/run_golden.gd`)
+  둘 다, `cine_tools`의 EditorPlugin / 패널 버튼은 이번 단계에서 뺌. 결과:
+  - 됨: 같은 시퀀스를 두 번 녹화하면 `--exact` diff 통과 (225 프레임, 이벤트 4개). 단위 시험의 덤프도 실제 프레임
+    녹화와 1e-9 안에서 같다.
+  - 됨: 평가기를 일부러 바꾸면(`active_at(t + 0.01)`, 10 ms 어긋남) `run_golden.gd`가 종료 코드 1 로, 단위 시험도
+    실패로 잡음. 확인 후 원복.
+  - 됨: 단위 시험 48개 / 1394 검사, 4.7 과 4.5 모두 통과. `run_golden.gd`도 4.5 에서 통과 (종료 코드는 알려진 139).
+  - 됨: export 빌드는 `cine_tools` 없이 재생하고 `--cine-record`를 줘도 아무것도 쓰지 않음.
+  - 발견 -> 반영: `--fixed-fps 30`에서도 physics jitter fix 때문에 첫 몇 프레임 스텝이 고르지 않다 (0.025, 0.033,
+    0.042 ...). 녹화기가 `begin()`에서 `Engine.physics_jitter_fix = 0`으로 둔다 (TOOLS 3.2).
+  - 발견 -> 반영: `Quaternion`이 32비트라 `angle_to` / `acos` 가 0 근처에서 0.05도쯤 잡음. diff 는 64비트 식을 쓴다
+    (TOOLS 4.2). Godot 의 JSON 읽기가 17자리 수를 비트 단위로 돌려주지 않아 `--exact`는 1e-9 허용 (TOOLS 4.1).
+  - 설계 변경: 샘플은 `evaluated` 훅이 아니라 프레임 시작(`process_frame`)에 한다 (트윈까지 반영, 코드 컷씬과 같은
+    기준). 덤프도 같은 샘플 함수를 쓴다 (TOOLS 3.2, 4.5). JSON 에 채널 형(`types`)과 노드 경로(`path`)를 더함 (TOOLS
+    4.2). `--align markers`는 프레임 사이를 보간 (TOOLS 4.3).

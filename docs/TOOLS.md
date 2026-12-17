@@ -19,17 +19,17 @@ Take Recorder, 골든 테스트, 라이브 링크를 담는 별도 애드온입�
 
 ```
 addons/cine_tools/
-  plugin.cfg, plugin.gd       EditorPlugin: 시퀀서 패널에 Record / Ghost / Diff / Live 버튼을 추가
+  plugin.cfg, plugin.gd       EditorPlugin: 시퀀서 패널에 Record / Ghost / Diff / Live 버튼을 추가 (4단계 이후)
   README.md
   recorder/
-    recorder.gd               게임 안에서 도는 녹화기 (Node)
-    recording.gd              녹화 결과 -> CineSequence(Reference 트랙) / JSON 덤프
-    ghost.gd                  에디터: Reference 를 반투명 고스트로 겹쳐 보기
+    recorder.gd               게임 안에서 도는 녹화기 (Node)                                   [2단계 구현]
+    recording.gd              녹화 데이터 -> 골든 JSON / CineSequence(Reference 트랙)          [2단계 구현]
+    ghost.gd                  에디터: Reference 를 반투명 고스트로 겹쳐 보기 (6단계)
   golden/
-    dump.gd                   고정 스텝 샘플 덤프
-    diff.gd                   두 덤프 비교 (headless CLI + 에디터 표)
+    dump.gd                   CinePlayer 를 고정 스텝으로 돌려 녹화 (실제 프레임 없이, 시험용)  [2단계 구현]
+    diff.gd                   두 녹화 비교 (headless CLI + 라이브러리)                          [2단계 구현]
   live/
-    live_editor.gd            EditorDebuggerPlugin: 에디터 -> 게임 메시지
+    live_editor.gd            EditorDebuggerPlugin: 에디터 -> 게임 메시지 (8단계)
     live_game.gd              게임 쪽 수신기 (EngineDebugger.register_message_capture)
 ```
 
@@ -53,20 +53,33 @@ UE 의 Take Recorder 에 해당. 용도는 둘이다: (a) 게임플레이를 녹
 
 ### 3.1 무엇을 녹화하나
 
-- **소스**: 녹화 대상 목록. 각 소스 = (이름, 노드 또는 객체, 샘플러 이름).
+- **소스**: 녹화 대상 목록. 각 소스 = `{name, target, sampler}`. `target`은 노드 / 객체 또는 그것을 돌려주는
+  Callable (매 프레임 해석. 예: "지금 화면을 그리는 카메라"는 게임 카메라 -> 컷씬 출력 카메라 -> 게임 카메라로
+  바뀐다). `sampler`는 등록된 샘플러 이름 또는 `Callable(target) -> Dictionary`.
 - **샘플러**: `CineRegistry.register_sampler(name, callable)`. `callable(target) -> Dictionary`(채널 이름 -> float /
-  Vector3 / Quaternion / String). 코어 기본 샘플러: `transform`(전역 위치 / 회전 / 스케일), `camera`(transform, fov,
-  DOF), `property:<path>`.
+  int / bool / String / Vector2 / Vector3 / Quaternion / Color). 코어 기본 샘플러: `transform`(전역 `pos`, `rot`
+  쿼터니언, `scale`), `camera`(Camera3D: `pos`, `rot`, `fov`. CineCamera 는 `focus_distance`, `aperture` 추가),
+  `property:<path>`(채널 이름 = 경로. `position:x` 같은 인덱스 경로 가능).
 - 프로젝트 샘플러: 프로젝트가 자기 객체용으로 등록한다 (예: 캐릭터 래퍼의 루트 transform + 관절 회전, 화면 페이드
   값).
-- 녹화 시작 / 끝: 코드에서 `recorder.begin(name, sources)` / `end()`. 프로젝트는 컷씬 진입 / 종료 지점에 디버그 훅을
-  둔다. 또는 `--cine-record=<name>` 플래그 + 시간 범위.
+- 녹화 시작 / 끝: 코드에서 `recorder.begin(name, sources, {frames = N})` / `end()`. 프로젝트는 컷씬 진입 / 종료
+  지점에 디버그 훅을 둔다. `CinePlayer`면 `recorder.record_player(player, name, sources)`가 지금 시작하고 이벤트와
+  게이트 도달(`gate:<이름>`)을 표시하고 재생이 끝나면 끝낸다 (`play()` 직전에 부른다. 그래야 0초 이벤트가 잡힌다).
+- 녹화는 켜져 있을 때만 한다: 코드에서 `recorder.enabled = true`, 또는 실행 인자 `--cine-record=<이름들>`(쉼표 구분,
+  `*` 는 전부). 훅이 디버그 빌드에 늘 있어도 평소 실행은 파일을 쓰지 않는다. `--cine-out=<폴더>`로 출력 위치 지정.
+  "시간 범위"는 `begin`의 `frames` 옵션으로 대신한다.
 
 ### 3.2 결정적 녹화
 
 - 고정 스텝으로 돈다: 엔진 `--fixed-fps 30`. 프레임마다 1회 샘플. 실제 시간이 아니라 프레임 번호 기준이라 PC 성능과
   무관하게 같은 결과. 0단계 확인: 시험 씬을 `--fixed-fps 30`으로 두 번 실행해 프레임별 transform 덤프가 바이트 단위로
   같았다 (223 프레임, 게이트 포함).
+- **샘플 시점**: 매 프레임 시작(`SceneTree.process_frame`)에 샘플한다. 프레임 k = `begin` 이후 k 프레임이 완전히
+  끝난 상태 (노드 `_process` 다음에 도는 트윈 / 타이머까지 반영). `end()`는 호출 순간의 상태를 마지막 프레임으로 더한다.
+- **physics jitter fix**: 기본값(0.5)이면 `--fixed-fps 30`에서도 첫 몇 프레임의 스텝이 0.025, 0.033, 0.042 ... 로
+  고르지 않다 (결정적이긴 하지만 프레임 k 가 k / 30 초가 아님). 그래서 `begin()`이 `Engine.physics_jitter_fix = 0`으로
+  둔다 (2단계 확인).
+- `--fixed-fps`가 없어서 스텝이 1 / fps 가 아니면 경고를 한 번 낸다.
 - 랜덤이 있는 컷씬은 시드를 고정해야 한다 (프로젝트의 디버그 플래그로).
 - 프로젝트가 자체 게임 시계를 쓰면 그 누적 값을 같이 기록한다 (슬로우 모션 구간 표시).
 
@@ -75,7 +88,14 @@ UE 의 Take Recorder 에 해당. 용도는 둘이다: (a) 게임플레이를 녹
 | 형식 | 용도 |
 |---|---|
 | `<출력 폴더>/_ref/<name>.ref.tres` (`CineSequence`, Reference 트랙만) | 에디터에서 고스트로 겹쳐 보기, 새 시퀀스에 서브시퀀스로 끼워 나란히 재생 |
-| `user://cine/<name>.golden.json` | 골든 테스트 비교 기준 (4장) |
+| `<출력 폴더>/<name>.golden.json` | 골든 테스트 비교 기준 (4장) |
+
+- 출력 폴더 기본값은 `user://cine`. 저장소에 둘 골든(회귀 시험 기준)은 녹화 뒤 저장소 안으로 옮겨 커밋한다. 이
+  저장소는 `tests/golden/`에 둔다 (`tests/run_golden.gd -- --update`가 써 준다).
+- Reference 시퀀스: 소스마다 Reference 트랙 1개, 프레임마다 linear 키 1개. 현재 씬 아래 노드인 소스는 그 경로의
+  possess 바인딩에, 나머지는 마스터 트랙에 둔다. `pos` / `rot` / `scale`은 Transform 채널(`loc.*`, `rot.*` = 이어 붙인
+  오일러 각, `scale.*`)로 바꿔 넣어 `apply = true`면 노드를 움직인다. 나머지 채널은 이름에 `.x` / `.y` / `.z` / `.w`
+  (색은 `.r` ...)를 붙이고, 문자열은 constant 키.
 
 `_ref/` 폴더는 export 에서 빼거나(필터 추가) 쓸모가 끝나면 지운다. `.gdignore`는 쓰지 않는다 (에디터가 못 읽음).
 
@@ -102,32 +122,59 @@ Reference 트랙의 조밀한 샘플을 일반 Transform / Property 트랙의 �
 1. 기준 상태에서: `--fixed-fps 30`과 프로젝트의 녹화 플래그로 실행 -> `<name>.golden.json` 저장. 코드 컷씬을 옮기는
    경우 **원래 코드를 지우기 전에** 만들어 저장소에 커밋해 둔다.
 2. 바뀐 상태에서: 같은 방식으로 실행 -> `<name>.new.json`.
-3. 비교: `-s res://addons/cine_tools/golden/diff.gd -- <golden> <new> [--tol-pos 0.01 --tol-deg 0.5 --tol-fov 0.1]`.
-   headless. 소스 / 채널별 최대 오차와 그 시각, 허용 오차를 넘은 프레임 구간을 출력. 넘으면 종료 코드 1.
+3. 비교: `-s res://addons/cine_tools/golden/diff.gd -- <golden> <new> [--tol-pos 0.01 --tol-deg 0.5 --tol-fov 0.1
+   --tol-value 0.001 --tol-event 1 --ignore <패턴들> --align markers --exact --quiet]`. headless. 소스 / 채널별 최대
+   오차와 그 프레임 / 시각, 허용 오차를 넘은 프레임 구간을 출력. 넘으면 종료 코드 1, 파일을 못 읽으면 2.
+   `--exact`는 결정성 확인용 (허용 오차 1e-9, 이벤트 같은 프레임). 0 이 아닌 이유: Godot 의 JSON 읽기가 17자리 수의
+   마지막 비트를 항상 되돌려 주지는 않는다.
+   Godot 4.5 에서는 플러그인이 켜진 프로젝트의 스크립트 실행이 종료 시 segfault(139)하므로 종료 코드 대신 `result:`
+   줄을 본다 (README 진행 기록의 알려진 문제).
 
 ### 4.2 덤프 형식
 
 ```json
 { "name": "pickup", "fps": 30, "frames": 412,
-  "sources": { "hero": { "sampler": "character",
+  "sources": { "hero": { "sampler": "character", "path": "Hero",
+      "types": { "root.pos": "vec3", "root.rot": "quat", "rShoulder": "quat" },
       "channels": { "root.pos": [[x, y, z], ...], "root.rot": [[x, y, z, w], ...], "rShoulder": [...] } },
-    "camera": { "sampler": "camera", "channels": { "pos": [...], "rot": [...], "fov": [...] } } },
+    "camera": { "sampler": "camera", "path": "",
+      "types": { "pos": "vec3", "rot": "quat", "fov": "float" },
+      "channels": { "pos": [...], "rot": [...], "fov": [...] } } },
   "events": [ { "frame": 301, "name": "pickup" } ] }
 ```
 
-- 회전은 쿼터니언으로 저장하고 각도 차이로 비교한다.
+- `types`: 채널 형 (`float` / `vec2` / `vec3` / `quat` / `color` / `string`). 배열 길이로는 쿼터니언과 색을 구분할
+  수 없어서 둔다. `path`: 현재 씬 기준 노드 경로 (Reference 바인딩용, 없으면 "").
+- 파일은 샘플 하나를 한 줄에 쓴다 (버전 관리에서 diff 가 읽히게). 숫자는 전체 정밀도.
+- 채널별 허용 오차: vec3 는 거리(`scale` 채널은 `tol_value`), quat 는 회전 각, `fov`는 `tol_fov`, 그 밖의 수 / 벡터 /
+  색은 성분별 최대 차이(`tol_value`), 문자열은 일치.
+- 회전은 쿼터니언으로 저장하고 각도 차이로 비교한다. 각도는 64비트로 `4 atan2(|a - b|, |a + b|)`를 쓴다 (`Quaternion`은
+  32비트라 0 근처에서 `acos`가 0.05도쯤의 잡음을 낸다).
 - 이벤트(아이템 지급, 플래그 저장 등)의 발생 프레임도 기록 / 비교한다. 프로젝트가 `recorder.mark(name)`을 호출.
 
 ### 4.3 허용 오차와 예외
 
 - 기본: 위치 1 cm, 회전 0.5 도, fov 0.1 도, 이벤트 +- 1 프레임.
 - 비결정 요소(RUNTIME 4.8)의 채널은 비교에서 빼거나 넓은 오차를 준다 (`--ignore skirt.*`).
-- nav 걷기처럼 길이가 달라질 수 있는 구간은 마커 사이를 구간별로 정렬해 비교한다 (`--align markers`).
+- nav 걷기처럼 길이가 달라질 수 있는 구간은 마커 사이를 구간별로 정렬해 비교한다 (`--align markers`). 두 녹화에
+  같은 이름(같은 순번)으로 있는 이벤트가 기준점이고, 기준점 사이 프레임을 비율로 대응시켜 새 녹화를 프레임 사이에서
+  보간해 비교한다.
 
 ### 4.4 seek 일관성 시험 (코어 쪽, 참고)
 
-"임의 시각 seek 결과 == 처음부터 재생 결과"는 `cine_tools`가 아니라 코어의 단위 시험이다 (`tools/` 아래 headless
-스크립트, ROADMAP 1단계). 같은 덤프 / 비교 코드를 재사용하기 위해 덤프 함수는 코어 평가 후 훅만 쓰도록 만든다.
+"임의 시각 seek 결과 == 처음부터 재생 결과"는 `cine_tools`가 아니라 코어의 단위 시험이다 (`tests/unit/test_player.gd`,
+ROADMAP 1단계).
+
+### 4.5 이 저장소의 회귀 시험 (2단계)
+
+- 기준: `tests/golden/standard.golden.json` = 시험 씬(`--mode=play`, 게이트는 도달 30 프레임 뒤 열림)을
+  `--fixed-fps 30`으로 녹화한 것.
+- `tests/run_golden.gd`: 시험 씬을 별도 프로세스로 두 번 실행해 녹화 -> 두 녹화가 `--exact`로 같은지(결정성) ->
+  골든과 기본 허용 오차로 비교. `-- --update`는 골든을 다시 쓴다.
+- `tests/unit/test_tools.gd`: `golden/dump.gd`로 같은 재생을 실제 프레임 없이(고정 스텝 `advance`) 돌려 골든과 비교.
+  실제 프레임 녹화와 1e-9 안에서 같다. 그래서 `run_tests.gd`만 돌려도 재생 결과가 바뀌면 잡힌다.
+- 덤프는 평가 후 훅(`evaluated`) 대신 녹화기와 같은 샘플 함수를 쓴다: 한 `advance` 안에서 평가가 여러 번 일어날 수
+  있어서(루프 게이트) "스텝당 1회"를 녹화기와 똑같이 맞추려면 스텝 뒤에 샘플하는 편이 맞다.
 
 ## 5. 라이브 링크
 

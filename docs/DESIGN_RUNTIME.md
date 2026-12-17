@@ -319,7 +319,8 @@ CineRegistry.register_track(handler: CineTrackHandler or Script, info: Dictionar
 #   name 은 시퀀스 파일에 저장된다 (CineTrack.type). 바꾸면 기존 시퀀스의 트랙이 missing 이 된다.
 CineRegistry.register_adapter(name: StringName, factory: Callable)      # 6.2
 CineRegistry.register_ease(name: StringName, fn: Callable)              # 3.6
-CineRegistry.register_sampler(name: StringName, sampler: Callable)      # TOOLS: 녹화용
+CineRegistry.register_sampler(name: StringName, sampler: Callable)      # TOOLS 3.1: 녹화용
+#   기본 샘플러: transform, camera, property:<path>. CineRegistry.sampler(name)으로 꺼낸다
 CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
 ```
 

@@ -147,6 +147,13 @@ func capture(track, target, ctx): return target.get_amount()        # restore / 
 func restore(track, target, state, ctx): target.set_amount(state)
 ```
 
+Samplers tell the recorder in `addons/cine_tools` how to read a value: `Callable(target) ->
+Dictionary` of channel name -> float, int, bool, String, Vector2, Vector3, Quaternion or Color.
+Built-in samplers: `transform` (global `pos`, `rot` as a quaternion, `scale` of a Node3D), `camera`
+(`pos`, `rot`, `fov` of a Camera3D; plus `focus_distance`, `aperture` of a CineCamera) and
+`property:<path>` (one channel named after the property path, indexed paths like `position:x` too).
+`CineRegistry.sampler(name)` returns the callable.
+
 Optional: `seeked`, `channels`, `section_label`, `key_properties`, `validate`, `bake`,
 `wants_target`, `always_evaluate`. Keep per playback state in `ctx`, not in the handler.
 

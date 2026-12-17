@@ -4,6 +4,12 @@ extends Node3D
 ##                           seek to 4.0 s and play from there
 ##   --dump=<path>           write per-frame values (determinism check)
 ##   --quit                  quit when the sequence finishes
+##   --cine-record=<names>   record with cine_tools (when present): "standard" for --mode=play,
+##                           "standard_skip" / "standard_seek" for the other modes
+##   --cine-out=<dir>        recorder output folder (default user://cine)
+
+const Fx := preload("res://tests/fixtures.gd")
+const _TOOLS := "res://addons/cine_tools/recorder/recorder.gd"
 
 @onready var player: CinePlayer = $CinePlayer
 
@@ -13,6 +19,7 @@ var quit_on_end := false
 var frame := 0
 var gate_frame := -1
 var lines: PackedStringArray = []
+var recorder: Node
 
 
 func _ready() -> void:
@@ -33,6 +40,13 @@ func _ready() -> void:
 		gate_frame = frame + 30)
 	player.cut.connect(func(id): print("CUT %s t=%.3f" % [id, player.time]))
 	player.finished.connect(_on_finished)
+	# Development only: the recorder is loaded when the add-on exists (never in an export).
+	if OS.has_feature("editor") and ResourceLoader.exists(_TOOLS):
+		recorder = load(_TOOLS).new()
+		add_child(recorder)
+		recorder.saved.connect(func(n, json, _ref): print("RECORDED %s %s" % [n, json]))
+		var rec_name := "standard" if mode == "play" else "standard_" + mode
+		recorder.record_player(player, rec_name, Fx.record_sources(self, self))
 	if mode == "seek":
 		player.seek(4.0)
 		print("SEEK box1=%s" % $Box1.global_position)

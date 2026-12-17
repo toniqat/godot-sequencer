@@ -53,6 +53,10 @@ static func _ensure_builtins() -> void:
 	for a in CineEase.ALIASES:
 		if not _eases.has(a):
 			_eases[a] = CineEase.callable_for(a)
+	if not _samplers.has(&"transform"):
+		_samplers[&"transform"] = sample_transform
+	if not _samplers.has(&"camera"):
+		_samplers[&"camera"] = sample_camera
 
 
 # --- tracks -------------------------------------------------------------------------------------
@@ -166,16 +170,57 @@ static func apply_ease(name: String, u: float) -> float:
 
 # --- samplers and time sources ------------------------------------------------------------------
 
+## Registers a sampler for the recorder (cine_tools): Callable(target: Object) -> Dictionary of
+## channel name -> float, int, bool, String, Vector2, Vector3, Quaternion or Color.
+## Built-in: "transform", "camera" and "property:<path>" (any property, by name).
 static func register_sampler(name: StringName, sampler: Callable) -> void:
+	_ensure_builtins()
 	_samplers[name] = sampler
 
 
+## The sampler registered under name. "property:<path>" returns a sampler reading that property
+## (or indexed path, "position:x") into one channel named after the path.
 static func sampler(name: StringName) -> Callable:
-	return _samplers.get(name, Callable())
+	_ensure_builtins()
+	if _samplers.has(name):
+		return _samplers[name]
+	var s := String(name)
+	if s.begins_with("property:") and s.length() > 9:
+		var path := s.substr(9)
+		return func(target: Object) -> Dictionary:
+			return {path: target.get_indexed(NodePath(path)) if target != null else null}
+	return Callable()
 
 
 static func sampler_names() -> Array:
+	_ensure_builtins()
 	return _samplers.keys()
+
+
+## Built-in sampler "transform": global position, rotation and scale of a Node3D (pos, rot, scale).
+static func sample_transform(target: Object) -> Dictionary:
+	var n := target as Node3D
+	if n == null:
+		return {}
+	var xf := n.global_transform if n.is_inside_tree() else n.transform
+	return {"pos": xf.origin, "rot": xf.basis.get_rotation_quaternion(), "scale": xf.basis.get_scale()}
+
+
+## Built-in sampler "camera": a Camera3D or a CineCamera (pos, rot, fov; plus focus_distance and
+## aperture for a CineCamera).
+static func sample_camera(target: Object) -> Dictionary:
+	var st: CineCameraState
+	if target is CineCamera:
+		st = target.state()
+	elif target is Camera3D:
+		st = CineCameraState.from_camera(target)
+	else:
+		return {}
+	var out := {"pos": st.transform.origin, "rot": st.transform.basis.get_rotation_quaternion(), "fov": st.fov}
+	if target is CineCamera:
+		out["focus_distance"] = st.focus_distance
+		out["aperture"] = st.aperture
+	return out
 
 
 static func register_time_source(name: StringName, source: Callable) -> void:

@@ -183,3 +183,33 @@ func test_unknown_properties_kept() -> void:
 	ResourceSaver.save(seq, path)
 	var back: CineSequence = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	eq(back.master_tracks[0]._extra.get(&"future_field"), 42, "survives save / load")
+
+
+func test_builtin_samplers() -> void:
+	ok(CineRegistry.sampler_names().has(&"transform") and CineRegistry.sampler_names().has(&"camera"), "listed")
+	var n: Node3D = add_node(Node3D.new(), "N")
+	n.position = Vector3(1, 2, 3)
+	n.rotation_degrees = Vector3(0, 90, 0)
+	n.scale = Vector3(2, 2, 2)
+	var t: Dictionary = CineRegistry.sampler(&"transform").call(n)
+	near_v3(t.pos, Vector3(1, 2, 3), 1e-6, "pos")
+	near(absf(t.rot.dot(Quaternion(Vector3.UP, PI / 2))), 1.0, 1e-6, "rot")
+	near_v3(t.scale, Vector3(2, 2, 2), 1e-5, "scale")
+	var cam: CineCamera = add_node(CineCamera.new(), "Cam")
+	cam.fov = 42.0
+	cam.aperture = 0.3
+	var c: Dictionary = CineRegistry.sampler(&"camera").call(cam)
+	eq(c.fov, 42.0, "CineCamera fov")
+	near(c.aperture, 0.3, 1e-6, "CineCamera aperture")
+	var c3: Camera3D = add_node(Camera3D.new(), "C3")
+	c3.fov = 33.0
+	var d: Dictionary = CineRegistry.sampler(&"camera").call(c3)
+	ok(d.fov == 33.0 and not d.has("aperture"), "Camera3D")
+	var p: Dictionary = CineRegistry.sampler(&"property:position:y").call(n)
+	eq(p["position:y"], 2.0, "property sampler")
+	ok(not CineRegistry.sampler(&"nope").is_valid(), "unknown sampler")
+	CineRegistry.register_sampler(&"mine", func(o): return {"v": 1.0})
+	eq(CineRegistry.sampler(&"mine").call(n), {"v": 1.0}, "project sampler")
+	CineRegistry.reset()
+	ok(not CineRegistry.sampler(&"mine").is_valid() and CineRegistry.sampler(&"transform").is_valid(),
+			"reset keeps built-ins")
