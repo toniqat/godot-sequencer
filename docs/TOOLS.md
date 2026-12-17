@@ -48,8 +48,8 @@ if OS.has_feature("editor") and ResourceLoader.exists(_TOOLS):
 
 ## 3. Take Recorder
 
-UE 의 Take Recorder 에 해당. 이 프로젝트에서의 주 용도는 **옛 코드 컷씬을 그대로 실행하면서 녹화해 참조 데이터를
-얻는 것**이다. 일반적인 용도(게임플레이를 녹화해 컷씬 재료로)도 같은 기능으로 된다.
+UE 의 Take Recorder 에 해당. 용도는 둘이다: (a) 게임플레이를 녹화해 컷씬 재료로 쓰기, (b) **코드로 짠 기존 컷씬을
+그대로 실행하면서 녹화해, 시퀀스로 옮길 때의 참조 데이터로 쓰기**.
 
 ### 3.1 무엇을 녹화하나
 
@@ -57,8 +57,8 @@ UE 의 Take Recorder 에 해당. 이 프로젝트에서의 주 용도는 **옛 �
 - **샘플러**: `CineRegistry.register_sampler(name, callable)`. `callable(target) -> Dictionary`(채널 이름 -> float /
   Vector3 / Quaternion / String). 코어 기본 샘플러: `transform`(전역 위치 / 회전 / 스케일), `camera`(transform, fov,
   DOF), `property:<path>`.
-- 프로젝트 샘플러 (PROJECT 4): `humanoid`(루트 transform + 관절 회전 + 무기 포즈 키 + `look_target`), `letterbox`,
-  `fade`.
+- 프로젝트 샘플러: 프로젝트가 자기 객체용으로 등록한다 (예: 캐릭터 래퍼의 루트 transform + 관절 회전, 화면 페이드
+  값).
 - 녹화 시작 / 끝: 코드에서 `recorder.begin(name, sources)` / `end()`. 프로젝트는 컷씬 진입 / 종료 지점에 디버그 훅을
   둔다. 또는 `--cine-record=<name>` 플래그 + 시간 범위.
 
@@ -67,16 +67,16 @@ UE 의 Take Recorder 에 해당. 이 프로젝트에서의 주 용도는 **옛 �
 - 고정 스텝으로 돈다: 엔진 `--fixed-fps 30`. 프레임마다 1회 샘플. 실제 시간이 아니라 프레임 번호 기준이라 PC 성능과
   무관하게 같은 결과.
 - 랜덤이 있는 컷씬은 시드를 고정해야 한다 (프로젝트의 디버그 플래그로).
-- 시각 기준은 프로젝트 시계(`GameClock`)의 누적 값을 같이 기록한다 (슬로우 모션 구간 표시).
+- 프로젝트가 자체 게임 시계를 쓰면 그 누적 값을 같이 기록한다 (슬로우 모션 구간 표시).
 
 ### 3.3 결과물
 
 | 형식 | 용도 |
 |---|---|
-| `res://assets/cutscenes/_ref/<name>.ref.tres` (`CineSequence`, Reference 트랙만) | 에디터에서 고스트로 겹쳐 보기, 새 시퀀스에 서브시퀀스로 끼워 나란히 재생 |
+| `<출력 폴더>/_ref/<name>.ref.tres` (`CineSequence`, Reference 트랙만) | 에디터에서 고스트로 겹쳐 보기, 새 시퀀스에 서브시퀀스로 끼워 나란히 재생 |
 | `user://cine/<name>.golden.json` | 골든 테스트 비교 기준 (4장) |
 
-`_ref/` 폴더는 export 에서 빼거나(필터 추가) 이전이 끝나면 지운다. `.gdignore`는 쓰지 않는다 (에디터가 못 읽음).
+`_ref/` 폴더는 export 에서 빼거나(필터 추가) 쓸모가 끝나면 지운다. `.gdignore`는 쓰지 않는다 (에디터가 못 읽음).
 
 ### 3.4 고스트 겹쳐 보기 (에디터)
 
@@ -88,40 +88,40 @@ UE 의 Take Recorder 에 해당. 이 프로젝트에서의 주 용도는 **옛 �
 ### 3.5 녹화를 키로 굽기 (선택 기능)
 
 Reference 트랙의 조밀한 샘플을 일반 Transform / Property 트랙의 키로 변환한다. 커브 에디터의 "키 줄이기"와 같은
-알고리즘(오차 한계 내 최소 키)을 쓴다. 게임플레이를 녹화해 컷씬 재료로 쓸 때 필요하다. 컷씬 이전에는 쓰지 않는다
-(이전은 옛 코드의 키 시각을 그대로 옮기는 것이 원칙).
+알고리즘(오차 한계 내 최소 키)을 쓴다. 게임플레이를 녹화해 컷씬 재료로 쓸 때 필요하다. 코드 컷씬을 옮길 때는 쓰지
+않는다 (원래 코드의 키 시각을 빌더로 그대로 옮기는 편이 정확하고 편집하기 쉽다).
 
 ## 4. 골든 테스트
 
-"옮긴 뒤에도 똑같다"를 눈이 아니라 숫자로 확인한다. 스크린샷 비교(`--shots`)는 보조 수단으로 남긴다.
+두 실행의 결과가 같은지를 눈이 아니라 숫자로 확인한다. 쓰임: 코드 컷씬을 시퀀스로 옮긴 뒤 "똑같이 재생되는가",
+플러그인이나 트랙 코드를 고친 뒤 "기존 시퀀스의 결과가 바뀌지 않았는가"(회귀 시험).
 
 ### 4.1 절차
 
-1. 옛 코드 상태에서: `--fixed-fps 30 --cine-record=<name>` 실행 -> `<name>.golden.json` 저장. **이 파일을 옛 코드를
-   지우기 전에 만들어 저장소 밖(`user://`)과 `tools/cutscene/golden/`(저장소 안, 커밋 대상)에 둔다.**
-2. 새 시퀀스 상태에서: 같은 플래그로 실행 -> `<name>.new.json`.
+1. 기준 상태에서: `--fixed-fps 30`과 프로젝트의 녹화 플래그로 실행 -> `<name>.golden.json` 저장. 코드 컷씬을 옮기는
+   경우 **원래 코드를 지우기 전에** 만들어 저장소에 커밋해 둔다.
+2. 바뀐 상태에서: 같은 방식으로 실행 -> `<name>.new.json`.
 3. 비교: `-s res://addons/cine_tools/golden/diff.gd -- <golden> <new> [--tol-pos 0.01 --tol-deg 0.5 --tol-fov 0.1]`.
    headless. 소스 / 채널별 최대 오차와 그 시각, 허용 오차를 넘은 프레임 구간을 출력. 넘으면 종료 코드 1.
 
 ### 4.2 덤프 형식
 
 ```json
-{ "name": "cd_pickup", "fps": 30, "frames": 412,
-  "sources": { "hero": { "sampler": "humanoid",
+{ "name": "pickup", "fps": 30, "frames": 412,
+  "sources": { "hero": { "sampler": "character",
       "channels": { "root.pos": [[x, y, z], ...], "root.rot": [[x, y, z, w], ...], "rShoulder": [...] } },
     "camera": { "sampler": "camera", "channels": { "pos": [...], "rot": [...], "fov": [...] } } },
   "events": [ { "frame": 301, "name": "pickup" } ] }
 ```
 
 - 회전은 쿼터니언으로 저장하고 각도 차이로 비교한다.
-- 이벤트(아이템 지급, 플래그, 세이브)의 발생 프레임도 기록 / 비교한다. 프로젝트가 `recorder.mark(name)`을 호출.
+- 이벤트(아이템 지급, 플래그 저장 등)의 발생 프레임도 기록 / 비교한다. 프로젝트가 `recorder.mark(name)`을 호출.
 
 ### 4.3 허용 오차와 예외
 
 - 기본: 위치 1 cm, 회전 0.5 도, fov 0.1 도, 이벤트 +- 1 프레임.
 - 비결정 요소(RUNTIME 4.8)의 채널은 비교에서 빼거나 넓은 오차를 준다 (`--ignore skirt.*`).
 - nav 걷기처럼 길이가 달라질 수 있는 구간은 마커 사이를 구간별로 정렬해 비교한다 (`--align markers`).
-- 컷씬별 허용 오차와 예외는 `MIGRATION.md`의 그 컷씬 절에 적는다.
 
 ### 4.4 seek 일관성 시험 (코어 쪽, 참고)
 

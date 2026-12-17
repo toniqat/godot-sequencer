@@ -91,8 +91,8 @@ addons/cine_sequencer/
 | `children` | Array[CineBinding] | 하위 노드 바인딩 (캐릭터의 무기 등). `lookup.path`는 부모 기준 |
 | `adapter` | StringName | 6.2의 어댑터 이름 ("" = 노드 그대로) |
 
-**미리보기 대역이 필요한 이유**: 이 프로젝트의 캐릭터는 맵 씬에 없고 `main`이 런타임에 만든다 (`Humanoid`는
-Node가 아니라 `RefCounted` 래퍼). UE의 Possessable처럼 "씬에 있는 노드"로 잡을 수 없으므로, 에디터에서는
+**미리보기 대역이 필요한 이유**: 캐릭터를 맵 씬에 두지 않고 게임 코드가 런타임에 만드는 프로젝트가 많다 (플레이어,
+파티원, 스폰되는 적). 이런 대상은 UE의 Possessable처럼 "씬에 있는 노드"로 잡을 수 없으므로, 에디터에서는
 `preview_template`을 띄워 그 자리에 세운다. 런타임에서는 `bind()`로 실제 노드를 끼운다.
 
 ### 3.4 CineTrack / CineSection
@@ -138,8 +138,8 @@ Node가 아니라 `RefCounted` 래퍼). UE의 Possessable처럼 "씬에 있는 �
 | Time | 마스터 | 채널 `scale` | 4.7 |
 | Camera Cut, Shake, Rig | 마스터 / 카메라 | DESIGN_CAMERA | |
 | Sub, Shot | 마스터 | 5장 | |
-| Audio | 바인딩(3D) 또는 마스터 | 구간 = AudioStream, 볼륨 채널 | 9단계. seek 시 재생 위치 맞춤 |
-| AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 9단계. `seek(local_t, true)` 로 평가 |
+| Audio | 바인딩(3D) 또는 마스터 | 구간 = AudioStream, 볼륨 채널 | 8단계. seek 시 재생 위치 맞춤 |
+| AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 8단계. `seek(local_t, true)` 로 평가 |
 
 ### 3.6 CineChannel 과 키 보간
 
@@ -152,10 +152,10 @@ Node가 아니라 `RefCounted` 래퍼). UE의 Possessable처럼 "씬에 있는 �
 | `ease` | **이징 프리셋**: 이 키에서 다음 키까지 `preset(u)` 로 보간. 프리셋 이름은 키에 저장 |
 | `cubic` | 베지어. 탄젠트 모드 auto / user / break, 가중 탄젠트 옵션 |
 
-**이징 프리셋이 꼭 필요한 이유**: 기존 컷씬은 전부 이름 있는 이징(`Easing.IN_OUT` 등)으로 움직인다. 베지어로
-근사하면 "처음엔 옛 코드와 똑같이"(D2의 이전 원칙)가 깨진다. 프리셋은 `CineRegistry.register_ease(name, callable)`로
+**이징 프리셋이 꼭 필요한 이유**: 코드로 짠 컷씬과 트윈은 대부분 이름 있는 이징(in_out 등)으로 움직인다. 이를
+시퀀스로 옮길 때 베지어로 근사하면 원래 움직임과 달라진다. 프리셋은 `CineRegistry.register_ease(name, callable)`로
 등록하고, 코어가 기본 세트(linear, in / out / in_out 의 quad, cubic, quart, expo, back, sine)를 넣는다. 프로젝트는
-`Easing`의 함수들을 같은 이름으로 등록해 수식이 정확히 같게 한다.
+자기 이징 함수들을 같은 이름으로 등록해 수식이 정확히 같게 할 수 있다.
 
 커브 에디터에서 `ease` 키는 곡선으로 그려지지만 핸들이 없다. "베지어로 변환" 명령으로 `cubic`으로 바꿀 수 있다
 (근사, 되돌리기 가능).
@@ -210,7 +210,8 @@ func restore(target: Object, state: Variant, ctx: CineContext) -> void
 
 ### 4.4 Blend from current
 
-많은 컷씬이 "지금 서 있는 곳, 지금 포즈"에서 시작한다 (CD 플레이어 강제 획득: 리더가 발동 영역 안 임의 위치).
+많은 컷씬이 "지금 서 있는 곳, 지금 포즈"에서 시작한다 (예: 플레이어가 발동 영역 안 임의 위치에 있을 때 시작되는
+이벤트).
 구간에 `from_current`를 켜면:
 
 - `play()` 순간(또는 그 구간의 바인딩이 처음 해석된 순간) `capture()`로 값을 잡아 `ctx.pre[track.id]`에 둔다.
@@ -219,7 +220,7 @@ func restore(target: Object, state: Variant, ctx: CineContext) -> void
 - 에디터 미리보기에서는 `pre` = 대역의 `preview_transform` / 기본 포즈.
 
 Transform 의 "현재 위치에서 시작해 상대 이동"은 `from_current` 대신 구간 `blend = relative` 또는
-`CinePlayer.origin`을 리더 위치로 주는 방식으로 푼다. 셋 중 무엇을 쓸지는 컷씬별로 `MIGRATION.md`에 적는다.
+`CinePlayer.origin`을 그 캐릭터 위치로 주는 방식으로 푼다. 셋 중 무엇을 쓸지는 컷씬마다 고른다.
 
 ### 4.5 Event 트랙
 
@@ -251,7 +252,7 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 아니다. 시퀀스 시간은 결정적이어야 하므로 "가변 길이"를 시간 흐름이 아니라 **정지**로 표현한다.
 
 - 게이트는 이름을 가진다. `CinePlayer.open_gate(name)`으로 푼다. 게이트에 도달하면 `gate_reached(name)` 시그널.
-- 트랙이 게이트를 대신 쥘 수도 있다: 구간 옵션 `hold_until_done`. Talk 트랙(PROJECT)이 이걸 써서, 대사 구간 끝에
+- 트랙이 게이트를 대신 쥘 수도 있다: 구간 옵션 `hold_until_done`. 프로젝트의 대사 트랙이 이걸 쓰면, 대사 구간 끝에
   도달했는데 플레이어가 아직 넘기지 않았으면 시간을 멈춘다.
 - 게이트에서 멈춘 동안에도 평가는 매 프레임 돈다 (Repeater, 노이즈, additive 구간은 계속 살아 있음). 이를 위해
   플레이어는 `time`(멈춤)과 `wall`(재생 시작 후 실제 흐른 시간, 멈추지 않음) 두 시계를 `ctx`에 준다. 노이즈는 `wall`
@@ -263,8 +264,8 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 마스터 트랙. 채널 `scale` (기본 1).
 
 - `scope = sequence`: 이 시퀀스의 진행 속도만 바꾼다 (UE Play Rate track).
-- `scope = world`: `CinePlayer.time_scale_sink` 콜백으로 값을 내보낸다 (UE Time Dilation). 이 프로젝트는 `GameClock`
-  슬로우 모션에 연결. 에디터에서는 무시.
+- `scope = world`: `CinePlayer.time_scale_sink` 콜백으로 값을 내보낸다 (UE Time Dilation). 프로젝트가 자기 게임
+  시계의 슬로우 모션에 연결한다. 에디터에서는 무시.
 - 순수 함수를 지키기 위해 시퀀스 시간 `t`는 "재생 시계 시간의 적분"으로 얻는다: `t = integral(scale)`. seek 은 `t`를
   직접 지정하므로 영향 없음.
 
@@ -289,15 +290,15 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 - 자식의 `origin`은 부모 origin * 구간의 `offset` Transform.
 - 자식의 Event 는 부모 시계 기준으로 "지나감"을 판정한다 (구간 경계에서 누락 / 중복 없게 `prev` / `now`를 자식 시간으로
   변환해 넘김). 자식의 Gate 는 부모 시간을 멈춘다.
-- `CineShotTrack` = 서브시퀀스 구간 + 그 구간 동안 자식의 카메라 컷을 부모 출력으로 올림. 샷 리스트(Opening)가
-  이 형태에 맞다.
+- `CineShotTrack` = 서브시퀀스 구간 + 그 구간 동안 자식의 카메라 컷을 부모 출력으로 올림. 샷 리스트로 짜인
+  컷씬이 이 형태에 맞다.
 - **Takes**: 샷 구간은 `takes: Array[CineSequence]`와 `take_index`를 가진다. 에디터에서 "새 테이크"는 현재 테이크를
   파일로 복제(`<name>_t02.tres`)하고 목록에 추가한다. 런타임은 `take_index`의 것만 로드한다.
 - 순환 참조는 로드 시 검사해 거부한다.
 
 ## 6. 확장 API (범용성의 핵심, D1)
 
-플러그인은 `src/`를 절대 참조하지 않는다. 프로젝트의 `src/cutscene/register.gd`가 시작 시 1회 등록한다
+플러그인은 게임 코드를 절대 참조하지 않는다. 프로젝트 쪽 등록 스크립트가 시작 시 1회 등록한다
 (`@tool`. 에디터에서는 플러그인이 프로젝트 설정 `cine_sequencer/register_script` 경로를 읽어 호출한다).
 
 ### 6.1 CineRegistry
@@ -315,10 +316,10 @@ CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
 ### 6.2 어댑터
 
 바인딩이 가리키는 것은 노드지만, 프로젝트 트랙이 다루고 싶은 것은 노드를 감싼 프로젝트 객체일 수 있다
-(이 프로젝트: `Node3D` 루트 -> `Humanoid`).
+(예: `Node3D` 루트를 감싸 포즈를 다루는 캐릭터 래퍼 클래스).
 
 - `CineBinding.adapter`에 이름을 적으면, 바인딩 해석 때 `factory.call(node, ctx)`의 반환값이 캐시된다.
-- 트랙은 `ctx.adapter(binding_id)`로 꺼낸다. 런타임에서는 이미 있는 객체를 찾아 돌려주고(예: `main.views`),
+- 트랙은 `ctx.adapter(binding_id)`로 꺼낸다. 런타임에서는 이미 있는 객체를 찾아 돌려주고(게임이 이미 만든 래퍼),
   에디터에서는 대역 노드로 새로 만든다. 이 차이는 프로젝트의 factory 안에 가둔다.
 - 재생이 끝나면 `ctx`가 어댑터의 `cine_release()`(있으면)를 부른다.
 
@@ -361,9 +362,9 @@ signal gate_reached(name: StringName)
 signal cut(camera_binding_id: StringName)   # camera cut changed (HUD, audio listener, occlusion)
 ```
 
-- 프로젝트의 `Task` 흐름에 맞추는 것은 프로젝트 쪽 얇은 래퍼(`src/cutscene/`)가 `finished`를 `Task`로 감싼다.
-  플러그인은 `Task`를 모른다.
-- `time_source`: 이 프로젝트는 `GameClock`(슬로우 모션, 일시정지)을 연결한다.
+- 프로젝트가 자체 비동기 객체(promise 류)를 쓰면 프로젝트 쪽 얇은 래퍼가 `finished`를 감싼다. 플러그인은 시그널만
+  제공한다.
+- `time_source`: 슬로우 모션이나 일시정지가 있는 게임 시계를 프로젝트가 연결한다.
 - 재생 시작: 바인딩 해석 -> `required` 검사 -> restore / from_current 트랙 `capture` -> 스포너블 준비 -> 첫 평가.
 
 ### 7.1 skip
@@ -376,42 +377,42 @@ signal cut(camera_binding_id: StringName)   # camera cut changed (HUD, audio lis
 
 ### 7.2 abort
 
-전투 중 종료(`Task.abandon_all`)나 씬 전환 때 부른다. 이벤트 없이 즉시 중단, restore 트랙 복구, 스포너블 해제,
+재생 도중 게임을 끝내거나 씬을 전환할 때 부른다. 이벤트 없이 즉시 중단, restore 트랙 복구, 스포너블 해제,
 `output_camera` 손 뗌. `CinePlayer`가 트리에서 나갈 때(`_exit_tree`)도 자동으로 수행한다.
 
 ## 8. CineBuilder (코드로 시퀀스 만들기)
 
-수직 슬라이스(D7)와 컷씬 이전의 주력 도구. 옛 코드의 숫자(ms, 위치, 이징 이름)를 그대로 받아 `.tres`를 만든다.
+수직 슬라이스(D7)의 주력 도구이고, 코드로 짠 컷씬을 시퀀스로 옮길 때도 쓴다. 숫자(ms, 위치, 이징 이름)를 그대로
+받아 `.tres`를 만든다.
 
 ```gdscript
 var b := CineBuilder.new(length_s, fps)
-var hero := b.possess("hero", {adapter = "humanoid", preview = preload(".../dohyun_daily.tscn")})
+var hero := b.possess("hero", {adapter = "character", preview = preload("res://demo/hero.tscn")})
 var cam := b.spawn_camera("cam_a")
-b.track(hero, "Pose").section(0.0, 4.2).key(0.35, "searchPocket", {ease = "in_out", blend_ms = 230})
+b.track(hero, "Pose").section(0.0, 4.2).key(0.35, "look_around", {ease = "in_out", blend_ms = 230})
 b.transform(cam).pos_key(0.0, Vector3(...)).pos_key(1.2, Vector3(...), "in_out")
 b.cut(0.0, cam).blend_in(0.6, "in_out")
 b.marker("take", 3.1, "gate")
 b.event(3.1, "pickup", {on_skip = true})
-b.save("res://assets/cutscenes/cd_pickup.tres")
+b.save("res://demo/sequences/pickup.tres")
 ```
 
-- ms 단위 입력 헬퍼(`at_ms`)와 "앞 키에서 이어서"(`then(duration_ms)`) 커서를 준다. 옛 코드가 `await` 사슬이라
-  누적 시간으로 옮기기 쉽게.
-- 빌더 스크립트는 `tools/cutscene/build_<name>.gd`에 두고 headless 로 실행한다. 사용자가 에디터에서 그 시퀀스를
+- ms 단위 입력 헬퍼(`at_ms`)와 "앞 키에서 이어서"(`then(duration_ms)`) 커서를 준다. `await` 사슬로 짠
+  코드를 누적 시간으로 옮기기 쉽게.
+- 빌더 스크립트는 headless 로 실행한다 (`-s res://.../build_<name>.gd`). 사용자가 에디터에서 그 시퀀스를
   손대기 시작하면 그 빌더는 다시 돌리지 않는다 (덮어씀 방지: 빌더는 대상 파일에 `authored = true` 메타가 있으면
   거부하고, 에디터는 첫 편집 저장 때 그 메타를 켠다).
 
 ## 9. export 필터
 
-지금 `export_presets.cfg` 두 프리셋 모두 `exclude_filter="tools/*, build/*, addons/*"`라서 addons 전체가 빌드에서
-빠진다. 런타임이 addons 안에 있으므로 다음으로 바꾼다.
+런타임이 `addons/` 안에 있으므로, 게임 프로젝트가 `addons/*`를 통째로 export 에서 빼고 있으면 릴리스 빌드에서
+컷씬이 재생되지 않는다. 에디터 전용 부분만 빼도록 프리셋의 제외 필터를 이렇게 둔다 (플러그인 README 에 안내).
 
 ```
-exclude_filter="tools/*, build/*, addons/scene_start/*, addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
+exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
 ```
 
-- `build_release.bat`로 실제 빌드해 릴리스에서 시퀀스가 재생되는지 확인한다 (0단계).
-- `addons/README.md`의 "excluded from export" 문구를 고친다.
+- 시험 프로젝트를 실제로 export 해 릴리스에서 시퀀스가 재생되는지 확인한다 (0단계).
 - export 에서 빠지는 폴더의 스크립트에는 `class_name`을 쓰지 않는다. 전역 클래스 캐시에는 남는데 pck 에는 없는
   상태가 되어 로드 오류의 원인이 된다. 그 폴더 안에서는 `preload` 상수로 서로 참조한다.
 - 게임 코드가 `cine_tools`를 직접 참조하지 않는다. 디버그 진입은 `ResourceLoader.exists` 확인 후 `load()` (TOOLS 2).
@@ -421,5 +422,5 @@ exclude_filter="tools/*, build/*, addons/scene_start/*, addons/cine_tools/*, add
 
 - 평가 비용은 작다. 주의할 것은 바인딩 해석(재생 시작 시 1회)과 채널 키 탐색(직전 인덱스 캐시 후 이웃부터 탐색).
 - 비활성 트랙(활성 구간 없음, 외삽 none)은 건너뛴다.
-- 스포너블 템플릿은 `play()` 전에 `prepare()`로 미리 로드 / 인스턴스할 수 있게 한다 (첫 프레임 끊김 방지, 셰이더
-  컴파일은 프로젝트의 `ShaderKeep`가 담당).
+- 스포너블 템플릿은 `play()` 전에 `prepare()`로 미리 로드 / 인스턴스할 수 있게 한다 (첫 프레임 끊김 방지. 셰이더
+  컴파일 끊김은 프로젝트 몫).
