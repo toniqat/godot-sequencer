@@ -22,7 +22,8 @@ const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
 ## and of the value type of a Property track.
 const TRACK_ICONS := {"Transform": "Transform3D", "Visibility": "GuiVisibilityVisible",
 		"Camera Cut": "Camera3D", "Event": "Signal", "Spawn": "Instance", "Attach": "BoneAttachment3D",
-		"Time": "Timer", "Reference": "Curve"}
+		"Time": "Timer", "Reference": "Curve", "Noise": "NoiseTexture2D", "Shake": "CameraAttributesPractical",
+		"Haptic": "InputEventJoypadMotion"}
 const TYPE_ICONS := {TYPE_BOOL: "bool", TYPE_INT: "int", TYPE_FLOAT: "float", TYPE_STRING: "String",
 		TYPE_STRING_NAME: "StringName", TYPE_VECTOR2: "Vector2", TYPE_VECTOR3: "Vector3",
 		TYPE_VECTOR4: "Vector4", TYPE_COLOR: "Color"}
@@ -829,8 +830,10 @@ func key_track(tr: CineTrack, row := 0) -> void:
 		cmd.key_values(tr, time, {&"spawned": true})
 	elif tr is CineEventTrack:
 		cmd.add_item(tr, time, {"name": &"event"})
-	elif tr is CineCameraCutTrack:
+	elif tr is CineCameraCutTrack or tr is CineShakeTrack:
 		add_section_at(tr, time, row)
+	elif tr is CineHapticTrack:
+		cmd.add_item(tr, time, {"kind": &"medium", "weak": 0.4, "strong": 0.6, "ms": 100})
 	else:
 		var props := tr.key_properties(null, {})
 		# Fields that do not depend on the key belong to the section (one line of dialogue...).
@@ -1137,6 +1140,10 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 		if binding != null and master_only:
 			continue
 		if n == "Spawn" and (binding == null or binding.kind != CineBinding.Kind.SPAWN):
+			continue
+		# Noise shakes a cut camera: camera bindings only.
+		if n == "Noise" and (binding == null or not (node is Camera3D or node is CineCamera
+				or cmd.camera_bindings().has(binding))):
 			continue
 		var filt: Callable = info.get("binding_filter", Callable())
 		if binding != null and node != null and filt.is_valid() and not filt.call(node):

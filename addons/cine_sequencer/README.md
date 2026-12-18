@@ -46,7 +46,16 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
 | `camera/cine_camera.gd` | `CineCamera` | Cut camera (values only, renders nothing) |
 | `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp) |
-| `camera/camera_cut_track.gd` | `CineCameraCutTrack` | Cuts, cut blends, gameplay camera blend in / out |
+| `camera/camera_cut_track.gd` | `CineCameraCutTrack` | Cuts, cut blends, gameplay camera blend in / out; adds each camera's noise before blending |
+| `camera/cine_shake_layer.gd` | `CineShakeLayer` | One perlin / sine wave on one camera axis; `noise1(seed, x)` deterministic gradient noise |
+| `camera/cine_shake_offset.gd` | `CineShakeOffset` | Position / rotation / FOV offset in camera space, applied to a camera state |
+| `camera/cine_noise_profile.gd` | `CineNoiseProfile` | Layers of waves (handheld noise); built-in presets `preset(name)` |
+| `camera/cine_shake_pattern.gd` | `CineShakePattern` | A profile with an envelope (duration, blend in / out, decay) and haptic motor levels; presets `shake_preset(name)` |
+| `camera/cine_impulse.gd` | `CineImpulse` | `emit(pos, pattern, strength, radius)`: one-off shocks to every playing player and to listeners |
+| `camera/noise_track.gd` | `CineNoiseTrack` | Handheld noise of a camera binding (channels amplitude, frequency) |
+| `camera/shake_track.gd` | `CineShakeTrack` | Master: authored shakes on the cut result (channel scale), optional haptic link |
+| `tracks/haptic_track.gd` | `CineHapticTrack` | Master: continuous rumble (channels weak, strong) and one-shot pulse keys |
+| `cine_haptics.gd` | `CineHaptics` | Haptic output: `haptic_sink`, else the `Haptics` autoload (godot-haptics), else `Input`; throttles continuous rumble |
 
 ### editor/
 
@@ -113,6 +122,8 @@ await player.play()                          # finished: end, skip, stop or abor
 | `output_camera` | Camera that renders; one is created when the sequence has cuts and none is set |
 | `game_camera` | `() -> {transform, fov}` for blending in / out of gameplay. Default: the camera current at play start |
 | `time_source`, `time_scale_sink` | Custom clock; receiver for world time scale |
+| `shake_scale` | 0..1 "screen shake" setting: Shake and impulses (Noise only with `follows_shake_scale`) |
+| `haptics_enabled`, `haptic_scale`, `haptic_sink` | Vibration setting, separate from shake; `haptic_sink(request)` replaces the default output |
 | `reload(sequence)` | Swap the sequence and keep the time (live link, editor) |
 | signals | `started`, `finished`, `event`, `gate_reached`, `cut`, `evaluated(t, ctx)` |
 
@@ -204,6 +215,36 @@ the selected row (Ctrl: every row), Enter key the selected track, S key
 transform, M marker, F frame the selection, A frame all, Ctrl+C / Ctrl+V copy / paste keys at the
 playhead, Ctrl+D duplicate keys one frame later, Delete delete, 1 / 2 / 3 / 4 interpolation cubic /
 linear / constant / ease, Shift+C viewport lock, Shift+P Pilot.
+
+## Camera shake and haptics
+
+- **Noise** (track on a camera binding, "+ > Camera > Noise"): handheld movement of that camera,
+  added before cut blends, so it shows only while the camera is cut to. Section `preset`
+  (`handheld_normal`...) or `profile` (a `CineNoiseProfile`), `seed`; keyable `amplitude` /
+  `frequency` multipliers. Not scaled by `shake_scale` unless the track's `follows_shake_scale`.
+- **Shake** (master track, "Camera > Shake"): each section plays a pattern from its start on top of
+  the cut result. `preset` (`impact_light`, `impact_heavy`, `explosion`, `rumble`, `earthquake`) or
+  `pattern` (a `CineShakePattern`), `strength`, `seed`, keyable `scale`. Enter adds a section at the
+  playhead. Seek and play give the same picture.
+- **Impulse**: `CineImpulse.emit(world_pos, "explosion", strength, radius)` from game code, or an
+  Event key with `impulse` / `strength` / `radius`. Not replayed by a seek.
+- **Haptics** are a separate output that can follow a shake: set a Shake section's `haptic` (0..1)
+  and the pad motors follow its envelope (`pattern.haptic_weak` / `haptic_strong`); impulses
+  vibrate too. The **Haptic** master track vibrates without a shake: `weak` / `strong` channels for
+  a rumble, item keys for pulses (`kind` = `light`, `heavy`, `success`...; or `weak`, `strong`,
+  `ms`). Output: `haptic_sink` when set, else the autoload named `Haptics` (the godot-haptics
+  plugin, used when present), else `Input` joypad vibration / `vibrate_handheld`. Only forward
+  playback vibrates (never a seek, a skip, a pause or the editor preview).
+
+```gdscript
+player.shake_scale = settings.screen_shake      # 0..1
+player.haptic_scale = settings.vibration        # 0..1, independent
+b.shake(2.0, 2.6, "impact_heavy", {haptic = 1.0})
+b.noise(cam, 0.0, 6.0, "handheld_mild")
+b.haptic_pulse(3.0, "heavy")
+b.haptic_rumble(4.0, 5.0, 0.4, 0.2)
+b.event(2.0, &"", {impulse = "explosion", radius = 30.0})
+```
 
 ## Building sequences from code
 

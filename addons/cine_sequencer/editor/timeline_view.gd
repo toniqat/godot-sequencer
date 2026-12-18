@@ -63,6 +63,9 @@ const TRACK_COLORS := {
 	"Time": Color(0.6, 0.6, 0.35),
 	"Attach": Color(0.45, 0.6, 0.6),
 	"Reference": Color(0.45, 0.45, 0.45),
+	"Noise": Color(0.5, 0.45, 0.7),
+	"Shake": Color(0.75, 0.4, 0.5),
+	"Haptic": Color(0.4, 0.6, 0.75),
 }
 
 var host: Object

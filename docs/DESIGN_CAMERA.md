@@ -136,6 +136,49 @@ Resource. 축별 진폭 / 주파수 / 파형(perlin, sine) + 길이 + 블렌드 
 - 게임의 "화면 흔들림" 설정은 `CinePlayer.shake_scale`(0..1)로 연결한다. Noise 는 연출이므로
   기본적으로 이 값의 영향을 받지 않고(`noise_follows_shake_scale` 옵션), Shake 와 Impulse 는 받는다.
 
+### 5.4 Implementation notes (stage 5, done)
+
+As built. Where this differs from 5.1 to 5.3 above, this section wins.
+
+- Files: `runtime/camera/cine_shake_layer.gd` (`CineShakeLayer`: one perlin / sine wave on one
+  axis, `noise1(seed, x)` integer hashed gradient noise), `cine_shake_offset.gd`
+  (`CineShakeOffset`: position / rotation / fov offset in camera space, `apply(state)`),
+  `cine_noise_profile.gd`, `cine_shake_pattern.gd` (extends the profile: duration, blend in / out,
+  decay, `haptic_weak` / `haptic_strong`), `cine_impulse.gd`, `noise_track.gd`, `shake_track.gd`;
+  `runtime/tracks/haptic_track.gd`; `runtime/cine_haptics.gd`.
+- Presets are built in code, not `.tres`: `CineNoiseProfile.preset(name)` (`handheld_mild`,
+  `handheld_normal`, `handheld_run`, `breathing`, `vehicle`) and
+  `CineShakePattern.shake_preset(name)` (`impact_light`, `impact_heavy`, `explosion`, `rumble`,
+  `earthquake`). A section names a preset (`preset`) or holds a resource (`profile` / `pattern`).
+- Order: Noise (camera binding, order 300) writes `ctx.camera_noise[binding]`; Camera Cut (400)
+  adds it to that camera's value before blending (thumbnails skip it); Shake (master, 450) adds
+  its offset to `ctx.camera_out`; the player adds impulses after evaluation. The editor's
+  Camera Cut lock shows Noise and Shake.
+- Noise time is section local time + `ctx.held_time` (seconds held at gates, reset by a seek), so
+  a handheld camera keeps moving during a wait. Shake is a pure function of section local time.
+- Impulse: `CineImpulse.emit(pos, pattern, strength, radius)`. Falloff `(1 - d / radius)^2`,
+  radius 0 = everywhere. Every player with a session receives it; `add_listener()` for game
+  cameras (`offset_of(imp, elapsed, pos)`). Event keys fire one with `impulse` / `strength` /
+  `radius` fields (at the bound node, master: the camera).
+
+### 5.5 Haptics
+
+Separate output, optional link to shakes (decision 2026-12-19):
+
+- **Haptic track** (master, order 460): `weak` / `strong` channels for a continuous rumble,
+  item keys for one-shot pulses (`{kind}` such as `heavy`, or `{weak, strong, ms}`). For
+  vibration without a shake (heartbeat, footsteps).
+- **Shake link**: a Shake section's `haptic` (0..1, default 0) drives the motors with
+  `pattern.haptic_weak / haptic_strong * envelope * haptic`. Impulses always do (falloff applied).
+- Settings are separate: `CinePlayer.shake_scale` scales the picture, `haptic_scale` /
+  `haptics_enabled` the vibration.
+- Output (`CineHaptics`): `CinePlayer.haptic_sink(request)` when set, else the autoload named
+  `Haptics` (the godot-haptics plugin: `rumble`, `play(Kind)`, `stop`, found at runtime by name,
+  no dependency), else `Input.start_joy_vibration` / `vibrate_handheld`. The continuous level is
+  re-sent every 0.08 s (140 ms requests) or at once on a change over 0.08, and stopped below 0.02.
+- Only forward playback vibrates: a seek, a skip, a pause or the editor preview sends a stop
+  and nothing else.
+
 ## 6. 완료 기준에 쓸 시험
 
 - 컷 블렌드: 두 카메라 사이 블렌드의 중간 시각 값이 lerp / slerp 식과 일치 (headless 단위 시험).
