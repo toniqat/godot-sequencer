@@ -321,6 +321,21 @@ func _sep() -> void:
 	add_child(s)
 
 
+## Dims every control that needs an open sequence (on: false when none is open). The breadcrumb
+## (it opens one), the Float button and the status line stay as they are.
+func set_sequence_enabled(on: bool) -> void:
+	for c in get_children():
+		if c == float_btn or c == status or _is_crumb(c) or c == crumb_arrow:
+			continue
+		if c is BaseButton:
+			c.disabled = not on   # the theme's disabled colours dim it
+			continue
+		if c is LineEdit:
+			c.editable = on
+		if c is Control:
+			c.modulate.a = 1.0 if on else 0.4
+
+
 func update_time(t: float, seq: CineSequence, show_frames: bool, playing: bool) -> void:
 	if seq == null:
 		time_edit.text = ""

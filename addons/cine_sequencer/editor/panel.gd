@@ -188,6 +188,7 @@ func _ready() -> void:
 		sel.keys = ks
 		timeline.queue_redraw()
 	preview.time_changed.connect(_on_time_changed)
+	_update_enabled()
 	set_process(true)
 
 
@@ -554,11 +555,24 @@ func _refresh_view() -> void:
 	rows.build(sequence)
 	_update_scroll()
 	_update_crumb()
+	_update_enabled()
 	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
 	outliner.clear_labels()
 	timeline.queue_redraw()
 	outliner.queue_redraw()
 	_refresh_proxy_values()
+
+
+## Dims the toolbar, the "+" button and the filter box while no sequence is open.
+func _update_enabled() -> void:
+	var on := sequence != null
+	_toolbar.set_sequence_enabled(on)
+	_add_btn.disabled = not on
+	_filter.editable = on
+	_filter.modulate.a = 1.0 if on else 0.4
+	if not on and _filter.text != "":
+		_filter.clear()
+		set_filter("")
 
 
 func _update_scroll() -> void:
