@@ -115,9 +115,13 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
   (더블 클릭 / 행 메뉴 Rename, Enter 또는 바깥 클릭 = 적용, Escape = 취소).
 - **인스펙터와 같은 이름**: Property 트랙은 인스펙터에 보이는 이름으로 표시한다 (`light_energy` -> "Light > Energy",
   `node_info.gd`). 사용자가 이름을 바꾼 트랙은 그 이름을 유지한다. 트랙 행에는 값 타입 / 트랙 종류 아이콘.
-- **Add track 메뉴**: 등록된 트랙 종류 아래에 "Inspector property"(노드의 키 가능한 속성을 클래스 > 그룹 > 속성
-  순서로, 고르면 Property 트랙. 맨 아래 "Type a path..."는 실제 속성 이름 목록 / `position:x` 같은 경로 직접 입력
-  대화상자. 트랙 종류 목록에는 Property 가 따로 나오지 않는다)와 "Child node"(씬에서 그 노드의 자식들, 고르면 자식 바인딩)가 붙는다.
+- **Add track menu**: "Inspector property" on top (the node's animatable properties as class > group > property,
+  a script class under its `class_name`; each adds a Property track, except a Node3D's Position / Rotation / Scale,
+  which add the whole Transform track or add back the removed channels of that group, and Visible, which adds the
+  Visibility track; the last entry "Type a path..." is the raw property list / typed path dialog such as
+  `position:x`). Then Attach (Transform / Visibility only when the inspector does not offer them), a separator,
+  the other track types (Event, Reference, project tracks; no Property), and after a separator "Child node"
+  (the node's children in the scene, each adds a child binding).
 - **채널 그룹**: 트랙의 `channels()` 항목이 `group` / `label`을 주면 그룹 행 아래에 채널 행을 둔다. Transform 은
   Position / Rotation / Scale 아래에 X / Y / Z (저장되는 채널 이름은 `loc.x` 등 그대로). 그룹 행의 키 하나는 그 그룹
   채널들의 키 묶음이라 드래그하면 같이 움직인다.

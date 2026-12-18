@@ -64,7 +64,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways) |
 | `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons (editor theme icons centred, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height) |
 | `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows; a Transform track has them on its channel rows, one channel each), pinned block at the top, "+" add track / sub track, "+" add / remove channels (a track with channels, a group row), drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
-| `node_info.gd` | What the inspector shows for an object's properties (class, groups, label): Property track names and the "Inspector property" menu |
+| `node_info.gd` | What the inspector shows for an object's properties (class, groups, label; a script category under its `class_name`, not its file name): Property track names and the "Inspector property" menu |
 | `timeline_view.gd` | Ruler (labels at the bottom, playhead frame badge on top, negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased wheel zoom / pan, the view following the playhead (`follow_time`) |
 | `row_menu.gd` | The outliner's row menu: a PopupPanel of flat buttons (shortcuts right aligned, small and grey), submenus that open a PopupMenu beside them, and a centred row of icon toggles (Pin / Lock / Enable) that keeps the menu open |
 | `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); channels removed by the user left out, `channel_menu` (what the channels "+" lists); key times of a track or of one channel. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
@@ -151,13 +151,17 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   match stay, opened while the filter is on; a matching binding keeps its tracks; the selection
   stays when the filter is cleared, Escape clears it). "+" (Add) makes bindings from the nodes selected in the Scene dock, spawnables
   from a scene file, empty bindings (bound at runtime, previewed with a stand-in), a camera at the
-  editor view (with its cut), master tracks and markers. "+" on a binding row adds a track: the menu
-  lists the registered track types (project tracks included, filtered by their `binding_filter`;
-  Property is not among them), then "Inspector property" (the node's animatable properties as the
-  inspector lists them: class > group > property, each adds a Property track; its last entry
-  "Type a path..." opens a dialog of the raw property names that also takes a typed path such as
-  `position:x`) and "Child node" (the node's children in the
-  scene, each adds a child binding). The same menu is under right click > "Add track".
+  editor view (with its cut), master tracks and markers. "+" on a binding row adds a track: on top
+  "Inspector property" (the node's animatable properties as the inspector lists them: class >
+  group > property, a script class under its `class_name`; each adds a Property track, except a
+  Node3D's Position / Rotation / Scale, which add the Transform track (or add back the channels of
+  that group the user removed), and Visible of a Node3D / CanvasItem, which adds the Visibility
+  track; its last entry "Type a path..." opens a dialog of the raw property names that also takes
+  a typed path such as `position:x`), then Attach (and Transform / Visibility when the node does not
+  offer them in the inspector, or is not resolved), a separator, the other registered track types
+  (Event, Reference, project tracks filtered by their `binding_filter`; Property is not among
+  them), and after another separator "Child node" (the node's children in the scene, each adds a
+  child binding). The same menu is under right click > "Add track".
   Every binding and track row has two button blocks, set apart by vertical lines. Left: Pin (a
   push pin, pushed in when on), Lock (a padlock, closed when on) and Enable (a check mark, a ban
   sign when the row is off): dim when off, brighter under the mouse, lit when on. Pinned rows stay

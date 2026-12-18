@@ -24,7 +24,7 @@ static func entries(obj: Object) -> Array:
 		var usage := int(p.usage)
 		var n := str(p.name)
 		if usage & PROPERTY_USAGE_CATEGORY:
-			category = n
+			category = category_name(n, str(p.get("hint_string", "")))
 			group = ""
 			group_base = ""
 			sub = ""
@@ -67,6 +67,17 @@ static func entries(obj: Object) -> Array:
 		out.append({"name": n, "label": parts[-1].capitalize(), "category": category, "path": path,
 				"type": int(p.type)})
 	return out
+
+
+## A script category is named after its file ("character_rig.gd", hint_string: the script path);
+## the inspector shows its class_name ("CharacterRig") when it has one, so do the same.
+static func category_name(name: String, hint: String) -> String:
+	if not hint.begins_with("res://") or not ResourceLoader.exists(hint):
+		return name
+	var script := load(hint) as Script
+	if script != null and script.get_global_name() != &"":
+		return String(script.get_global_name())
+	return name
 
 
 ## Row text of a property path as the inspector names it: "light_energy" -> "Light > Energy",

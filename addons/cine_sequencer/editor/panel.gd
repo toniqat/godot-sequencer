@@ -35,6 +35,11 @@ const META_SECTION := "cine_sequencer"
 const META_RECENT := "recent_sequences"
 ## Most scene children listed in the "Child node" menu.
 const MAX_CHILD_ITEMS := 200
+## Inspector properties of a Node3D that add (channels of) the Transform track.
+const TRANSFORM_PARTS := {"position": CineTransformTrack.LOC, "rotation": CineTransformTrack.ROT,
+		"scale": CineTransformTrack.SCL}
+## Track types listed first in a binding's "+" menu, right under "Inspector property".
+const TOP_TYPES := ["Transform", "Visibility", "Attach"]
 
 var plugin: EditorPlugin
 
@@ -1341,16 +1346,19 @@ func _add_camera() -> void:
 
 ## Track types for a binding (master tracks when binding is null), nested by their menu path.
 ## For a binding that resolved to a node, also what the node itself offers: its inspector
-## properties (a Property track each) and its children in the scene (a child binding each).
+## properties on top (a Property track each; a Node3D's Position / Rotation / Scale give the
+## Transform track, Visible the Visibility track) and its children in the scene (a child binding
+## each) at the bottom.
 func _fill_track_menu(m: PopupMenu, binding: CineBinding) -> void:
 	var node: Node = preview.node_of(binding.id) if binding != null else null
+	if node != null:
+		_fill_property_menu(_menu_sub(m, "Inspector property"), binding, node)
 	_fill_type_menu(m, binding, node)
 	if node == null:
 		return
-	m.add_separator()
-	_fill_property_menu(_menu_sub(m, "Inspector property"), binding, node)
 	var scene_node := node_of_binding(binding, true)
 	if scene_node != null:
+		m.add_separator()
 		_fill_child_menu(_menu_sub(m, "Child node"), binding, scene_node)
 
 
@@ -1362,8 +1370,9 @@ func _fill_property_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void
 		var n: String = e.name
 		if not InspectorKeys.ANIMATABLE.has(int(e.type)) or n.begins_with("metadata/"):
 			continue
-		# Position, rotation and scale of a Node3D belong to the Transform track.
-		if node is Node3D and InspectorKeys.TRANSFORM_PROPS.has(n):
+		# Position, rotation and scale of a Node3D stay (they add the Transform track), the rest of
+		# its transform properties are not keyed one by one.
+		if node is Node3D and InspectorKeys.TRANSFORM_PROPS.has(n) and not TRANSFORM_PARTS.has(n):
 			continue
 		if not by_category.has(e.category):
 			by_category[e.category] = []
@@ -1387,9 +1396,39 @@ func _fill_property_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void
 					subs[key] = _menu_sub(target, part)
 				target = subs[key]
 			var prop: String = e.name
-			_menu_add(target, e.label, func(): _add_property_track_for(binding, prop),
-					cmd.find_property_track(binding, prop) != null, _theme_icon(TYPE_ICONS.get(int(e.type), "")))
+			var icon := _theme_icon(TYPE_ICONS.get(int(e.type), ""))
+			if node is Node3D and TRANSFORM_PARTS.has(prop):
+				_menu_add(target, e.label, func(): _add_transform_part(binding, prop),
+						_has_transform_part(binding, prop), icon)
+			elif prop == "visible" and (node is Node3D or node is CanvasItem):
+				_menu_add(target, e.label, func(): cmd.add_track(binding, "Visibility"),
+						binding.find_track("Visibility") != null, icon)
+			else:
+				_menu_add(target, e.label, func(): _add_property_track_for(binding, prop),
+						cmd.find_property_track(binding, prop) != null, icon)
 	_add_path_item(m, binding)
+
+
+## Whether the Transform track has the channels of an inspector property (position, rotation,
+## scale): there is one and the user did not remove them.
+func _has_transform_part(binding: CineBinding, prop: String) -> bool:
+	var tr := binding.find_track("Transform")
+	if tr == null:
+		return false
+	for n in TRANSFORM_PARTS[prop]:
+		if tr.removed_channels.has(String(n)):
+			return false
+	return true
+
+
+## Inspector Position / Rotation / Scale: adds the whole Transform track, or, when it is there,
+## adds back the channels of that property the user removed.
+func _add_transform_part(binding: CineBinding, prop: String) -> void:
+	var tr := binding.find_track("Transform")
+	if tr == null:
+		cmd.add_track(binding, "Transform")
+	else:
+		cmd.set_channels_removed(tr, TRANSFORM_PARTS[prop], false)
 
 
 ## The last entry of "Inspector property": the dialog that lists the raw property names and takes a
@@ -1425,11 +1464,16 @@ func _fill_child_items(m: PopupMenu, binding: CineBinding, top: Node, node: Node
 		_fill_child_items(m, binding, top, c, depth + 1, count)
 
 
+## Track types: the node tracks of TOP_TYPES first, a separator, then the others by menu path.
 func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 	var names := Array(CineRegistry.track_names())
 	names.sort_custom(func(a, b): return str(CineRegistry.track_info(a).get("menu", a)) < str(CineRegistry.track_info(b).get("menu", b)))
+	var top := TOP_TYPES.filter(func(n): return names.has(n))
+	var rest := names.filter(func(n): return not TOP_TYPES.has(n))
 	var subs := {}
-	for n in names:
+	var shown := [false, false]   # an item of the top group, of the rest
+	for n in top + rest:
+		var in_top := TOP_TYPES.has(n)
 		var info := CineRegistry.track_info(n)
 		var master_only: bool = info.get("master", false)
 		var master_ok: bool = master_only or info.get("master_ok", false)
@@ -1439,8 +1483,13 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 			continue
 		if n == "Spawn" and (binding == null or binding.kind != CineBinding.Kind.SPAWN):
 			continue
-		# Property tracks come from "Inspector property" (its last entry types a path).
+		# Property tracks come from "Inspector property" (its last entry types a path), and so do
+		# Transform (a Node3D's Position / Rotation / Scale) and Visibility (its Visible).
 		if n == "Property":
+			continue
+		if n == "Transform" and node is Node3D:
+			continue
+		if n == "Visibility" and (node is Node3D or node is CanvasItem):
 			continue
 		# Noise shakes a cut camera: camera bindings only.
 		if n == "Noise" and (binding == null or not (node is Camera3D or node is CineCamera
@@ -1449,6 +1498,9 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 		var filt: Callable = info.get("binding_filter", Callable())
 		if binding != null and node != null and filt.is_valid() and not filt.call(node):
 			continue
+		if not in_top and not shown[1] and (shown[0] or m.item_count > 0):
+			m.add_separator()
+		shown[0 if in_top else 1] = true
 		var path: String = info.get("menu", n)
 		var parts := path.split("/")
 		var target := m

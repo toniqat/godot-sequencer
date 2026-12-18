@@ -1059,6 +1059,10 @@ func test_inspector_names() -> void:
 	var energy: Array = NodeInfo.entries(light).filter(func(e): return e.name == "light_energy")
 	eq(energy[0].category, "Light3D", "category of an inherited property")
 	light.free()
+	var cam := CineCamera.new()
+	var fov: Array = NodeInfo.entries(cam).filter(func(e): return e.name == "fov")
+	eq(fov[0].category, "CineCamera", "a class_name script: its class, not its file name")
+	cam.free()
 
 
 func test_outliner_shows_scene_names() -> void:
