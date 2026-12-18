@@ -16,6 +16,8 @@ var show_frames := true
 var timeline: Control
 var outliner: Control
 var log: Array = []
+## Nodes the bindings "resolved" to (binding id -> Node): the outliner shows their names.
+var nodes: Dictionary = {}
 
 
 func setup(seq: CineSequence, ur: UndoRedo) -> void:
@@ -68,3 +70,6 @@ func rename_row(i: int) -> void:
 
 func rebuild_rows() -> void:
 	rows.build(sequence)
+
+func node_of_binding(b: CineBinding, _scene_only := false) -> Node:
+	return nodes.get(b.id) if b != null else null

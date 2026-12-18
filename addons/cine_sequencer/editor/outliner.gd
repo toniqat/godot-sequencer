@@ -4,15 +4,21 @@ extends Control
 ## Bindings, tracks, channel groups and channels (Transform > Position > X), the sub tracks of a
 ## laned track; expand arrows; mute / solo / lock toggles; "+" to add a track (on a laned track: a
 ## sub track); drag to reorder among siblings; double click to rename; right click for the row menu.
+## A binding row shows the name of the scene node it resolved to (not the stored binding name) and
+## the icon of its class; a Property track reads as in the inspector ("Light > Energy").
 ##
 ## host: the panel (sequence, rows, sel, cmd, timeline, row_clicked(i), open_row_menu(i, pos),
 ## open_add_track_menu(binding, pos), rename_row(i), handle_key(event) -> bool, scroll_changed()).
+## Optional: node_of_binding(binding, scene_only) -> Node (scene_only: null for a stand-in or a
+## spawned node) and row_icon(row) -> Texture2D.
 ## Editor only, no class_name.
 
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
+const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
 
 const INDENT := 14.0
 const ICON_W := 18.0
+const ROW_ICON := 16.0
 const C_BG := Color(0.15, 0.16, 0.18)
 const C_BINDING := Color(0.21, 0.23, 0.27)
 const C_ROW := Color(0.17, 0.18, 0.21)
@@ -27,6 +33,7 @@ var _drag_row := -1
 var _drag_on := false
 var _press_y := 0.0
 var _drop_row := -1
+var _labels: Dictionary = {}       # "<node id>|<property>" -> inspector label
 
 
 func _init() -> void:
@@ -97,7 +104,30 @@ func _expanded(r: Dictionary) -> bool:
 	return false
 
 
-## Text of a row.
+## Text of a row: the scene node's name for a binding that resolved to one, the inspector's name
+## for a Property track of a resolved binding, row_label() for the rest.
+func label_of(r: Dictionary) -> String:
+	if host == null or not host.has_method("node_of_binding") or r.binding == null:
+		return row_label(r)
+	if r.kind == "binding":
+		var n: Node = host.node_of_binding(r.binding, true)
+		return String(n.name) if n != null else row_label(r)
+	if r.kind == "track" and r.track is CinePropertyTrack and r.track.display_name == "":
+		var n: Node = host.node_of_binding(r.binding, false)
+		if n != null:
+			var key := "%d|%s" % [n.get_instance_id(), r.track.property]
+			if not _labels.has(key):
+				_labels[key] = NodeInfo.label(n, String(r.track.property))
+			return _labels[key]
+	return row_label(r)
+
+
+## Forgets the inspector names (a script of a bound node may have changed).
+func clear_labels() -> void:
+	_labels.clear()
+
+
+## Text of a row from the sequence alone (no scene).
 static func row_label(r: Dictionary) -> String:
 	match r.kind:
 		"master":
@@ -123,9 +153,7 @@ static func track_label(tr: CineTrack) -> String:
 	if tr.display_name != "":
 		return tr.display_name
 	if tr is CinePropertyTrack:
-		# A plain property reads as in the inspector ("color" -> "Color"), a sub path stays as typed.
-		var path := String(tr.property)
-		return path.capitalize() if not path.contains(":") and not path.contains("/") else path
+		return NodeInfo.plain_label(String(tr.property))
 	if tr.is_missing():
 		return "%s (not registered)" % tr.type
 	return tr.type_name()
@@ -284,6 +312,11 @@ func _draw() -> void:
 					if not _expanded(r) else PackedVector2Array([c + Vector2(-4, -3), c + Vector2(4, -3), c + Vector2(0, 4)])
 			draw_colored_polygon(pts, C_DIM_TEXT)
 		x += 16.0
+		var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
+		if icon != null:
+			draw_texture_rect(icon, Rect2(x, rect.position.y + (line_h - ROW_ICON) * 0.5, ROW_ICON, ROW_ICON), false,
+					Color(1, 1, 1, 0.55) if r.kind == "track" and r.track.muted else Color.WHITE)
+			x += ROW_ICON + 4.0
 		var tcol := C_TEXT
 		if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack":
 			tcol = C_DIM_TEXT
@@ -292,7 +325,7 @@ func _draw() -> void:
 		var buttons := row_buttons(i)
 		var max_w: float = size.x - x - buttons.size() * ICON_W - 8.0
 		var fsz := small if r.kind == "channel" or r.kind == "group" else fs
-		draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), row_label(r),
+		draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), label_of(r),
 				HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
 		for b in buttons:
 			var letter: String = {"mute": "M", "solo": "S", "lock": "L", "add": "+"}[b.name]

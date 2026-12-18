@@ -841,3 +841,49 @@ func test_camera_cut_is_one_row() -> void:
 	eq(c2.row, 0, "the cut stays on the row")
 	var c3: CineSection = cmd.add_section(cuts, 5.0, 3)
 	eq(c3.row, 0, "a new cut on the row")
+
+
+# --- scene node names, inspector names ------------------------------------------------------------
+
+const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
+
+
+func test_inspector_names() -> void:
+	var light := OmniLight3D.new()
+	eq(NodeInfo.label(light, "light_energy"), "Light > Energy", "group prefix removed, group shown")
+	eq(NodeInfo.label(light, "light_color:r"), "Light > Color:r", "sub path kept")
+	eq(NodeInfo.label(light, "visible"), "Visibility > Visible", "group without a prefix")
+	eq(NodeInfo.label(light, "no_such_thing"), "No Such Thing", "unknown property: capitalized")
+	eq(NodeInfo.label(null, "light_energy"), "Light Energy", "no object: capitalized")
+	var pos: Array = NodeInfo.entries(light).filter(func(e): return e.name == "position")
+	eq(pos.size(), 1, "position is listed")
+	eq(pos[0].category, "Node3D", "class of the property")
+	eq(str(pos[0].path), str(["Transform"]), "group of the property")
+	eq(pos[0].label, "Position", "label of the property")
+	var energy: Array = NodeInfo.entries(light).filter(func(e): return e.name == "light_energy")
+	eq(energy[0].category, "Light3D", "category of an inherited property")
+	light.free()
+
+
+func test_outliner_shows_scene_names() -> void:
+	var b := CineBuilder.new(4.0, 30)
+	var lamp := b.possess("lamp", {path = "Lamp"})
+	b.property(lamp, "light_energy", TYPE_FLOAT).key(0.0, 1.0)
+	var seq := b.build()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	var bi: int = host.rows.index_of_binding(seq.bindings[0])
+	var ti: int = host.rows.index_of_track(seq.bindings[0].tracks[0])
+	eq(ol.label_of(host.rows.rows[bi]), "lamp", "not resolved: the binding name")
+	eq(ol.label_of(host.rows.rows[ti]), "Light Energy", "not resolved: the property name")
+	var node := OmniLight3D.new()
+	node.name = "KitchenLamp"
+	host.add_child(node)
+	host.nodes[seq.bindings[0].id] = node
+	eq(ol.label_of(host.rows.rows[bi]), "KitchenLamp", "the name of the scene node")
+	eq(ol.label_of(host.rows.rows[ti]), "Light > Energy", "the inspector name")
+	node.name = "Lamp2"
+	eq(ol.label_of(host.rows.rows[bi]), "Lamp2", "follows a rename of the node")
+	eq(seq.bindings[0].name, "lamp", "the stored binding name is not touched")
+	seq.bindings[0].tracks[0].display_name = "Glow"
+	eq(ol.label_of(host.rows.rows[ti]), "Glow", "a track renamed by the user keeps its name")

@@ -16,6 +16,18 @@ const Preview := preload("res://addons/cine_sequencer/editor/preview.gd")
 const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.gd")
 const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
 const Thumbnails := preload("res://addons/cine_sequencer/editor/thumbnails.gd")
+const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
+
+## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
+## and of the value type of a Property track.
+const TRACK_ICONS := {"Transform": "Transform3D", "Visibility": "GuiVisibilityVisible",
+		"Camera Cut": "Camera3D", "Event": "Signal", "Spawn": "Instance", "Attach": "BoneAttachment3D",
+		"Time": "Timer", "Reference": "Curve"}
+const TYPE_ICONS := {TYPE_BOOL: "bool", TYPE_INT: "int", TYPE_FLOAT: "float", TYPE_STRING: "String",
+		TYPE_STRING_NAME: "StringName", TYPE_VECTOR2: "Vector2", TYPE_VECTOR3: "Vector3",
+		TYPE_VECTOR4: "Vector4", TYPE_COLOR: "Color"}
+## Most scene children listed in the "Child node" menu.
+const MAX_CHILD_ITEMS := 200
 
 var plugin: EditorPlugin
 
@@ -57,6 +69,7 @@ var _scene_player: CinePlayer
 var _mtime: Dictionary = {}          # path -> modified time at load / save
 var _eval_xf: Dictionary = {}        # Node3D -> global transform written by the last evaluation
 var _connected_ur := false
+var _node_sig := 0                   # names / parents of the bound scene nodes at the last check
 
 
 func _ready() -> void:
@@ -291,6 +304,7 @@ func _refresh_view() -> void:
 	_update_scroll()
 	_toolbar.title.text = _seq_title()
 	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	outliner.clear_labels()
 	timeline.queue_redraw()
 	outliner.queue_redraw()
 	_refresh_proxy_values()
@@ -318,12 +332,127 @@ func _process(_delta: float) -> void:
 	if preview.is_playing():
 		_toolbar.update_time(time, sequence, show_frames, true)
 	_check_gizmo_edits()
+	_sync_scene_nodes()
 
 
 func _on_time_changed(t: float) -> void:
 	time = t
 	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
 	timeline.queue_redraw()
+
+
+# --- scene nodes of the bindings ---------------------------------------------------------------------
+
+## The node a binding resolved to in the preview. scene_only: null for a stand-in or a spawned
+## node (the outliner shows the name of a scene node, the binding's own name for those).
+func node_of_binding(b: CineBinding, scene_only := false) -> Node:
+	if b == null or not preview.is_ready():
+		return null
+	var n := preview.node_of(b.id)
+	if n == null or not n.is_inside_tree():
+		return null
+	if scene_only and preview.is_preview_node(n):
+		return null
+	return n
+
+
+func _theme_icon(icon_name: String) -> Texture2D:
+	if icon_name == "":
+		return null
+	var th := EditorInterface.get_editor_theme()
+	if th == null or not th.has_icon(icon_name, &"EditorIcons"):
+		return null
+	return th.get_icon(icon_name, &"EditorIcons")
+
+
+## Editor icon of a node's class (of the nearest base class that has one).
+func class_icon(node: Object) -> Texture2D:
+	var c := node.get_class() if node != null else ""
+	while c != "":
+		var icon := _theme_icon(c)
+		if icon != null:
+			return icon
+		c = ClassDB.get_parent_class(c)
+	return _theme_icon("Node")
+
+
+## Icon of an outliner row: the class of the bound node, the value type of a Property track, the
+## track type's icon.
+func row_icon(r: Dictionary) -> Texture2D:
+	match r.kind:
+		"binding":
+			var b: CineBinding = r.binding
+			var n := node_of_binding(b)
+			if n != null:
+				return class_icon(n)
+			# A scene node that was not found (renamed while the sequence was closed, another scene).
+			if b.kind == CineBinding.Kind.POSSESS and not b.lookup.is_empty() and preview.is_ready():
+				return _theme_icon("NodeWarning")
+			return _theme_icon("Node")
+		"track":
+			var tr: CineTrack = r.track
+			if tr is CinePropertyTrack:
+				return _theme_icon(TYPE_ICONS.get(int(tr.value_type), ""))
+			var tn := tr.type_name()
+			return _theme_icon(str(CineRegistry.track_info(tn).get("icon", TRACK_ICONS.get(tn, ""))))
+	return null
+
+
+## Follows the scene: a bound node renamed or moved in the Scene dock keeps its binding (the
+## lookup path / unique name is rewritten, the sequence then needs a save) and the outliner shows
+## the new name. Checked every frame, cheap: a hash of the names and parents.
+func _sync_scene_nodes() -> void:
+	if sequence == null or not preview.is_ready() or not preview.player.is_active() or cmd.is_open():
+		return
+	var sig: Array = []
+	_collect_node_sig(sequence.bindings, sig)
+	var h := hash(sig)
+	if h == _node_sig:
+		return
+	_node_sig = h
+	if _fix_lookups(sequence.bindings, preview.player._lookup_base()):
+		cmd.dirty[sequence] = true
+		preview.refresh()
+	_refresh_view()
+
+
+func _collect_node_sig(list: Array, sig: Array) -> void:
+	for b in list:
+		if b == null:
+			continue
+		var n := node_of_binding(b, true)
+		if n == null:
+			sig.append(0)
+		else:
+			sig.append(n.get_instance_id())
+			sig.append(n.name)
+			sig.append(n.get_parent().get_instance_id() if n.get_parent() != null else 0)
+		_collect_node_sig(b.children, sig)
+
+
+## Rewrites the lookups that no longer lead to the node their binding holds. base: where the
+## paths of the list start (the lookup root, or the node of the parent binding).
+func _fix_lookups(list: Array, base: Node) -> bool:
+	var changed := false
+	for b in list:
+		if b == null:
+			continue
+		var n := node_of_binding(b, true)
+		if n != null and base != null and b.kind == CineBinding.Kind.POSSESS:
+			var lookup: Dictionary = b.lookup.duplicate()
+			if lookup.has("path"):
+				if base.get_node_or_null(NodePath(str(lookup.path))) != n and (base == n or base.is_ancestor_of(n)):
+					lookup["path"] = String(base.get_path_to(n))
+			elif lookup.has("unique"):
+				if str(lookup.unique) != String(n.name) and n.unique_name_in_owner:
+					lookup["unique"] = String(n.name)
+			if var_to_str(lookup) != var_to_str(b.lookup):
+				b.lookup = lookup
+				b.emit_changed()
+				changed = true
+		if _fix_lookups(b.children, n):
+			changed = true
+	return changed
 
 
 # --- selection and the inspector proxy ----------------------------------------------------------------
@@ -817,11 +946,14 @@ func _menu_reset(m: PopupMenu) -> void:
 	_menu_next_id = 0
 
 
-func _menu_add(m: PopupMenu, text: String, cb: Callable, disabled := false) -> void:
+func _menu_add(m: PopupMenu, text: String, cb: Callable, disabled := false, icon: Texture2D = null) -> void:
 	var id := _menu_next_id
 	_menu_next_id += 1
 	m.add_item(text, id)
 	m.set_item_disabled(m.get_item_index(id), disabled)
+	if icon != null:
+		m.set_item_icon(m.get_item_index(id), icon)
+		m.set_item_icon_max_width(m.get_item_index(id), int(16 * EditorInterface.get_editor_scale()))
 	_menu_actions[id] = cb
 
 
@@ -897,8 +1029,83 @@ func _add_camera() -> void:
 
 
 ## Track types for a binding (master tracks when binding is null), nested by their menu path.
+## For a binding that resolved to a node, also what the node itself offers: its inspector
+## properties (a Property track each) and its children in the scene (a child binding each).
 func _fill_track_menu(m: PopupMenu, binding: CineBinding) -> void:
 	var node: Node = preview.node_of(binding.id) if binding != null else null
+	_fill_type_menu(m, binding, node)
+	if node == null:
+		return
+	m.add_separator()
+	_fill_property_menu(_menu_sub(m, "Inspector property"), binding, node)
+	var scene_node := node_of_binding(binding, true)
+	if scene_node != null:
+		_fill_child_menu(_menu_sub(m, "Child node"), binding, scene_node)
+
+
+## The animatable properties of the node as the inspector lists them: class > group > property.
+func _fill_property_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
+	var by_category := {}
+	var order: Array = []
+	for e in NodeInfo.entries(node):
+		var n: String = e.name
+		if not InspectorKeys.ANIMATABLE.has(int(e.type)) or n.begins_with("metadata/"):
+			continue
+		# Position, rotation and scale of a Node3D belong to the Transform track.
+		if node is Node3D and InspectorKeys.TRANSFORM_PROPS.has(n):
+			continue
+		if not by_category.has(e.category):
+			by_category[e.category] = []
+			order.append(e.category)
+		by_category[e.category].append(e)
+	if order.is_empty():
+		_menu_add(m, "(no animatable property)", Callable(), true)
+		return
+	# The inspector shows the node's own class first, the property list has it last.
+	order.reverse()
+	for cat in order:
+		var cm := _menu_sub(m, str(cat))
+		var subs := {}
+		for e in by_category[cat]:
+			var target := cm
+			var key := ""
+			for part in e.path:
+				key += "/" + part
+				if not subs.has(key):
+					subs[key] = _menu_sub(target, part)
+				target = subs[key]
+			var prop: String = e.name
+			_menu_add(target, e.label, func(): _add_property_track_for(binding, prop),
+					cmd.find_property_track(binding, prop) != null, _theme_icon(TYPE_ICONS.get(int(e.type), "")))
+
+
+## The descendants of the node in the scene, indented like the Scene dock. Those already bound are
+## greyed out.
+func _fill_child_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
+	var count := [0]
+	_fill_child_items(m, binding, node, node, 0, count)
+	if count[0] == 0:
+		_menu_add(m, "(no child node)", Callable(), true)
+	elif count[0] > MAX_CHILD_ITEMS:
+		_menu_add(m, "... (more: select them in the Scene dock, then \"Child binding from the scene selection\")",
+				Callable(), true)
+
+
+func _fill_child_items(m: PopupMenu, binding: CineBinding, top: Node, node: Node, depth: int, count: Array) -> void:
+	for c in node.get_children():
+		# Only nodes saved with the scene: no preview node, no node a tool script made.
+		if c.owner == null or preview.is_preview_node(c):
+			continue
+		count[0] += 1
+		if count[0] > MAX_CHILD_ITEMS:
+			return
+		var child: Node = c
+		_menu_add(m, "    ".repeat(depth) + String(c.name), func(): _add_child_binding(binding, top, child),
+				binding_for_node(c) != null, class_icon(c))
+		_fill_child_items(m, binding, top, c, depth + 1, count)
+
+
+func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 	var names := Array(CineRegistry.track_names())
 	names.sort_custom(func(a, b): return str(CineRegistry.track_info(a).get("menu", a)) < str(CineRegistry.track_info(b).get("menu", b)))
 	var subs := {}
@@ -1091,10 +1298,19 @@ func _add_child_bindings(parent: CineBinding) -> void:
 		return
 	for n in EditorInterface.get_selection().get_selected_nodes():
 		if n != pnode and pnode.is_ancestor_of(n):
-			var b := CineBinding.make(cmd.unique_binding_id(n.name), CineBinding.Kind.POSSESS)
-			b.name = n.name
-			b.lookup = {"path": String(pnode.get_path_to(n))}
-			cmd.add_binding(b, parent)
+			_add_child_binding(parent, pnode, n)
+
+
+## A binding of a node below the node of `parent`, looked up from that node.
+func _add_child_binding(parent: CineBinding, pnode: Node, n: Node) -> void:
+	if not is_instance_valid(pnode) or not is_instance_valid(n) or binding_for_node(n) != null:
+		return
+	var b := CineBinding.make(cmd.unique_binding_id(n.name), CineBinding.Kind.POSSESS)
+	b.name = n.name
+	b.lookup = {"path": String(pnode.get_path_to(n))}
+	cmd.add_binding(b, parent)
+	rows.collapsed.erase(parent)
+	rebuild_rows()
 
 
 static func track_title(tr: CineTrack) -> String:
@@ -1112,7 +1328,7 @@ func _build_dialogs() -> void:
 	_rename_dlg.register_text_enter(_rename_edit)
 	_rename_dlg.confirmed.connect(func():
 		if _rename_target != null and _rename_edit.text.strip_edges() != "":
-			cmd.rename(_rename_target, _rename_edit.text.strip_edges()))
+			_apply_rename(_rename_target, _rename_edit.text.strip_edges()))
 	add_child(_rename_dlg)
 
 	_prop_dlg = ConfirmationDialog.new()
@@ -1156,9 +1372,27 @@ func _build_dialogs() -> void:
 func rename_row(i: int) -> void:
 	var r: Dictionary = rows.rows[i]
 	if r.kind == "binding":
-		_ask_rename(r.binding, r.binding.name)
+		var n := node_of_binding(r.binding, true)
+		_ask_rename(r.binding, String(n.name) if n != null else r.binding.name)
 	elif r.kind == "track":
 		_ask_rename(r.track, track_title(r.track))
+
+
+## A binding of a scene node: the node itself is renamed (an undo step of the scene), the outliner
+## shows its name and _sync_scene_nodes() rewrites the lookup. Anything else: the stored name.
+func _apply_rename(target: Resource, new_name: String) -> void:
+	var n: Node = node_of_binding(target, true) if target is CineBinding else null
+	if n == null:
+		cmd.rename(target, new_name)
+		return
+	new_name = new_name.validate_node_name()
+	if new_name == "" or new_name == String(n.name):
+		return
+	var ur := plugin.get_undo_redo()
+	ur.create_action("Rename node '%s'" % n.name, UndoRedo.MERGE_DISABLE, n)
+	ur.add_do_property(n, "name", new_name)
+	ur.add_undo_property(n, "name", n.name)
+	ur.commit_action()
 
 
 func _ask_rename(target: Resource, current: String) -> void:
@@ -1214,14 +1448,22 @@ func _add_property_track() -> void:
 		path = _prop_filter.text.strip_edges()
 	if path == "":
 		return
+	_add_property_track_for(_prop_binding, path)
+
+
+## A Property track on a property path of the node the binding resolved to.
+func _add_property_track_for(binding: CineBinding, path: String) -> void:
+	var target := _target_of(binding)
+	if target == null:
+		return
 	var v: Variant = target.get_indexed(NodePath(path))
 	if v == null:
-		log_line("'%s' is not a property of %s" % [path, _prop_binding.id])
+		log_line("'%s' is not a property of %s" % [path, binding.id])
 		return
 	var type := typeof(v)
 	if type == TYPE_STRING_NAME:
 		type = TYPE_STRING
-	cmd.add_track(_prop_binding, "Property", {"property": path, "value_type": type})
+	cmd.add_track(binding, "Property", {"property": path, "value_type": type})
 
 
 # --- viewport ------------------------------------------------------------------------------------------

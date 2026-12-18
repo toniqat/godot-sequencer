@@ -13,6 +13,7 @@ editor/
   outliner.gd                  바인딩 > 트랙 > 채널 행 (폴더는 8단계)
   timeline_view.gd             룰러, 재생 헤드, 키 레인, 구간 막대, 마커. _draw 한 장 + 자체 히트 테스트
   rows.gd                      아웃라이너와 타임라인이 같이 쓰는 행 배치
+  node_info.gd                 인스펙터가 보여 주는 속성 이름 / 그룹 (Property 트랙 이름, "Inspector property" 메뉴)
   curve_editor.gd
   selection.gd                 선택 상태 (키, 구간, 마커, 트랙 / 바인딩)와 클립보드
   commands.gd                  모든 편집 명령 (Undo / Redo 는 여기만 통한다)
@@ -65,6 +66,14 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
   오버라이드 전용, 미리보기 대역 지정) / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
 - 트랙 추가 메뉴는 `CineRegistry` 기반이라 프로젝트 트랙이 자동으로 뜬다. `binding_filter`로 대상에 맞는 것만.
 - 이름 변경, 순서 드래그, 뮤트 / Solo / Lock 아이콘, 색 라벨.
+- **씬과 같은 이름**: 바인딩 행은 저장된 `binding.name`이 아니라 실제로 연결된 씬 노드의 이름과 그 클래스
+  아이콘을 보여 준다 (스포너블, 런타임 바인딩, 못 찾은 노드만 `binding.name`). 씬 독에서 노드 이름을 바꾸거나
+  옮기면 바로 반영되고, 바인딩의 lookup 경로도 따라 바뀐다 (`panel.gd`의 `_sync_scene_nodes`, 시퀀스는 변경됨으로
+  표시). 행의 이름을 바꾸면 씬 노드의 이름이 바뀐다 (씬의 Undo 한 단계).
+- **인스펙터와 같은 이름**: Property 트랙은 인스펙터에 보이는 이름으로 표시한다 (`light_energy` -> "Light > Energy",
+  `node_info.gd`). 사용자가 이름을 바꾼 트랙은 그 이름을 유지한다. 트랙 행에는 값 타입 / 트랙 종류 아이콘.
+- **Add track 메뉴**: 등록된 트랙 종류 아래에 "Inspector property"(노드의 키 가능한 속성을 클래스 > 그룹 > 속성
+  순서로, 고르면 Property 트랙)와 "Child node"(씬에서 그 노드의 자식들, 고르면 자식 바인딩)가 붙는다.
 - **채널 그룹**: 트랙의 `channels()` 항목이 `group` / `label`을 주면 그룹 행 아래에 채널 행을 둔다. Transform 은
   Position / Rotation / Scale 아래에 X / Y / Z (저장되는 채널 이름은 `loc.x` 등 그대로). 그룹 행의 키 하나는 그 그룹
   채널들의 키 묶음이라 드래그하면 같이 움직인다.

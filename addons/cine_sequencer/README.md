@@ -54,7 +54,8 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline |
 | `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
-| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, mute / solo / lock, "+" add track / sub track, drag to reorder, rename |
+| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, mute / solo / lock, "+" add track / sub track, drag to reorder, rename. A binding row shows the name of the scene node it resolved to and the icon of its class, a Property track its inspector name |
+| `node_info.gd` | What the inspector shows for an object's properties (class, groups, label): Property track names and the "Inspector property" menu |
 | `timeline_view.gd` | Ruler (negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased Ctrl + wheel zoom / pan |
 | `rows.gd` | Row layout shared by the outliner and the timeline: track, channel group, channel and sub track rows. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
 | `selection.gd` | Selected keys, sections, markers, the focused track / binding, key clipboard |
@@ -127,9 +128,20 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
 - **Outliner** (left): "+ Add" makes bindings from the nodes selected in the Scene dock, spawnables
   from a scene file, empty bindings (bound at runtime, previewed with a stand-in), a camera at the
   editor view (with its cut), master tracks and markers. "+" on a binding row adds a track: the menu
-  lists the registered track types (project tracks included, filtered by their `binding_filter`).
+  lists the registered track types (project tracks included, filtered by their `binding_filter`),
+  then "Inspector property" (the node's animatable properties as the inspector lists them: class >
+  group > property, each adds a Property track) and "Child node" (the node's children in the
+  scene, each adds a child binding). The same menu is under right click > "Add track".
   M / S / L toggle mute, solo (preview only) and lock. Double click renames, drag reorders, the
   arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
+- **Names and icons**: a binding row shows the name of the scene node it resolved to, with the
+  icon of the node's class (the stored binding name shows only for spawnables, runtime bindings
+  and nodes that were not found). Renaming a node in the Scene dock shows at once, and the
+  binding's lookup path follows the rename or a move (the sequence is then marked changed).
+  Renaming the row renames the scene node (one undo step of the scene; other NodePaths that point
+  to the node are not rewritten, unlike a rename in the Scene dock). A Property track reads as in
+  the inspector ("Light > Energy" for `light_energy`) with the icon of its value type; a track
+  renamed by the user keeps that name.
 - **Timeline** (right): click or drag the ruler to scrub. Keys: click, Shift / Ctrl to add / toggle,
   drag to move, Alt + drag to copy, drag in empty space (or over a section that is not selected)
   to box select. Sections: click to select, drag a selected one to move it (up / down changes its
@@ -231,7 +243,8 @@ validation know the project types), and a game can run the same with
 ```gdscript
 CineRegistry.register_track(PoseHandler, {name = "Pose", menu = "Character/Pose", order = 10})
 # more info keys: aliases = ["OldName"] (former names, see below), lanes = true (clips on sub
-# tracks), section_defaults = {ease_in = 0.2} (fields / params of a section the editor adds)
+# tracks), section_defaults = {ease_in = 0.2} (fields / params of a section the editor adds),
+# icon = "Animation" (name of an editor theme icon for the outliner row)
 CineRegistry.register_adapter(&"character", func(node, ctx): return CharacterWrapper.new(node))
 CineRegistry.register_ease(&"in_out", MyEasing.in_out)   # override a default preset
 CineRegistry.register_sampler(&"character", func(target): return {...})
