@@ -17,6 +17,9 @@ const FORMAT_VERSION := 1
 @export var play_range: Vector2 = Vector2(-1, -1)
 ## Editor track folders: [{name, color, items: [id...]}]. The runtime ignores it.
 @export var folders: Array = []
+## Editor outliner: bindings and tracks pinned to the top of the outliner, in display order. The
+## runtime ignores it.
+@export var pins: Array = []
 ## Scene this sequence was made to be previewed in (editor hint).
 @export var preview_scene: String = ""
 ## Set by the editor on the first edited save. CineBuilder refuses to overwrite such a file.

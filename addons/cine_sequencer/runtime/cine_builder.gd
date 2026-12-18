@@ -232,6 +232,67 @@ func call_method(binding: CineBinding, t: float, method: String, args := [], opt
 	return item
 
 
+# --- shake, noise and haptics --------------------------------------------------------------------
+
+## A camera shake on the master Shake track from start to end. pattern: a preset name
+## (CineShakePattern.SHAKE_PRESETS) or a CineShakePattern. opts: strength, seed, haptic (0..1:
+## the pad motors follow the shake), and section fields (ease_in...).
+##   b.shake(2.0, 2.6, "impact_heavy", {haptic = 1.0}).channel_key(&"scale", 2.0, 1.5)
+func shake(start: float, end: float, pattern: Variant, opts := {}) -> SectionHandle:
+	var o := opts.duplicate()
+	o["pattern" if pattern is CineShakePattern else "preset"] = pattern if pattern is CineShakePattern else str(pattern)
+	return TrackHandle.new(self, _master("Shake")).section(start, end, o)
+
+
+## Handheld noise on a camera binding from start to end. profile: a preset name
+## (CineNoiseProfile.PRESETS) or a CineNoiseProfile. opts: seed, section fields.
+func noise(camera: CineBinding, start: float, end: float, profile: Variant, opts := {}) -> SectionHandle:
+	var tr: CineTrack = camera.find_track("Noise")
+	if tr == null:
+		tr = CineRegistry.create_track("Noise")
+		camera.add_track(tr)
+	var o := opts.duplicate()
+	o["profile" if profile is CineNoiseProfile else "preset"] = profile if profile is CineNoiseProfile else str(profile)
+	return TrackHandle.new(self, tr).section(start, end, o)
+
+
+## A one-shot vibration at t on the master Haptic track. what: a kind name (CineHaptics.KINDS) or
+## a Dictionary {weak, strong, ms}.
+func haptic_pulse(t: float, what: Variant) -> Dictionary:
+	var item: Dictionary = what.duplicate() if what is Dictionary else {"kind": str(what)}
+	var tr := _master("Haptic")
+	var s: CineSection = null
+	for x in tr.sections:
+		if x != null and x.channels.is_empty() and x.row == 0:
+			s = x
+			break
+	if s == null:
+		s = tr.add_section(CineSection.make(0.0, sequence.length))
+	item["t"] = s.local_time(t)
+	s.add_item(item)
+	return item
+
+
+## A continuous rumble from start to end on its own Haptic section, row 1 by default (pulses sit
+## on row 0). Keys at both ends; add more with channel_key(&"weak" / &"strong", ...).
+func haptic_rumble(start: float, end: float, weak: float, strong: float, opts := {}) -> SectionHandle:
+	var o := opts.duplicate()
+	if not o.has("row"):
+		o["row"] = 1
+	var h := TrackHandle.new(self, _master("Haptic")).section(start, end, o)
+	for t in [start, end]:
+		h.channel_key(&"weak", t, weak).channel_key(&"strong", t, strong)
+	return h
+
+
+func _master(type_name: String) -> CineTrack:
+	var tr: CineTrack = sequence.find_master(type_name)
+	if tr == null:
+		tr = CineRegistry.create_track(type_name)
+		sequence.master_tracks.append(tr)
+	return tr
+
+
 func _event_section(binding: CineBinding) -> CineSection:
 	var tr: CineTrack
 	if binding == null:

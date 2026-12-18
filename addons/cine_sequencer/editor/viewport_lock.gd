@@ -15,8 +15,10 @@ var viewport_index := 0
 var lock_mode: LockMode = LockMode.OFF
 ## Camera moved by Pilot (a CineCamera or a Camera3D).
 var pilot_target: Node3D
-## Camera3D the preview writes the cut result to (owner-less, inside the edited scene).
-var lock_camera: Camera3D
+## Camera the view follows: the Camera3D the preview writes the cut result to (owner-less, inside
+## the edited scene), or a camera node of the sequence (the outliner camera lock: a CineCamera or a
+## Camera3D). Mode B follows any of them; A, C and D need a Camera3D.
+var lock_camera: Node3D
 var log_fn: Callable
 
 var _pilot_on := false
@@ -158,8 +160,8 @@ func _unlock() -> void:
 			elif _ui_toggled is PopupMenu:
 				_toggle_menu_item(_ui_toggled, "Cinematic Preview")
 			_ui_toggled = null
-			if lock_camera != null:
-				lock_camera.current = false
+			if is_instance_valid(lock_camera) and lock_camera is Camera3D:
+				(lock_camera as Camera3D).current = false
 	lock_mode = LockMode.OFF
 
 
@@ -169,17 +171,22 @@ func process() -> void:
 	if lock_mode == LockMode.B_WRITE_EDITOR_CAMERA and lock_camera != null:
 		var cam := editor_camera()
 		if cam != null:
+			if not is_instance_valid(lock_camera) or not lock_camera.is_inside_tree():
+				return
 			cam.global_transform = lock_camera.global_transform
-			cam.fov = lock_camera.fov
+			var fov: Variant = lock_camera.get("fov")
+			if fov != null:
+				cam.fov = float(fov)
 
 
 # A: re-attach our camera right before the frame draws, so the editor's own attach loses.
 func _on_pre_draw() -> void:
-	if lock_mode != LockMode.A_ATTACH_RID or lock_camera == null or not is_instance_valid(lock_camera):
+	if lock_mode != LockMode.A_ATTACH_RID or lock_camera == null or not is_instance_valid(lock_camera) \
+			or not lock_camera is Camera3D:
 		return
 	var vp := editor_viewport()
 	if vp != null:
-		RenderingServer.viewport_attach_camera(vp.get_viewport_rid(), lock_camera.get_camera_rid())
+		RenderingServer.viewport_attach_camera(vp.get_viewport_rid(), (lock_camera as Camera3D).get_camera_rid())
 
 
 # C: select the lock camera and press the viewport's "Preview" checkbox.
@@ -200,10 +207,10 @@ func _lock_c() -> void:
 
 # D: make the lock camera current and turn on View > Cinematic Preview.
 func _lock_d() -> void:
-	if lock_camera == null:
+	if not lock_camera is Camera3D:
 		_log("D: no lock camera")
 		return
-	lock_camera.current = true
+	(lock_camera as Camera3D).current = true
 	var menu := _find_popup_with(_viewport_container(), "Cinematic Preview")
 	if menu == null:
 		_log("D: 'Cinematic Preview' menu item not found")

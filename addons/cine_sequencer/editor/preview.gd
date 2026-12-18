@@ -326,9 +326,9 @@ static func signature(seq: CineSequence) -> String:
 		return ""
 	var parts: PackedStringArray = []
 	for b in seq.all_bindings():
-		parts.append("%s|%d|%s|%s|%s|%s|%s|%d" % [b.id, b.kind, var_to_str(b.lookup),
+		parts.append("%s|%d|%s|%s|%s|%s|%s|%d|%s" % [b.id, b.kind, var_to_str(b.lookup),
 				b.template.resource_path if b.template else "", b.spawn_class, b.adapter,
-				b.preview_template.resource_path if b.preview_template else "", b.children.size()])
+				b.preview_template.resource_path if b.preview_template else "", b.children.size(), b.enabled])
 		for t in b.tracks:
 			if t != null:
 				parts.append(_track_sig(t))
@@ -344,7 +344,8 @@ static func _track_sig(t: CineTrack) -> String:
 		extra = "%s:%d" % [t.property, t.value_type]
 	elif t is CineTransformTrack:
 		extra = str(t.use_origin)
-	return "  %s|%s|%s|%s|%s" % [t.id, t.type_name(), extra, t.eval_in_editor, t.completion]
+	# enabled: a track switched off gets its captured value back (a new session restores).
+	return "  %s|%s|%s|%s|%s|%s" % [t.id, t.type_name(), extra, t.eval_in_editor, t.completion, t.enabled]
 
 
 ## The node (or stand-in) a binding resolved to in the preview.

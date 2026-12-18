@@ -2,15 +2,24 @@
 extends Control
 ## The outliner (DESIGN_EDITOR 4): one line per row of rows.gd, aligned with the timeline lanes.
 ## Bindings, tracks, channel groups and channels (Transform > Position > X), the sub tracks of a
-## laned track; expand arrows; mute / solo / lock icon toggles (dim, brighter under the mouse, lit
-## when on); "+" to add a track (on a laned track: a sub track); drag to reorder among siblings; double click to rename; right click for the row menu.
-## A binding row shows the name of the scene node it resolved to (not the stored binding name) and
-## the icon of its class; a Property track reads as in the inspector ("Light > Energy").
+## laned track; expand arrows; "+" to add a track (on a laned track: a sub track); drag to reorder
+## among siblings (pinned rows: among the pinned ones); double click to rename; right click for the
+## row menu. A binding row shows the name of the scene node it resolved to (not the stored binding
+## name) and the icon of its class; a Property track reads as in the inspector ("Light > Energy").
+##
+## Each binding / track row has two button blocks, set apart by vertical lines:
+## - left: pin, lock, enable toggles (dim when off, brighter under the mouse, lit when on).
+##   Pin keeps the row at the top (no scroll), lock stops key / section edits, the enable toggle
+##   switches the track off (a ban sign when off). Lock and enable reach every track below a binding.
+## - right: previous key, key at the playhead, next key; on a camera binding and the Camera Cut
+##   row a camera button instead (camera lock: the 3D view looks through it, one at a time).
 ##
 ## host: the panel (sequence, rows, sel, cmd, timeline, row_clicked(i), open_row_menu(i, pos),
 ## open_add_track_menu(binding, pos), rename_row(i), handle_key(event) -> bool, scroll_changed()).
 ## Optional: node_of_binding(binding, scene_only) -> Node (scene_only: null for a stand-in or a
-## spawned node) and row_icon(row) -> Texture2D.
+## spawned node), row_icon(row) -> Texture2D, is_camera_binding(binding) -> bool,
+## camera_locked(row) -> bool, toggle_camera_lock(row), row_key_action(row index, "prev" | "key" |
+## "next").
 ## Editor only, no class_name.
 
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
@@ -25,8 +34,16 @@ const C_ROW := Color(0.17, 0.18, 0.21)
 const C_TEXT := Color(0.86, 0.88, 0.92)
 const C_DIM_TEXT := Color(0.6, 0.62, 0.66)
 const C_ON := Color(1.0, 0.75, 0.3)
-const C_ICON_OFF := Color(1, 1, 1, 0.16)    # mute / solo / lock off: close to the row color
+const C_BAN := Color(1.0, 0.42, 0.36)        # the enable toggle when the track is off
+const C_ICON_OFF := Color(1, 1, 1, 0.16)    # toggle off: close to the row color
 const C_ICON_HOVER := Color(1, 1, 1, 0.62)  # off, under the mouse
+const C_ACTION := Color(1, 1, 1, 0.42)      # key buttons
+const C_ACTION_OFF := Color(1, 1, 1, 0.1)   # key buttons that do nothing on this row
+const C_SEPARATOR := Color(0, 0, 0, 0.45)
+const C_PIN_LINE := Color(1.0, 0.75, 0.3, 0.45)
+## Widths of the left (toggles) and right (keys / camera) button blocks.
+const LEFT_W := ICON_W * 3 + 6.0
+const RIGHT_W := ICON_W * 3 + 6.0
 const C_SELECTED := Color(0.3, 0.42, 0.62, 0.55)
 const C_DROP := Color(1.0, 0.8, 0.3)
 
@@ -50,33 +67,67 @@ func _scroll() -> float:
 
 func row_rect(i: int) -> Rect2:
 	var r: Dictionary = host.rows.rows[i]
-	return Rect2(0, float(r.y) - _scroll(), size.x, r.h)
+	return Rect2(0, host.rows.screen_y(i, _scroll()), size.x, r.h)
 
 
-## Toggle buttons of a row, right aligned: [{name, rect, on}]
+func _row_at(y: float) -> int:
+	return host.rows.row_at_screen(y, _scroll())
+
+
+## The binding or track a row stands for (its own toggles), null for the other rows.
+static func row_object(r: Dictionary) -> Resource:
+	match r.kind:
+		"binding":
+			return r.binding
+		"track":
+			return r.track
+	return null
+
+
+## True for a row whose right block is the camera lock button: a camera binding, the Camera Cut row.
+func is_camera_row(r: Dictionary) -> bool:
+	if r.kind == "track":
+		return r.single
+	if r.kind == "binding" and host.has_method("is_camera_binding"):
+		return host.is_camera_binding(r.binding)
+	return false
+
+
+## Buttons of a row: [{name, rect, on, enabled}]. name: pin, lock, enable (left block, on = the
+## toggle is lit: pinned, locked, switched off), prev, key, next, camera (right block), add ("+").
+## enabled false: drawn faint, a click does nothing.
 func row_buttons(i: int) -> Array:
 	var r: Dictionary = host.rows.rows[i]
 	var rect := row_rect(i)
 	var out: Array = []
-	var x := size.x - ICON_W - 4.0
 	var y := rect.position.y + (rect.size.y - 16.0) * 0.5
-	match r.kind:
-		"track":
-			var tr: CineTrack = r.track
-			for b in [["lock", tr.locked], ["solo", tr.solo], ["mute", tr.muted]]:
-				out.append({"name": b[0], "rect": Rect2(x, y, ICON_W - 2, 16), "on": b[1]})
-				x -= ICON_W
-			if Rows.is_laned(tr):
-				out.append({"name": "add", "rect": Rect2(x, y, ICON_W - 2, 16), "on": false})
-		"binding", "master":
-			out.append({"name": "add", "rect": Rect2(x, y, ICON_W - 2, 16), "on": false})
+	var obj := row_object(r)
+	if obj != null:
+		var x := 3.0
+		for b in [["pin", host.sequence.pins.has(obj)], ["lock", obj.locked], ["enable", not obj.enabled]]:
+			out.append({"name": b[0], "rect": Rect2(x, y, ICON_W - 2, 16), "on": b[1], "enabled": true})
+			x += ICON_W
+		x = size.x - RIGHT_W + 3.0
+		if is_camera_row(r):
+			var locked: bool = host.camera_locked(r) if host.has_method("camera_locked") else false
+			out.append({"name": "camera", "rect": Rect2(x + ICON_W, y, ICON_W - 2, 16), "on": locked,
+					"enabled": not r.off})
+		else:
+			for n in ["prev", "key", "next"]:
+				var can: bool = not r.off if n != "key" else not r.frozen
+				out.append({"name": n, "rect": Rect2(x, y, ICON_W - 2, 16), "on": false, "enabled": can})
+				x += ICON_W
+	var add_x := size.x - RIGHT_W - ICON_W - 2.0
+	if (r.kind == "track" and r.laned) or r.kind == "binding" or r.kind == "master":
+		out.append({"name": "add", "rect": Rect2(add_x, y, ICON_W - 2, 16), "on": false,
+				"enabled": not (r.kind == "track" and r.frozen)})
 	return out
 
 
 func _arrow_rect(i: int) -> Rect2:
 	var r: Dictionary = host.rows.rows[i]
 	var rect := row_rect(i)
-	return Rect2(4.0 + r.depth * INDENT, rect.position.y + (rect.size.y - 12.0) * 0.5, 12, 12)
+	return Rect2(LEFT_W + 4.0 + r.depth * INDENT, rect.position.y + (rect.size.y - 12.0) * 0.5, 12, 12)
 
 
 func _has_arrow(r: Dictionary) -> bool:
@@ -178,7 +229,7 @@ func _gui_input(event: InputEvent) -> void:
 				_update_hover(e.position)
 			accept_event()
 			return
-		var i: int = host.rows.row_at(e.position.y + _scroll())
+		var i: int = _row_at(e.position.y)
 		if e.pressed:
 			grab_focus()
 		if e.button_index == MOUSE_BUTTON_LEFT and e.pressed:
@@ -199,7 +250,7 @@ func _gui_input(event: InputEvent) -> void:
 		if not _drag_on and absf(e.position.y - _press_y) > 6.0:
 			_drag_on = true
 		if _drag_on:
-			_drop_row = host.rows.row_at(e.position.y + _scroll())
+			_drop_row = _row_at(e.position.y)
 			queue_redraw()
 
 
@@ -212,7 +263,7 @@ func _notification(what: int) -> void:
 ## Remembers which row button is under the mouse, for the hover look of the toggles.
 func _update_hover(pos: Vector2) -> void:
 	var key := ""
-	var i: int = host.rows.row_at(pos.y + _scroll())
+	var i: int = _row_at(pos.y)
 	if i >= 0:
 		for b in row_buttons(i):
 			if b.rect.has_point(pos):
@@ -229,12 +280,12 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 	var r: Dictionary = host.rows.rows[i]
 	for b in row_buttons(i):
 		if b.rect.has_point(e.position):
-			_button(i, b.name, e)
+			_button(i, b, e)
 			return
 	if _has_arrow(r) and _arrow_rect(i).grow(3).has_point(e.position):
 		_toggle_expand(r)
 		return
-	if e.double_click and (r.kind == "binding" or r.kind == "track"):
+	if e.double_click and (r.kind == "binding" or r.kind == "track") and e.position.x > LEFT_W:
 		host.rename_row(i)
 		return
 	host.row_clicked(i)
@@ -258,6 +309,13 @@ func _reorder(from_i: int, to_i: int) -> void:
 	var a: Dictionary = host.rows.rows[from_i]
 	var b: Dictionary = host.rows.rows[to_i]
 	var cmd = host.cmd
+	if a.pin_root or b.pin_root:
+		# The order of the pinned block is the order of sequence.pins.
+		if a.pin_root and b.pin_root:
+			cmd.move_pin(row_object(a), row_object(b))
+		return
+	if a.pinned != b.pinned:
+		return
 	if a.kind == "track" and b.kind == "track" and cmd.owner_of_track(a.track) == cmd.owner_of_track(b.track):
 		var owner: Resource = cmd.owner_of_track(a.track)
 		var arr: Array = owner.tracks if owner is CineBinding else host.sequence.master_tracks
@@ -269,17 +327,30 @@ func _reorder(from_i: int, to_i: int) -> void:
 			cmd.move_binding(a.binding, la.array.find(b.binding) - la.array.find(a.binding))
 
 
-func _button(i: int, name: String, e: InputEventMouseButton) -> void:
+func _button(i: int, b: Dictionary, e: InputEventMouseButton) -> void:
 	var r: Dictionary = host.rows.rows[i]
-	match name:
+	if not b.enabled:
+		return
+	var obj := row_object(r)
+	match b.name:
 		"add":
 			if r.kind == "track":
 				host.cmd.add_lane(r.track)
 			else:
 				host.open_add_track_menu(r.binding, get_screen_transform() * e.position)
-		"mute", "solo", "lock":
-			var prop: String = {"mute": "muted", "solo": "solo", "lock": "locked"}[name]
-			host.cmd.set_props(r.track, {prop: not r.track.get(prop)}, "Toggle " + name)
+		"pin":
+			host.cmd.set_pinned(obj, not b.on)
+		"lock":
+			host.cmd.set_props(obj, {"locked": not obj.locked}, "Unlock" if obj.locked else "Lock")
+		"enable":
+			host.cmd.set_props(obj, {"enabled": not obj.enabled}, "Enable" if not obj.enabled else "Disable")
+		"camera":
+			if host.has_method("toggle_camera_lock"):
+				host.toggle_camera_lock(r)
+				queue_redraw()
+		"prev", "key", "next":
+			if host.has_method("row_key_action"):
+				host.row_key_action(i, b.name)
 
 
 func _toggle_expand(r: Dictionary) -> void:
@@ -315,13 +386,32 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), C_BG)
 	if host == null or host.sequence == null:
 		return
+	# Rows that scroll, then the pinned block over them.
+	_draw_rows(false)
+	var pin_h: float = host.rows.pinned_h
+	if pin_h > 0.0:
+		draw_rect(Rect2(0, 0, size.x, pin_h), C_BG)
+		_draw_rows(true)
+		draw_line(Vector2(0, pin_h - 1.0), Vector2(size.x, pin_h - 1.0), C_PIN_LINE, 2.0)
+	# The lines that set the button blocks apart.
+	draw_line(Vector2(LEFT_W, 0), Vector2(LEFT_W, size.y), C_SEPARATOR, 1.0)
+	draw_line(Vector2(size.x - RIGHT_W, 0), Vector2(size.x - RIGHT_W, size.y), C_SEPARATOR, 1.0)
+	if _drag_on and _drop_row >= 0:
+		var rr := row_rect(_drop_row)
+		draw_line(Vector2(0, rr.position.y), Vector2(size.x, rr.position.y), C_DROP, 2.0)
+
+
+func _draw_rows(pinned: bool) -> void:
 	var font := get_theme_default_font()
 	var fs := get_theme_default_font_size()
 	var small := maxi(fs - 3, 9)
+	var top_limit: float = 0.0 if pinned else host.rows.pinned_h
 	for i in host.rows.rows.size():
 		var r: Dictionary = host.rows.rows[i]
+		if r.pinned != pinned:
+			continue
 		var rect := row_rect(i)
-		if rect.end.y < 0 or rect.position.y > size.y:
+		if rect.end.y <= top_limit or rect.position.y > size.y:
 			continue
 		var bg := C_BINDING if r.kind == "binding" or r.kind == "master" else C_ROW
 		draw_rect(rect, bg)
@@ -331,7 +421,7 @@ func _draw() -> void:
 			draw_rect(rect, C_SELECTED)
 		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), Color(0, 0, 0, 0.3))
 		var line_h := rect.size.y
-		var x: float = 4.0 + r.depth * INDENT
+		var x: float = LEFT_W + 4.0 + r.depth * INDENT
 		if _has_arrow(r):
 			var a := _arrow_rect(i)
 			var c := a.get_center()
@@ -342,52 +432,99 @@ func _draw() -> void:
 		var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
 		if icon != null:
 			draw_texture_rect(icon, Rect2(x, rect.position.y + (line_h - ROW_ICON) * 0.5, ROW_ICON, ROW_ICON), false,
-					Color(1, 1, 1, 0.55) if r.kind == "track" and r.track.muted else Color.WHITE)
+					Color(1, 1, 1, 0.45) if r.off else Color.WHITE)
 			x += ROW_ICON + 4.0
 		var tcol := C_TEXT
 		if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack":
 			tcol = C_DIM_TEXT
-		elif r.kind == "track" and (r.track.muted or r.track.is_missing()):
-			tcol = C_DIM_TEXT
+		if r.off or (r.kind == "track" and r.track.is_missing()):
+			tcol = Color(C_DIM_TEXT, 0.6)
 		var buttons := row_buttons(i)
-		var max_w: float = size.x - x - buttons.size() * ICON_W - 8.0
+		var max_w: float = size.x - RIGHT_W - x - 8.0
+		for b in buttons:
+			if b.name == "add":
+				max_w = b.rect.position.x - x - 4.0
 		var fsz := small if r.kind == "channel" or r.kind == "group" else fs
 		draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), label_of(r),
 				HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
 		for b in buttons:
 			if b.name == "add":
-				draw_rect(b.rect, Color(1, 1, 1, 0.06))
-				draw_string(font, b.rect.position + Vector2(4, 12), "+", HORIZONTAL_ALIGNMENT_LEFT, -1, small, C_DIM_TEXT)
+				draw_rect(b.rect, Color(1, 1, 1, 0.06 if b.enabled else 0.02))
+				draw_string(font, b.rect.position + Vector2(4, 12), "+", HORIZONTAL_ALIGNMENT_LEFT, -1, small,
+						C_DIM_TEXT if b.enabled else Color(C_DIM_TEXT, 0.3))
 				continue
-			var hover := _hover_btn == "%d|%s" % [i, b.name]
+			var hover: bool = b.enabled and _hover_btn == "%d|%s" % [i, b.name]
+			var lit: Color = C_BAN if b.name == "enable" else C_ON
 			var col := C_ICON_OFF
-			if b.on:
-				col = C_ON.lightened(0.25) if hover else C_ON
-				draw_rect(b.rect, Color(C_ON, 0.16))
+			if b.name in ["prev", "key", "next"]:
+				col = C_ACTION if b.enabled else C_ACTION_OFF
+				if hover:
+					col = C_ICON_HOVER.lightened(0.3)
+					draw_rect(b.rect, Color(1, 1, 1, 0.07))
+			elif b.on:
+				col = lit.lightened(0.25) if hover else lit
+				draw_rect(b.rect, Color(lit, 0.16))
 			elif hover:
 				col = C_ICON_HOVER
 				draw_rect(b.rect, Color(1, 1, 1, 0.05))
-			_draw_toggle_icon(b.name, b.rect.get_center(), col)
-	if _drag_on and _drop_row >= 0:
-		var rr := row_rect(_drop_row)
-		draw_line(Vector2(0, rr.position.y), Vector2(size.x, rr.position.y), C_DROP, 2.0)
+			if not b.enabled and not b.on:
+				col = C_ACTION_OFF
+			draw_button_icon(self, b.name, b.on, b.rect.get_center(), col)
 
 
-## Draws the mute (speaker with a cross), solo (headphones) or lock (padlock) icon around c.
-func _draw_toggle_icon(name: String, c: Vector2, col: Color) -> void:
+## Draws a row button's icon around c on ci.
+## pin: a push pin, its needle out when off, pushed in (no needle, lower) when on.
+## lock: an open padlock when off, closed when on. enable: a check mark, a ban sign when on
+## (the track is off). prev / next: a key diamond with an arrow; key: a diamond with a plus.
+## camera: a camera body with a lens.
+static func draw_button_icon(ci: CanvasItem, name: String, on: bool, c: Vector2, col: Color) -> void:
 	match name:
-		"mute":
-			draw_rect(Rect2(c + Vector2(-6.5, -2.0), Vector2(3.0, 4.0)), col)
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-3.5, -2.0), c + Vector2(0.5, -5.5),
-					c + Vector2(0.5, 5.5), c + Vector2(-3.5, 2.0)]), col)
-			draw_line(c + Vector2(2.5, -2.5), c + Vector2(6.5, 2.5), col, 1.5, true)
-			draw_line(c + Vector2(2.5, 2.5), c + Vector2(6.5, -2.5), col, 1.5, true)
-		"solo":
-			draw_arc(c + Vector2(0, 1.0), 5.0, PI, TAU, 16, col, 1.5, true)
-			draw_rect(Rect2(c + Vector2(-6.5, 0.5), Vector2(3.0, 5.0)), col)
-			draw_rect(Rect2(c + Vector2(3.5, 0.5), Vector2(3.0, 5.0)), col)
+		"pin":
+			var d := Vector2(0, 2.5) if on else Vector2.ZERO
+			ci.draw_rect(Rect2(c + d + Vector2(-3.5, -6.5), Vector2(7.0, 2.0)), col)
+			ci.draw_colored_polygon(PackedVector2Array([c + d + Vector2(-2.0, -4.5), c + d + Vector2(2.0, -4.5),
+					c + d + Vector2(3.0, -0.5), c + d + Vector2(-3.0, -0.5)]), col)
+			ci.draw_line(c + d + Vector2(-5.0, 0.0), c + d + Vector2(5.0, 0.0), col, 1.5, true)
+			if not on:
+				ci.draw_line(c + Vector2(0, 0.5), c + Vector2(0, 6.5), col, 1.5, true)
 		"lock":
-			draw_arc(c + Vector2(0, -2.0), 3.0, PI, TAU, 12, col, 1.5, true)
-			draw_line(c + Vector2(-3.0, -2.0), c + Vector2(-3.0, -0.5), col, 1.5, true)
-			draw_line(c + Vector2(3.0, -2.0), c + Vector2(3.0, -0.5), col, 1.5, true)
-			draw_rect(Rect2(c + Vector2(-4.5, -0.5), Vector2(9.0, 6.5)), col)
+			if on:
+				ci.draw_arc(c + Vector2(0, -2.0), 3.0, PI, TAU, 12, col, 1.5, true)
+				ci.draw_line(c + Vector2(-3.0, -2.0), c + Vector2(-3.0, -0.5), col, 1.5, true)
+				ci.draw_line(c + Vector2(3.0, -2.0), c + Vector2(3.0, -0.5), col, 1.5, true)
+			else:
+				# Shackle lifted out of the body on the left.
+				ci.draw_arc(c + Vector2(0, -4.0), 3.0, PI, TAU, 12, col, 1.5, true)
+				ci.draw_line(c + Vector2(-3.0, -4.0), c + Vector2(-3.0, -3.0), col, 1.5, true)
+				ci.draw_line(c + Vector2(3.0, -4.0), c + Vector2(3.0, -0.5), col, 1.5, true)
+			ci.draw_rect(Rect2(c + Vector2(-4.5, -0.5), Vector2(9.0, 6.5)), col)
+		"enable":
+			if on:
+				ci.draw_arc(c, 5.5, 0.0, TAU, 24, col, 1.5, true)
+				ci.draw_line(c + Vector2(-3.9, -3.9), c + Vector2(3.9, 3.9), col, 1.5, true)
+			else:
+				ci.draw_polyline(PackedVector2Array([c + Vector2(-5.0, 0.0), c + Vector2(-1.5, 3.5),
+						c + Vector2(5.0, -3.5)]), col, 1.8, true)
+		"key":
+			_diamond(ci, c, 4.5, col)
+			ci.draw_line(c + Vector2(-2.0, 0), c + Vector2(2.0, 0), Color(0, 0, 0, 0.7), 1.2)
+			ci.draw_line(c + Vector2(0, -2.0), c + Vector2(0, 2.0), Color(0, 0, 0, 0.7), 1.2)
+		"prev":
+			_diamond(ci, c + Vector2(2.5, 0), 3.5, col)
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-6.0, 0), c + Vector2(-2.0, -3.5),
+					c + Vector2(-2.0, 3.5)]), col)
+		"next":
+			_diamond(ci, c + Vector2(-2.5, 0), 3.5, col)
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(6.0, 0), c + Vector2(2.0, -3.5),
+					c + Vector2(2.0, 3.5)]), col)
+		"camera":
+			ci.draw_rect(Rect2(c + Vector2(-6.5, -3.5), Vector2(8.5, 7.0)), col)
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(2.5, -1.0), c + Vector2(6.5, -3.5),
+					c + Vector2(6.5, 3.5), c + Vector2(2.5, 1.0)]), col)
+			if on:
+				ci.draw_circle(c + Vector2(-2.25, 0), 1.6, Color(0, 0, 0, 0.6))
+
+
+static func _diamond(ci: CanvasItem, c: Vector2, r: float, col: Color) -> void:
+	ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -r), c + Vector2(r, 0), c + Vector2(0, r),
+			c + Vector2(-r, 0)]), col)

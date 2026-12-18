@@ -43,6 +43,16 @@ var camera_binding: StringName = &""
 var game_camera: Callable
 ## Captured game camera state at play start (blend in when game_camera is not set).
 var game_camera_at_start: CineCameraState
+## Camera binding id -> CineShakeOffset of its Noise tracks this frame (the Camera Cut track adds
+## it to that camera's value). Cleared before every evaluation.
+var camera_noise: Dictionary = {}
+## Haptic level this frame (pad motors 0..1), summed by the Haptic and Shake tracks. Reset before
+## every evaluation; the player sends it while playing forward.
+var haptic_weak := 0.0
+var haptic_strong := 0.0
+## Seconds time has held at gates since play started or the last seek. Noise keeps moving on it
+## so a handheld camera does not freeze during a wait.
+var held_time := 0.0
 
 
 func target(binding_id: StringName) -> Node:
@@ -74,6 +84,12 @@ func fire(item: Dictionary, target_obj: Object, extra_args: Array = []) -> void:
 		return
 	var args: Array = item.get("args", []).duplicate()
 	args.append_array(extra_args)
+	var impulse: Variant = item.get("impulse")
+	if impulse is CineShakePattern or ((impulse is String or impulse is StringName) and str(impulse) != ""):
+		CineImpulse.emit(_impulse_position(target_obj), impulse, float(item.get("strength", 1.0)),
+				float(item.get("radius", 0.0)))
+		if str(item.get("method", "")) == "" and StringName(item.get("name", &"")) == &"":
+			return
 	var method: String = item.get("method", "")
 	if method != "" and target_obj != null:
 		if target_obj.has_method(method):
@@ -84,6 +100,18 @@ func fire(item: Dictionary, target_obj: Object, extra_args: Array = []) -> void:
 	var event_name: StringName = item.get("name", &"")
 	if event_name != &"" and player != null and player.has_signal("event"):
 		player.emit_signal("event", event_name, args)
+
+
+## Where an Event key's impulse comes from: the bound node, else the camera, else the origin.
+func _impulse_position(target_obj: Object) -> Vector3:
+	var n: Node3D = target_obj as Node3D
+	if n == null and current_binding != &"":
+		n = target(current_binding) as Node3D
+	if n != null:
+		return n.global_position if n.is_inside_tree() else n.position
+	if camera_out != null:
+		return camera_out.transform.origin
+	return origin.origin
 
 
 ## Game camera state now (from the callback, else the state captured at play start).

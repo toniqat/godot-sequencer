@@ -6,7 +6,8 @@ extends RefCounted
 ## on what was evaluated before, except for the documented exceptions (events, damping).
 
 var sequence: CineSequence
-## [{track: CineTrack, binding: StringName, order: int}] sorted by order, stable.
+## [{track: CineTrack, binding: StringName, chain: Array[CineBinding] (the binding and its
+## parents), order: int}] sorted by order, stable.
 var entries: Array = []
 
 
@@ -18,38 +19,51 @@ func _init(seq: CineSequence = null) -> void:
 func build(seq: CineSequence) -> void:
 	sequence = seq
 	entries.clear()
-	var idx := 0
-	for b in seq.all_bindings():
-		for t in b.tracks:
-			if t != null:
-				entries.append({"track": t, "binding": b.id, "order": t.get_order(), "idx": idx})
-				idx += 1
+	var idx := [0]
+	for b in seq.bindings:
+		_add_binding(b, [], idx)
 	for t in seq.master_tracks:
 		if t != null:
-			entries.append({"track": t, "binding": &"", "order": t.get_order(), "idx": idx})
-			idx += 1
+			entries.append({"track": t, "binding": &"", "chain": [], "order": t.get_order(), "idx": idx[0]})
+			idx[0] += 1
 	entries.sort_custom(func(a, b):
 		if a.order != b.order:
 			return a.order < b.order
 		return a.idx < b.idx)
 
 
-func _any_solo() -> bool:
-	for e in entries:
-		if e.track.solo:
-			return true
-	return false
+func _add_binding(b: CineBinding, parents: Array, idx: Array) -> void:
+	if b == null:
+		return
+	var chain := parents.duplicate()
+	chain.append(b)
+	for t in b.tracks:
+		if t != null:
+			entries.append({"track": t, "binding": b.id, "chain": chain, "order": t.get_order(), "idx": idx[0]})
+			idx[0] += 1
+	for c in b.children:
+		_add_binding(c, chain, idx)
+
+
+## True when the entry's track and every binding above it are enabled. Read at evaluation time,
+## so a toggle in the editor shows without rebuilding.
+static func is_on(e: Dictionary) -> bool:
+	if not e.track.enabled:
+		return false
+	for b in e.chain:
+		if not b.enabled:
+			return false
+	return true
 
 
 ## Evaluates every track at sequence time t. ctx.prev_time / ctx.mode decide which events fire.
 func evaluate(t: float, ctx: CineContext) -> void:
 	ctx.time = t
-	var solo := ctx.in_editor and _any_solo()
 	for e in entries:
 		var track: CineTrack = e.track
-		if track.muted or track.is_missing():
+		if not is_on(e) or track.is_missing():
 			continue
-		if ctx.in_editor and (not track.eval_in_editor or (solo and not track.solo)):
+		if ctx.in_editor and not track.eval_in_editor:
 			continue
 		var target: Object = null
 		if e.binding != &"":
@@ -94,6 +108,6 @@ func time_scale_at(t: float) -> float:
 	var s := 1.0
 	for e in entries:
 		var tr: CineTrack = e.track
-		if tr is CineTimeTrack and not tr.muted and tr.scope == "sequence":
+		if tr is CineTimeTrack and is_on(e) and tr.scope == "sequence":
 			s *= tr.scale_at(t)
 	return s

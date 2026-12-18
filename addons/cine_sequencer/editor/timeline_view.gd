@@ -45,6 +45,8 @@ const C_DIM := Color(0.0, 0.0, 0.0, 0.35)
 const C_HEAD := Color(0.95, 0.3, 0.25)
 const C_SEL := Color(1.0, 0.85, 0.3)
 const C_BOX := Color(0.4, 0.6, 1.0, 0.2)
+## Line under the pinned rows.
+const C_PIN_LINE := Color(1.0, 0.75, 0.3, 0.45)
 const INTERP_COLORS := {
 	CineChannel.Interp.CUBIC: Color(0.45, 0.85, 0.5),
 	CineChannel.Interp.LINEAR: Color(0.45, 0.7, 1.0),
@@ -99,8 +101,18 @@ func t_of(x: float) -> float:
 	return t0 + x / pps
 
 
+## Top of a row on screen. Pinned rows (rows.gd pinned_h) do not scroll.
 func row_top(ri: int) -> float:
-	return HEAD_H + float(host.rows.rows[ri].y) - scroll_y
+	return HEAD_H + host.rows.screen_y(ri, scroll_y)
+
+
+## True when a row is out of view: below the panel, above the rows, or (a row that scrolls) under
+## the pinned block.
+func _row_hidden(ri: int) -> bool:
+	var r: Dictionary = host.rows.rows[ri]
+	var top := row_top(ri)
+	var limit: float = HEAD_H if r.pinned else HEAD_H + host.rows.pinned_h
+	return top > size.y or top + r.h <= limit
 
 
 func content_height() -> float:
@@ -167,7 +179,7 @@ func set_scroll_y(v: float) -> void:
 func row_keys(ri: int) -> Array:
 	var out: Array = []
 	var r: Dictionary = host.rows.rows[ri]
-	if not r.kind in ["track", "subtrack", "group", "channel"] or r.laned:
+	if not r.kind in ["track", "subtrack", "group", "channel"] or r.laned or r.off:
 		return out
 	var tr: CineTrack = r.track
 	var top := row_top(ri)
@@ -264,7 +276,7 @@ func hit(p: Vector2) -> Dictionary:
 				return out
 		out.kind = "markers"
 		return out
-	var ri: int = host.rows.row_at(p.y - HEAD_H + scroll_y)
+	var ri: int = host.rows.row_at_screen(p.y - HEAD_H, scroll_y)
 	out.row = ri
 	if ri < 0:
 		return out
@@ -313,12 +325,14 @@ func hit(p: Vector2) -> Dictionary:
 ## Keys inside a rectangle (local coordinates).
 func keys_in_rect(rect: Rect2) -> Array:
 	var out: Array = []
+	var pin_end: float = HEAD_H + host.rows.pinned_h
 	for ri in host.rows.rows.size():
 		var top := row_top(ri)
 		if top > rect.end.y or top + host.rows.rows[ri].h < rect.position.y:
 			continue
+		var pinned: bool = host.rows.rows[ri].pinned
 		for k in row_keys(ri):
-			if not rect.has_point(Vector2(k.x, k.y)):
+			if not rect.has_point(Vector2(k.x, k.y)) or (not pinned and k.y < pin_end):
 				continue
 			for e in k.keys:
 				var known := false
@@ -682,39 +696,14 @@ func _draw() -> void:
 	var th: Object = _thumbs()
 	if th != null:
 		th.begin_draw()
-	# Lanes.
-	for ri in host.rows.rows.size():
-		var r: Dictionary = host.rows.rows[ri]
-		var top := row_top(ri)
-		if top > size.y or top + r.h < HEAD_H:
-			continue
-		var col := C_BINDING if r.kind == "binding" or r.kind == "master" else (C_LANE if ri % 2 == 0 else C_LANE_ALT)
-		if r.track != null and r.track == host.sel.track and r.kind == "track":
-			col = col.lightened(0.06)
-		draw_rect(Rect2(0, top, size.x, r.h), col)
-		draw_line(Vector2(0, top + r.h - 0.5), Vector2(size.x, top + r.h - 0.5), Color(0, 0, 0, 0.3))
-	# Grid lines at ruler ticks.
 	var step := _tick_step()
-	var first := floorf(t_of(0.0) / step) * step
-	var tt := first
-	while x_of(tt) < size.x:
-		var x := x_of(tt)
-		draw_line(Vector2(x, HEAD_H), Vector2(x, size.y), Color(1, 1, 1, 0.04))
-		tt += step
-	# Sections and keys.
-	for ri in host.rows.rows.size():
-		var r: Dictionary = host.rows.rows[ri]
-		var top := row_top(ri)
-		if top > size.y or top + r.h < HEAD_H:
-			continue
-		if r.kind == "track" or r.kind == "subtrack":
-			_draw_sections(ri, r, font, small)
-		if r.kind == "channel":
-			_draw_channel_curve(ri, r)
-		for k in row_keys(ri):
-			if k.x < -KEY_R or k.x > size.x + KEY_R:
-				continue
-			_draw_key(Vector2(k.x, k.y), k.color, host.sel.has_key(k.key), k.item)
+	# Rows that scroll, then the pinned block over them.
+	_draw_rows(false, font, small, step)
+	var pin_h: float = host.rows.pinned_h
+	if pin_h > 0.0:
+		draw_rect(Rect2(0, HEAD_H, size.x, pin_h), C_BG)
+		_draw_rows(true, font, small, step)
+		draw_line(Vector2(0, HEAD_H + pin_h - 1.0), Vector2(size.x, HEAD_H + pin_h - 1.0), C_PIN_LINE, 2.0)
 	# Outside the sequence and the play range.
 	var x_end := x_of(seq.length)
 	if x_end < size.x:
@@ -808,6 +797,42 @@ func _draw_markers(font: Font, fs: int) -> void:
 		draw_string(font, Vector2(x + 7, y + 11), String(m.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col, 0.9))
 
 
+## Lanes, grid lines, sections and keys of the pinned rows or of the others.
+func _draw_rows(pinned: bool, font: Font, small: int, step: float) -> void:
+	var top_limit: float = HEAD_H if pinned else HEAD_H + host.rows.pinned_h
+	for ri in host.rows.rows.size():
+		var r: Dictionary = host.rows.rows[ri]
+		if r.pinned != pinned or _row_hidden(ri):
+			continue
+		var top := row_top(ri)
+		var col := C_BINDING if r.kind == "binding" or r.kind == "master" else (C_LANE if ri % 2 == 0 else C_LANE_ALT)
+		if r.track != null and r.track == host.sel.track and r.kind == "track":
+			col = col.lightened(0.06)
+		if r.off:
+			col = col.darkened(0.25)
+		draw_rect(Rect2(0, top, size.x, r.h), col)
+		draw_line(Vector2(0, top + r.h - 0.5), Vector2(size.x, top + r.h - 0.5), Color(0, 0, 0, 0.3))
+	# Grid lines at ruler ticks.
+	var y_end: float = HEAD_H + host.rows.pinned_h if pinned else size.y
+	var tt := floorf(t_of(0.0) / step) * step
+	while x_of(tt) < size.x:
+		var x := x_of(tt)
+		draw_line(Vector2(x, top_limit), Vector2(x, y_end), Color(1, 1, 1, 0.04))
+		tt += step
+	for ri in host.rows.rows.size():
+		var r: Dictionary = host.rows.rows[ri]
+		if r.pinned != pinned or _row_hidden(ri):
+			continue
+		if r.kind == "track" or r.kind == "subtrack":
+			_draw_sections(ri, r, font, small)
+		if r.kind == "channel" and not r.off:
+			_draw_channel_curve(ri, r)
+		for k in row_keys(ri):
+			if k.x < -KEY_R or k.x > size.x + KEY_R:
+				continue
+			_draw_key(Vector2(k.x, k.y), k.color, host.sel.has_key(k.key), k.item)
+
+
 func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 	var tr: CineTrack = r.track
 	var base: Color = TRACK_COLORS.get(tr.type_name(), Color(0.5, 0.45, 0.6))
@@ -822,7 +847,7 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 		if rect.end.x < 0 or rect.position.x > size.x:
 			continue
 		var selected: bool = host.sel.sections.has(s)
-		var col := base.darkened(0.35) if not tr.muted else base.darkened(0.7)
+		var col := base.darkened(0.35) if not r.frozen else base.darkened(0.5)
 		var gradient := _draw_gradient(tr, s, rect, tint)
 		if not gradient:
 			draw_rect(rect, Color(col, 0.85))

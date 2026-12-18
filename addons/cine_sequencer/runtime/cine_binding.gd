@@ -26,6 +26,10 @@ enum Kind { POSSESS, SPAWN }
 @export var required: bool = false
 ## Name of an adapter registered with CineRegistry.register_adapter ("" = the node itself).
 @export var adapter: StringName = &""
+## False: every track of this binding and of its children is off (as CineTrack.enabled).
+@export var enabled: bool = true
+## Editor only: the tracks of this binding and of its children cannot be edited.
+@export var locked: bool = false
 @export var tracks: Array[CineTrack] = []
 @export var children: Array[CineBinding] = []
 

@@ -252,6 +252,11 @@ func _get(property: StringName) -> Variant:
 
 func _set(property: StringName, value: Variant) -> bool:
 	var p := String(property)
+	# Keys and sections of a locked or disabled track stay as they are.
+	if mode != "marker":
+		var tr: CineTrack = keys[0].track if not keys.is_empty() else track
+		if tr != null and cmd.frozen(tr):
+			return true
 	match mode:
 		"keys", "item":
 			if keys.is_empty():

@@ -16,9 +16,10 @@ enum Completion { KEEP, RESTORE }
 @export var id: StringName = &""
 @export var display_name: String = ""
 @export var sections: Array[CineSection] = []
-@export var muted: bool = false
-## Editor only meaning (preview), stored with the sequence.
-@export var solo: bool = false
+## False: the track is off (skipped in the game and the editor preview, hidden in the timeline,
+## not editable). Replaces the former `muted` (read on load as enabled = not muted).
+@export var enabled: bool = true
+## Editor only: keys and sections cannot be added or changed.
 @export var locked: bool = false
 @export var completion: Completion = Completion.KEEP
 ## When false the editor preview skips this track (game only effects).
@@ -34,6 +35,12 @@ func _set(property: StringName, value: Variant) -> bool:
 	# Unknown stored property: keep it instead of dropping it.
 	if property.begins_with("metadata/") or property == &"script":
 		return false
+	# Former flags: mute became enabled, solo was removed.
+	if property == &"muted":
+		enabled = not bool(value)
+		return true
+	if property == &"solo":
+		return true
 	for p in get_property_list():
 		if p.name == property:
 			return false

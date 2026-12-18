@@ -75,7 +75,7 @@
 ## 8단계: 다듬기
 
 - [ ] 편집 편의: 구간 분할 / 트림 / 리플, 시간 삽입 / 삭제, 키 시간 스케일, 정렬 (EDITOR 5.1)
-- [ ] 트랙 폴더, Solo / Lock, 색 라벨, 검색 필터 (EDITOR 4)
+- [ ] 트랙 폴더, 색 라벨, 검색 필터 (EDITOR 4). Pin / Lock / Enable toggles done
 - [ ] Motion Trail: 궤적 표시, 키 점 드래그 (EDITOR 9.3)
 - [ ] 검증 패널 + headless CLI (EDITOR 12)
 - [ ] 영상 렌더 (EDITOR 12)

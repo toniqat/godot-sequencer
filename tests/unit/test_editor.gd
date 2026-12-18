@@ -576,13 +576,28 @@ func test_outliner_rows() -> void:
 	var tt := seq.bindings[0].find_track("Transform")
 	var ri: int = host.rows.index_of_track(tt)
 	var btns: Array = ol.row_buttons(ri)
-	eq(btns.size(), 3, "mute / solo / lock")
-	var mute: Dictionary = btns.filter(func(b): return b.name == "mute")[0]
-	_mouse(ol, mute.rect.get_center(), true)
-	_mouse(ol, mute.rect.get_center(), false)
-	ok(tt.muted, "muted from the outliner")
+	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next"], "left toggles, right keys")
+	ok(btns[0].rect.end.x <= Outliner.LEFT_W, "toggles in the left block")
+	ok(btns[3].rect.position.x >= ol.size.x - Outliner.RIGHT_W, "keys in the right block")
+	var en: Dictionary = btns.filter(func(b): return b.name == "enable")[0]
+	ok(not en.on, "enabled: the toggle is not lit")
+	_mouse(ol, en.rect.get_center(), true)
+	_mouse(ol, en.rect.get_center(), false)
+	ok(not tt.enabled, "disabled from the outliner")
+	ok(host.rows.rows[ri].off and host.rows.rows[ri].frozen, "row off and frozen")
+	var key_btn: Dictionary = ol.row_buttons(ri).filter(func(b): return b.name == "key")[0]
+	ok(not key_btn.enabled, "no key button on a disabled track")
 	ur.undo()
-	ok(not tt.muted, "undo mute")
+	ok(tt.enabled, "undo disable")
+	var lk: Dictionary = ol.row_buttons(ri).filter(func(b): return b.name == "lock")[0]
+	_mouse(ol, lk.rect.get_center(), true)
+	_mouse(ol, lk.rect.get_center(), false)
+	ok(tt.locked, "locked from the outliner")
+	ok(host.rows.rows[ri].frozen and not host.rows.rows[ri].off, "locked: frozen, still shown")
+	ur.undo()
+	# A binding row has the toggles, the keys and "+".
+	var bb: Array = ol.row_buttons(host.rows.index_of_binding(seq.bindings[0]))
+	eq(bb.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next", "add"], "binding row buttons")
 	# Expand arrow shows the channels.
 	var arrow: Rect2 = ol._arrow_rect(ri)
 	_mouse(ol, arrow.get_center(), true)
@@ -604,12 +619,151 @@ func test_outliner_rows() -> void:
 	var pi: int = host.rows.index_of_track(pt)
 	var y_from: float = ol.row_rect(pi).get_center().y
 	var y_to: float = ol.row_rect(ri).get_center().y
-	_mouse(ol, Vector2(60, y_from), true)
-	_move(ol, Vector2(60, y_from - 10))
-	_move(ol, Vector2(60, y_to))
-	_mouse(ol, Vector2(60, y_to), false)
+	_mouse(ol, Vector2(120, y_from), true)
+	_move(ol, Vector2(120, y_from - 10))
+	_move(ol, Vector2(120, y_to))
+	_mouse(ol, Vector2(120, y_to), false)
 	eq(seq.bindings[0].tracks[0], pt, "reordered")
 	eq(Outliner.row_label(host.rows.rows[host.rows.index_of_binding(seq.bindings[0])]), "box", "binding label")
+
+
+# --- pin, lock, enable, expand / collapse ------------------------------------------------------------
+
+func test_former_mute_and_solo() -> void:
+	var tr := CineTrack.new()
+	tr.set("muted", true)
+	ok(not tr.enabled, "muted = true reads as disabled")
+	tr.set("solo", true)
+	ok(not tr._extra.has("solo"), "solo is dropped")
+	var t2 := CineTrack.new()
+	t2.set("muted", false)
+	ok(t2.enabled, "muted = false reads as enabled")
+
+
+func test_disabled_tracks_do_not_play() -> void:
+	var box := add_node(Node3D.new(), "Box") as Node3D
+	var seq := _seq()
+	var p := make_player(seq)
+	seq.bindings[0].find_track("Transform").enabled = false
+	p.seek(2.0)
+	near_v3(box.position, Vector3.ZERO, 1e-4, "disabled track skipped")
+	seq.bindings[0].find_track("Transform").enabled = true
+	seq.bindings[0].enabled = false
+	p.seek(1.0)
+	near_v3(box.position, Vector3.ZERO, 1e-4, "disabled binding: its tracks skipped")
+	seq.bindings[0].enabled = true
+	p.seek(2.0)
+	near_v3(box.position, Vector3(4, 0, 0), 1e-4, "enabled again")
+
+
+func test_locked_tracks_keep_their_keys() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var b := seq.bindings[0]
+	var tt := b.find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	var before: PackedFloat64Array = s.channels[&"loc.x"].times.duplicate()
+	tt.locked = true
+	ok(cmd.frozen(tt), "locked track is frozen")
+	ok(cmd.key_values(tt, 3.0, {&"loc.x": 1.0}) == null, "no key on a locked track")
+	cmd.key_transform(b, Transform3D(), 3.0)
+	eq(s.channels[&"loc.x"].times, before, "key_transform refused")
+	var k := Selection.key(tt, s, 0.0, &"", false)
+	cmd.begin("Move keys")
+	cmd.move_keys_live([k], 0.5)
+	cmd.commit()
+	eq(s.channels[&"loc.x"].times, before, "keys do not move")
+	cmd.delete_keys([k])
+	eq(s.channels[&"loc.x"].times, before, "keys are not deleted")
+	cmd.begin("Move sections")
+	cmd.move_sections_live([s], 1.0)
+	cmd.commit()
+	near(s.start, 0.0, 1e-5, "section does not move")
+	ok(cmd.add_section(tt, 3.0) == null, "no section on a locked track")
+	tt.locked = false
+	# Through the binding: a locked binding freezes its tracks, a disabled one too.
+	b.locked = true
+	ok(cmd.frozen(tt), "binding lock reaches its tracks")
+	ok(cmd.binding_frozen(b), "binding frozen")
+	ok(cmd.key_property(b, "visible", false, 1.0) == null, "no new track on a locked binding")
+	b.locked = false
+	b.enabled = false
+	ok(cmd.frozen(tt), "a disabled binding freezes its tracks")
+	b.enabled = true
+	ok(not cmd.frozen(tt), "free again")
+
+
+func test_pins() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var rows := Rows.new()
+	var b := seq.bindings[0]
+	var pt := b.find_track("Property")
+	cmd.set_pinned(pt, true)
+	rows.build(seq)
+	eq(rows.rows[0].track, pt, "pinned track first")
+	ok(rows.rows[0].pinned and rows.rows[0].pin_root, "pinned root")
+	near(rows.pinned_h, rows.rows[0].h, 1e-5, "pinned block height")
+	eq(rows.rows.filter(func(r): return r.track == pt and r.kind == "track").size(), 1, "not listed twice")
+	eq(rows.index_of_binding(b) > 0, true, "binding below the pin")
+	# The pinned block does not scroll.
+	near(rows.screen_y(0, 100.0), 0.0, 1e-5, "pinned row stays")
+	var bi := rows.index_of_binding(b)
+	near(rows.screen_y(bi, 100.0), rows.rows[bi].y - 100.0, 1e-5, "other rows scroll")
+	eq(rows.row_at_screen(1.0, 100.0), 0, "row under the pinned block")
+	eq(rows.row_at_screen(rows.pinned_h + 1.0, 0.0), rows.row_at(rows.pinned_h + 1.0), "row below it")
+	# Pinning the binding brings its tracks; the track pin inside it is not shown again.
+	cmd.set_pinned(b, true)
+	rows.build(seq)
+	eq(rows.rows[0].binding, b, "binding pinned")
+	eq(rows.rows[0].kind, "binding", "binding row on top")
+	ok(rows.rows.filter(func(r): return r.kind == "track" and r.binding == b).all(func(r): return r.pinned),
+			"its tracks are pinned")
+	# Order of the pins.
+	cmd.set_pinned(seq.master_tracks[0], true)
+	rows.build(seq)
+	eq(rows.rows[0].binding, b, "binding first")
+	cmd.move_pin(seq.master_tracks[0], b)
+	rows.build(seq)
+	eq(rows.rows[0].track, seq.master_tracks[0], "master track moved to the top")
+	ur.undo()
+	ur.undo()
+	ur.undo()
+	rows.build(seq)
+	eq(seq.pins, [pt], "undo pins")
+	cmd.set_pinned(pt, false)
+	rows.build(seq)
+	near(rows.pinned_h, 0.0, 1e-5, "nothing pinned")
+
+
+func test_expand_collapse() -> void:
+	var seq := _seq()
+	var rows := Rows.new()
+	var b := seq.bindings[0]
+	var tt := b.find_track("Transform")
+	rows.set_open(b, true)
+	rows.build(seq)
+	ok(rows.expanded.has(tt), "transform channels open")
+	ok(rows.expanded.has(Rows.group_key(tt, "Position")), "groups open")
+	ok(rows.index_of_track(tt, &"loc.y") >= 0, "channel rows shown")
+	rows.set_open(b, false)
+	rows.build(seq)
+	ok(rows.collapsed.has(b), "binding closed")
+	ok(not rows.expanded.has(tt), "its tracks closed")
+	rows.set_all_open(seq, true)
+	rows.build(seq)
+	ok(not rows.collapsed.has(b) and not rows.collapsed.has(&"__master"), "all open")
+	ok(rows.index_of_track(tt, &"loc.z") >= 0, "every channel shown")
+	rows.set_all_open(seq, false)
+	rows.build(seq)
+	eq(rows.rows.map(func(r): return r.kind), ["master", "binding"], "all closed")
+
+
+func test_key_times() -> void:
+	var seq := _seq()
+	var tt := seq.bindings[0].find_track("Transform")
+	eq(Rows.key_times(tt), [0.0, 2.0], "transform key times")
+	eq(Rows.key_times(seq.master_tracks[0]), [1.5], "event key time")
 
 
 # --- channel groups, colour tracks, sub tracks, cut blending ------------------------------------

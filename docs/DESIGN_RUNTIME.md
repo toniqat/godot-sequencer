@@ -109,7 +109,7 @@ addons/cine_sequencer/
 | `type` | 프로젝트 트랙의 등록 이름. 기본 트랙은 "" (스크립트가 종류를 정함) |
 | `id` | 고유 문자열 (Undo, 폴더, 라이브 링크가 참조) |
 | `sections` | Array[CineSection] |
-| `muted`, `solo`, `locked` | solo / locked 는 에디터 전용 의미지만 저장한다 |
+| `enabled`, `locked` | enabled false: skipped in the game and the editor (the former `muted` loads as `enabled = not muted`, `solo` is dropped). locked: editor only, saved. `CineBinding` has both too, for every track below it |
 | `completion` | keep / restore |
 | `eval_in_editor` | false 면 에디터 미리보기에서 건너뜀 (게임 전용 효과) |
 | `settings` | 프로젝트 트랙의 트랙 단위 설정 (핸들러가 키를 정함) |

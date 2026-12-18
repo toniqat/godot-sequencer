@@ -4,6 +4,9 @@ extends RefCounted
 ## undo manager it is given, so the same code runs in the editor (EditorUndoRedoManager, history on
 ## the sequence resource) and in headless tests (a plain UndoRedo).
 ##
+## Locked and disabled tracks (Rows.is_frozen: the track or a binding above it) are not changed by
+## the key and section edits here: their keys, sections and sub tracks stay as they are.
+##
 ## Undo works with snapshots: an edit "touches" each object it is about to change (the stored
 ## properties are copied), changes the objects directly, then commit() registers one action whose
 ## do / undo put back the after / before copies. A drag touches once, then on every mouse move
@@ -314,6 +317,59 @@ func set_props(obj: Object, props: Dictionary, action_name := "Edit", merge := 0
 	commit()
 
 
+# --- lock / enable / pin --------------------------------------------------------------------------
+
+## True when the keys and sections of a track cannot change (locked or disabled, itself or above).
+func frozen(tr: CineTrack) -> bool:
+	return Rows.is_frozen(sequence, tr)
+
+
+## True when a binding (or one above it) is locked or disabled: no track is added to it by keying.
+func binding_frozen(b: CineBinding) -> bool:
+	if b == null:
+		return false
+	var chain := Rows.chain_of(b, Rows.parent_map(sequence))
+	chain.append(b)
+	for x in chain:
+		if x.locked or not x.enabled:
+			return true
+	return false
+
+
+func _free_keys(keys: Array) -> Array:
+	return keys.filter(func(k): return not frozen(k.track))
+
+
+func _free_sections(secs: Array) -> Array:
+	return secs.filter(func(x): return not frozen(track_of_section(x)))
+
+
+## Pins a binding or track to the top of the outliner, or unpins it.
+func set_pinned(obj: Resource, on: bool) -> void:
+	if sequence.pins.has(obj) == on:
+		return
+	begin("Pin" if on else "Unpin")
+	touch(sequence)
+	if on:
+		sequence.pins.append(obj)
+	else:
+		sequence.pins.erase(obj)
+	commit()
+
+
+## Moves a pinned object to the place of another pinned object (drag in the pinned block).
+func move_pin(obj: Resource, to: Resource) -> void:
+	var i := sequence.pins.find(obj)
+	var j := sequence.pins.find(to)
+	if i < 0 or j < 0 or i == j:
+		return
+	begin("Move pin")
+	touch(sequence)
+	sequence.pins.remove_at(i)
+	sequence.pins.insert(j, obj)
+	commit()
+
+
 # --- tracks ----------------------------------------------------------------------------------------
 
 ## Adds a track of a registered type to a binding (or a master track when binding is null).
@@ -376,6 +432,8 @@ func move_track(tr: CineTrack, delta: int) -> void:
 
 ## Adds a sub track (a section row) to a laned track.
 func add_lane(tr: CineTrack) -> void:
+	if frozen(tr):
+		return
 	begin("Add sub track")
 	touch(tr)
 	tr.settings["lanes"] = Rows.lane_count(tr) + 1
@@ -384,6 +442,8 @@ func add_lane(tr: CineTrack) -> void:
 
 ## Removes a sub track with its clips; the ones below move up.
 func remove_lane(tr: CineTrack, lane: int) -> void:
+	if frozen(tr):
+		return
 	var count := Rows.lane_count(tr)
 	begin("Delete sub track")
 	touch(tr)
@@ -430,6 +490,8 @@ func track_of_section(s: CineSection) -> CineTrack:
 ## A new section from t: until the next section on the same row or 2 s, within the sequence.
 ## opts: section properties (ease_in...) and, for any other name, section params.
 func add_section(tr: CineTrack, t: float, row := 0, length := 2.0, opts := {}) -> CineSection:
+	if frozen(tr):
+		return null
 	if tr is CineCameraCutTrack:
 		row = 0   # one row (rows.gd is_single)
 	var end := minf(t + length, sequence.length)
@@ -468,6 +530,7 @@ func camera_bindings() -> Array:
 
 ## Moves sections by dt seconds and drow rows (live inside an open transaction).
 func move_sections_live(secs: Array, dt: float, drow := 0) -> void:
+	secs = _free_sections(secs)
 	for s in secs:
 		touch(s)
 		var tr := track_of_section(s)
@@ -485,6 +548,8 @@ func move_sections_live(secs: Array, dt: float, drow := 0) -> void:
 
 ## Changes the start of a section keeping its content in place (clip_in follows), or its end.
 func resize_section_live(s: CineSection, edge: int, new_t: float) -> void:
+	if frozen(track_of_section(s)):
+		return
 	touch(s)
 	revert()
 	if edge < 0:
@@ -501,6 +566,8 @@ func resize_section_live(s: CineSection, edge: int, new_t: float) -> void:
 ## Sets ease_in (edge < 0) or ease_out (edge > 0) of a section from a time (live). On a camera
 ## cut the same drag sets the cut's blend (blend_param).
 func ease_section_live(s: CineSection, edge: int, at_t: float) -> void:
+	if frozen(track_of_section(s)):
+		return
 	touch(s)
 	revert()
 	var tr := track_of_section(s)
@@ -566,6 +633,8 @@ static func blend_len(tr: CineTrack, s: CineSection, edge: int) -> float:
 
 ## Switches the corner blend handles of a camera cut on, or off (which also removes its blends).
 func set_cut_blending(s: CineSection, on: bool) -> void:
+	if frozen(track_of_section(s)):
+		return
 	begin("Cut blending")
 	touch(s)
 	s.params["blending"] = on
@@ -578,6 +647,8 @@ func set_cut_blending(s: CineSection, on: bool) -> void:
 ## Replaces a section of item keys with clips, one per key (the track handler's to_clips).
 ## Returns the clips, [] when the track has no such conversion.
 func convert_to_clips(tr: CineTrack, s: CineSection) -> Array:
+	if frozen(tr):
+		return []
 	var h := tr.handler()
 	var clips: Array = h.to_clips(tr, s) if h != null else []
 	if clips.is_empty():
@@ -694,6 +765,8 @@ func section_for_key(tr: CineTrack, t: float) -> CineSection:
 ## Sets channel values at sequence time t on a track (creating the section and channels as
 ## needed). values: channel name -> float / bool / int / String.
 func key_values(tr: CineTrack, t: float, values: Dictionary, interp := -1, merge := 0) -> CineSection:
+	if frozen(tr):
+		return null
 	begin("Set key", merge)
 	var s := _key_values_in(tr, t, values, interp)
 	commit()
@@ -737,6 +810,8 @@ func key_property(binding: CineBinding, path: String, value: Variant, t: float, 
 			path = cc[0]
 			only = StringName(cc[1])
 			tr = find_property_track(binding, path)
+	if (tr != null and frozen(tr)) or (tr == null and binding_frozen(binding)):
+		return tr
 	begin("Key %s" % path, merge)
 	if tr == null and only != &"":
 		tr = CineRegistry.create_track("Property") as CinePropertyTrack
@@ -789,6 +864,8 @@ static func components(value: Variant, type: int) -> Dictionary:
 func key_transform(binding: CineBinding, xf: Transform3D, t: float, parts := ["loc", "rot", "scale"],
 		merge := 0) -> CineTransformTrack:
 	var tr := binding.find_track("Transform") as CineTransformTrack
+	if (tr != null and frozen(tr)) or (tr == null and binding_frozen(binding)):
+		return tr
 	begin("Key transform", merge)
 	if tr == null:
 		tr = CineRegistry.create_track("Transform") as CineTransformTrack
@@ -839,6 +916,8 @@ func _key_transform_in(s: CineSection, lt: float, xf: Transform3D, parts: Array,
 
 ## Adds an item key (events, poses) at sequence time t.
 func add_item(tr: CineTrack, t: float, item: Dictionary) -> Dictionary:
+	if frozen(tr):
+		return {}
 	begin("Add key")
 	touch(tr)
 	var s := section_for_key(tr, t)
@@ -871,6 +950,8 @@ func move_keys_live(keys: Array, dt: float, keep_original := false) -> Array:
 	var chan_times := {}    # CineChannel -> [local times]
 	var chan_rate := {}     # CineChannel -> section rate
 	var item_times := {}    # CineSection -> [local times]
+	var all := keys
+	keys = _free_keys(keys)
 	# Back to the state at drag start first: the channels holding a key are found at its old time.
 	revert()
 	for k in keys:
@@ -915,9 +996,10 @@ func move_keys_live(keys: Array, dt: float, keep_original := false) -> Array:
 		else:
 			KeyOps.move_items(s, item_times[s], dl)
 	var out: Array = []
-	for k in keys:
+	for k in all:
 		var nk: Dictionary = k.duplicate()
-		nk.t = float(k.t) + dt * (k.section as CineSection).rate
+		if keys.has(k):
+			nk.t = float(k.t) + dt * (k.section as CineSection).rate
 		out.append(nk)
 	live()
 	return out
@@ -925,7 +1007,7 @@ func move_keys_live(keys: Array, dt: float, keep_original := false) -> Array:
 
 func delete_keys(keys: Array) -> void:
 	begin("Delete keys")
-	for k in keys:
+	for k in _free_keys(keys):
 		var s: CineSection = k.section
 		touch(s)
 		if k.item:
@@ -940,7 +1022,7 @@ func delete_keys(keys: Array) -> void:
 ## Interpolation of the selected keys (from that key to the next). ease_name for Interp.EASE.
 func set_interp(keys: Array, interp: int, ease_name := "") -> void:
 	begin("Set interpolation")
-	for k in keys:
+	for k in _free_keys(keys):
 		if k.item:
 			continue
 		for c in key_channels(k):
@@ -952,7 +1034,7 @@ func set_interp(keys: Array, interp: int, ease_name := "") -> void:
 ## Deletes keys, sections and markers of a selection in one action.
 func delete_selection(sel) -> void:
 	begin("Delete")
-	for k in sel.keys:
+	for k in _free_keys(sel.keys):
 		var s: CineSection = k.section
 		touch(s)
 		if k.item:
@@ -961,7 +1043,7 @@ func delete_selection(sel) -> void:
 			for c in key_channels(k):
 				touch(c)
 				KeyOps.remove_keys(c, [k.t])
-	for s in sel.sections:
+	for s in _free_sections(sel.sections):
 		var tr := track_of_section(s)
 		if tr != null:
 			touch(tr)
@@ -1014,6 +1096,8 @@ func paste_keys(clip: Array, t: float, fallback: CineTrack = null) -> Array:
 			tr = fallback
 			if tr == null or e.track.type_name() != tr.type_name():
 				continue
+		if frozen(tr):
+			continue
 		touch(tr)
 		var at: float = t + float(e.dt)
 		var s := section_for_key(tr, at)

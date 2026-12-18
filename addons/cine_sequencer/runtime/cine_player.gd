@@ -28,8 +28,13 @@ signal evaluated(t: float, ctx: CineContext)
 @export var play_rate := 1.0
 ## Name of a time source registered with CineRegistry.register_time_source ("" = process delta).
 @export var time_source_name: StringName = &""
-## 0..1 scale for Shake and Impulse (a "screen shake" game setting).
+## 0..1 scale for Shake and Impulse (a "screen shake" game setting). Noise follows it only when
+## its track says so.
 @export_range(0.0, 1.0) var shake_scale := 1.0
+## Haptics (Haptic track, Shake sections with haptic, impulses): a "vibration" game setting,
+## separate from shake_scale.
+@export var haptics_enabled := true
+@export_range(0.0, 1.0) var haptic_scale := 1.0
 
 ## Transform3D or Node3D. Sequence transforms are relative to it.
 var origin: Variant = null
@@ -39,6 +44,10 @@ var time_source: Callable
 var time_scale_sink: Callable
 ## () -> {transform: Transform3D, fov: float} for gameplay blend in / out.
 var game_camera: Callable
+## (request: Dictionary) receives every haptic request instead of the default output (see
+## CineHaptics: {weak, strong, ms}, {kind}, {stop}). Default: the "Haptics" autoload when the
+## project has one, else Input.
+var haptic_sink: Callable
 ## Editor preview: set by the editor plugin. Events without the editor flag do not fire, gates do
 ## not stop time unless stop_at_gates is on.
 var in_editor := false
@@ -63,6 +72,9 @@ var _made_camera := false
 var _prev_camera: Camera3D
 var _camera_taken := false
 var _last_cut: StringName = &""
+## Impulses received while playing: [{imp: Dictionary, at: wall seconds}].
+var _impulses: Array = []
+var _haptic_state: Dictionary = {}
 
 const _EPS := 1e-6
 
@@ -173,6 +185,7 @@ func play_range(from_marker: StringName, to_marker: StringName) -> Signal:
 
 func pause() -> void:
 	_paused = true
+	CineHaptics.stop(self, _haptic_state)
 
 
 func resume() -> void:
@@ -199,6 +212,7 @@ func seek(t: float) -> void:
 	var prev := time
 	time = t
 	_ctx.mode = CineContext.Mode.SEEK
+	_ctx.held_time = 0.0
 	_evaluator.notify_seeked(_ctx)
 	_eval(prev, t, CineContext.Mode.SEEK)
 
@@ -235,7 +249,7 @@ func skip() -> void:
 	var end_t := sequence.length if _range_end < 0.0 else _range_end
 	var pending: Array = []
 	for e in _evaluator.entries:
-		if e.track is CineEventTrack and not e.track.muted:
+		if e.track is CineEventTrack and CineEvaluator.is_on(e):
 			var target: Object = _ctx.track_target(e.track, e.binding)
 			for p in e.track.skip_items(time, end_t):
 				pending.append([p[0], p[1], target])
@@ -340,6 +354,8 @@ func advance(dt: float) -> void:
 				_reach_gate(s.hold_gate)
 	time = to
 	_ctx.holding = held
+	if held:
+		_ctx.held_time += dt
 	_eval(from, to, CineContext.Mode.PLAY)
 	_ctx.holding = false
 	_flush_gates()
@@ -374,8 +390,17 @@ func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 	_ctx.prev_time = prev
 	_ctx.mode = mode
 	_update_origin()
+	_ctx.camera_noise.clear()
+	_ctx.haptic_weak = 0.0
+	_ctx.haptic_strong = 0.0
 	_evaluator.evaluate(t, _ctx)
+	_apply_impulses()
 	_write_camera()
+	if mode == CineContext.Mode.PLAY and _playing and not in_editor:
+		CineHaptics.drive(self, clampf(_ctx.haptic_weak, 0.0, 1.0), clampf(_ctx.haptic_strong, 0.0, 1.0),
+				_haptic_state, _ctx.wall)
+	else:
+		CineHaptics.stop(self, _haptic_state)
 	if evaluated.get_connections().size() > 0:
 		evaluated.emit(t, _ctx)
 
@@ -406,6 +431,8 @@ func _begin() -> bool:
 	_ctx.player = self
 	_ctx.in_editor = in_editor
 	_ctx.game_camera = game_camera
+	_impulses.clear()
+	CineImpulse.add_receiver(self)
 	_update_origin()
 	_evaluator = CineEvaluator.new(sequence)
 	var ok := true
@@ -591,8 +618,47 @@ func _end_silent(finishing := false) -> void:
 	_free_spawned(finishing)
 	if time_scale_sink.is_valid() and not in_editor:
 		time_scale_sink.call(1.0)
+	CineHaptics.stop(self, _haptic_state)
+	CineImpulse.remove_receiver(self)
+	_impulses.clear()
 	_release_camera()
 	_ctx = null
+
+
+## CineImpulse delivers impulses here while this player has a session.
+func receive_impulse(imp: Dictionary) -> void:
+	if _ctx == null or imp.is_empty():
+		return
+	_impulses.append({"imp": imp, "at": _ctx.wall})
+
+
+## Adds the live impulses to the camera result (scaled by shake_scale) and to the haptic level.
+func _apply_impulses() -> void:
+	if _impulses.is_empty():
+		return
+	var listener: Variant = null
+	if _ctx.camera_out != null:
+		listener = _ctx.camera_out.transform.origin
+	elif output_camera != null and output_camera.is_inside_tree():
+		listener = output_camera.global_position
+	var o := CineShakeOffset.new()
+	var keep: Array = []
+	for e in _impulses:
+		var imp: Dictionary = e.imp
+		var elapsed: float = _ctx.wall - float(e.at)
+		if elapsed > CineImpulse.length_of(imp):
+			continue
+		keep.append(e)
+		if elapsed < 0.0:
+			continue
+		o.add(CineImpulse.offset_of(imp, elapsed, listener))
+		var w := CineImpulse.weight_of(imp, elapsed, listener)
+		var p: CineShakePattern = imp.pattern
+		_ctx.haptic_weak += p.haptic_weak * w
+		_ctx.haptic_strong += p.haptic_strong * w
+	_impulses = keep
+	if _ctx.camera_out != null and shake_scale > 0.0 and not o.is_zero():
+		_ctx.camera_out = o.scaled(shake_scale).apply(_ctx.camera_out)
 
 
 func _write_camera() -> void:

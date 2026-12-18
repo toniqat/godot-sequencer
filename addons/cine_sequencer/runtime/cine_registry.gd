@@ -15,6 +15,9 @@ const BUILTIN_TRACKS := {
 	"Time": "res://addons/cine_sequencer/runtime/tracks/time_track.gd",
 	"Reference": "res://addons/cine_sequencer/runtime/tracks/reference_track.gd",
 	"Camera Cut": "res://addons/cine_sequencer/runtime/camera/camera_cut_track.gd",
+	"Noise": "res://addons/cine_sequencer/runtime/camera/noise_track.gd",
+	"Shake": "res://addons/cine_sequencer/runtime/camera/shake_track.gd",
+	"Haptic": "res://addons/cine_sequencer/runtime/tracks/haptic_track.gd",
 }
 
 const BUILTIN_INFO := {
@@ -27,6 +30,11 @@ const BUILTIN_INFO := {
 	"Time": {"menu": "Time", "order": -1000, "master": true},
 	"Reference": {"menu": "Reference", "order": -200},
 	"Camera Cut": {"menu": "Camera/Camera Cut", "order": 400, "master": true},
+	# Noise before the cuts (they read it), Shake after them (it shakes the cut result).
+	"Noise": {"menu": "Camera/Noise", "order": 300, "section_defaults": {"preset": "handheld_normal"}},
+	"Shake": {"menu": "Camera/Shake", "order": 450, "master": true,
+			"section_defaults": {"preset": "impact_heavy", "strength": 1.0, "haptic": 0.0}},
+	"Haptic": {"menu": "Haptic", "order": 460, "master": true},
 }
 
 static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}
@@ -285,3 +293,5 @@ static func clear() -> void:
 	_samplers.clear()
 	_time_sources.clear()
 	_builtins_done = false
+	CineImpulse.clear()
+	CineNoiseProfile.clear_cache()

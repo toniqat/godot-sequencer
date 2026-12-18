@@ -4,9 +4,11 @@ extends CineTrack
 ## Trigger keys (section items) and Repeater sections (DESIGN_RUNTIME 4.5).
 ##
 ## Trigger item: {t: local seconds, name: StringName, method: String, args: Array,
-##   on_scrub: bool, on_skip: bool, editor: bool, reverse: bool}
+##   on_scrub: bool, on_skip: bool, editor: bool, reverse: bool,
+##   impulse: preset name or CineShakePattern, strength: float, radius: float}
 ## With method set, the method is called on the bound object (or its adapter). Otherwise the
-## player emits event(name, args).
+## player emits event(name, args). With impulse set, CineImpulse.emit() fires at the bound node
+## (master track: the camera); the item may have no name and no method then.
 ## Repeater section: params {repeater: true, name, method, args, editor}. Fires every played frame
 ## while active, with local_t and dt appended to args.
 
@@ -41,6 +43,10 @@ func key_properties(section: CineSection, key: Variant) -> Array:
 		{"name": "on_scrub", "type": TYPE_BOOL},
 		{"name": "on_skip", "type": TYPE_BOOL},
 		{"name": "reverse", "type": TYPE_BOOL},
+		{"name": "impulse", "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM_SUGGESTION,
+				"hint_string": ",".join(CineShakePattern.SHAKE_PRESETS)},
+		{"name": "strength", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,4,0.01,or_greater"},
+		{"name": "radius", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,200,0.1,or_greater,suffix:m"},
 	]
 
 
@@ -55,7 +61,7 @@ static func item_time(s: CineSection, item: Dictionary) -> float:
 
 
 func evaluate(t: float, _active: Array, target: Object, ctx: CineContext) -> void:
-	if muted:
+	if not enabled:
 		return
 	var prev := ctx.prev_time
 	var fired: Array = []

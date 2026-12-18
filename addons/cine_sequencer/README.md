@@ -23,9 +23,9 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 
 | File | Class | What it is |
 |---|---|---|
-| `cine_sequence.gd` | `CineSequence` | The asset: length, fps, bindings, master tracks, markers, `format_version` |
-| `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene or built-in class), adapter, stand-in |
-| `cine_track.gd` | `CineTrack` | Track base: sections, mute / solo / lock, completion (keep / restore), mixer helper `mix()` |
+| `cine_sequence.gd` | `CineSequence` | The asset: length, fps, bindings, master tracks, markers, `format_version`, editor `pins` (outliner rows pinned to the top) |
+| `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene or built-in class), adapter, stand-in, enabled / locked for every track below it |
+| `cine_track.gd` | `CineTrack` | Track base: sections, enabled / locked (the former `muted` loads as `enabled = not muted`), completion (keep / restore), mixer helper `mix()` |
 | `cine_track_handler.gd` | `CineTrackHandler` | Behaviour of a project track type (extension API) |
 | `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params |
 | `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted) |
@@ -54,10 +54,10 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline |
 | `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
-| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, mute / solo / lock, "+" add track / sub track, drag to reorder, rename. A binding row shows the name of the scene node it resolved to and the icon of its class, a Property track its inspector name |
+| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows), pinned block at the top, "+" add track / sub track, drag to reorder, rename. A binding row shows the name of the scene node it resolved to and the icon of its class, a Property track its inspector name |
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label): Property track names and the "Inspector property" menu |
 | `timeline_view.gd` | Ruler (negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased Ctrl + wheel zoom / pan |
-| `rows.gd` | Row layout shared by the outliner and the timeline: track, channel group, channel and sub track rows. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
+| `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a subtree or of everything; key times of a track. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
 | `selection.gd` | Selected keys, sections, markers, the focused track / binding, key clipboard |
 | `commands.gd` | Every edit, with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
@@ -66,7 +66,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `thumbnails.gd` | Camera Cut thumbnails: renders what a cut's camera sees at a frame (scene at that time) in an offscreen `SubViewport` sharing the edited scene's world, one per editor frame once edits settle, and caches them |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
 | `float_window.gd` | Godot 4.5: the separate window the panel floats in. Editor style background, passes unused key presses to the main editor window so editor shortcuts keep working |
-| `viewport_lock.gd` | Viewport Pilot (cameras only, relative follow of the editor view) and the four Lock candidates (A to D). Only the adopted one will stay (stage 5) |
+| `viewport_lock.gd` | Viewport Pilot (cameras only, relative follow of the editor view) and the four Lock candidates (A to D). Only the adopted one will stay (stage 5). The outliner camera lock uses B with any camera node (a CineCamera too) |
 
 ## Concepts
 
@@ -132,8 +132,16 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   then "Inspector property" (the node's animatable properties as the inspector lists them: class >
   group > property, each adds a Property track) and "Child node" (the node's children in the
   scene, each adds a child binding). The same menu is under right click > "Add track".
-  The speaker / headphones / padlock icons toggle mute, solo (preview only) and lock: dim when
-  off, brighter under the mouse, lit amber when on. A tall row (Camera Cut, a track with several
+  Every binding and track row has two button blocks, set apart by vertical lines. Left: Pin (a
+  push pin, pushed in when on), Lock (a padlock, closed when on) and Enable (a check mark, a ban
+  sign when the row is off): dim when off, brighter under the mouse, lit when on. Pinned rows stay
+  at the top while the rest scrolls (drag them to reorder the pinned block). Lock keeps keys and
+  sections as they are. Enable off skips the track in the game and the preview and hides its keys.
+  Lock and Enable on a binding reach every track below it. Right: previous key, key at the
+  playhead, next key (on a binding: every track under it); on a camera binding and on the Camera
+  Cut row a camera button instead: the 3D view looks through that camera (the Camera Cut row: the
+  cut result), one at a time, click again to stop. Home / End expand / collapse the selected row
+  and everything under it, Ctrl+Home / Ctrl+End every row (also in the row menu). A tall row (Camera Cut, a track with several
   section rows) centers its name. Double click renames, drag reorders, the arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
 - **Names and icons**: a binding row shows the name of the scene node it resolved to, with the
   icon of the node's class (the stored binding name shows only for spawnables, runtime bindings
@@ -191,7 +199,8 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   to reload.
 
 Shortcuts (while the panel has focus): Space play / pause, Left / Right one frame, `,` / `.`
-previous / next key or marker, Home / End range start / end, Enter key the selected track, S key
+previous / next key or marker, Page Up / Page Down range start / end, Home / End expand / collapse
+the selected row (Ctrl: every row), Enter key the selected track, S key
 transform, M marker, F frame the selection, A frame all, Ctrl+C / Ctrl+V copy / paste keys at the
 playhead, Ctrl+D duplicate keys one frame later, Delete delete, 1 / 2 / 3 / 4 interpolation cubic /
 linear / constant / ease, Shift+C viewport lock, Shift+P Pilot.

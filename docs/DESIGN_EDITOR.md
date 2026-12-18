@@ -37,7 +37,7 @@ editor/
 - 4.5의 새 창 분리: 툴바 "Float" 버튼(4.5이고 멀티 윈도우일 때만 보임)이 패널을 하단 패널에서 떼어
   `editor/float_window.gd`(Window)로 옮기고, 창을 닫거나 버튼을 끄면 하단 패널로 되돌린다. 창은 에디터의
   WindowWrapper처럼 `PanelForeground` 배경을 쓰고, 패널이 쓰지 않은 키 입력을 에디터 본창으로 넘겨
-  Ctrl+Z, Ctrl+S 같은 에디터 단축키가 창에서도 동작한다. 분리 여부와 창 위치·크기는 프로젝트 메타데이터
+  Ctrl+Z, Ctrl+S 같은 에디터 단축키가 창에서도 동작한다. 분리 여부와 창 위치 / 크기는 프로젝트 메타데이터
   (`cine_sequencer` / `floating`, `window_rect`)에 저장해 다음 실행 때 복원한다.
 - 플러그인은 시작할 때 프로젝트 등록 스크립트(`cine_sequencer/register_script`)를 부르고 끝날 때 레지스트리를 비운다
   (RUNTIME 6). 그래서 미리보기와 트랙 메뉴가 프로젝트 트랙을 안다.
@@ -65,7 +65,18 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
 - 바인딩 추가: 씬 트리에서 선택한 노드를 Possessable 로 / 파일 시스템의 씬을 Spawnable 로 / "빈 바인딩"(런타임
   오버라이드 전용, 미리보기 대역 지정) / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
 - 트랙 추가 메뉴는 `CineRegistry` 기반이라 프로젝트 트랙이 자동으로 뜬다. `binding_filter`로 대상에 맞는 것만.
-- 이름 변경, 순서 드래그, 뮤트 / Solo / Lock 아이콘, 색 라벨.
+- 이름 변경, 순서 드래그, 색 라벨.
+- Row buttons (binding and track rows), in two blocks set apart by vertical lines:
+  left block Pin / Lock / Enable toggles (dim when off, lit when on). Pin keeps the row in a block at the
+  top that does not scroll (pinned rows reorder by drag among themselves, `CineSequence.pins`). Lock
+  stops key / section edits (timeline drags, keying, inspector, paste, delete). Enable off (a ban
+  sign) skips the track in the game and the preview, hides its sections and keys and freezes it
+  (replaces the former mute; Solo was removed). Lock and Enable on a binding reach every track below it.
+  Right block: previous key / key at the playhead / next key; on a camera binding and the Camera Cut
+  row a camera lock button instead (the 3D view looks through that camera, or the cut result; one
+  at a time).
+- Home / End: expand / collapse the selected row and everything under it; Ctrl+Home / Ctrl+End every
+  row. Also at the end of the row context menu.
 - **씬과 같은 이름**: 바인딩 행은 저장된 `binding.name`이 아니라 실제로 연결된 씬 노드의 이름과 그 클래스
   아이콘을 보여 준다 (스포너블, 런타임 바인딩, 못 찾은 노드만 `binding.name`). 씬 독에서 노드 이름을 바꾸거나
   옮기면 바로 반영되고, 바인딩의 lookup 경로도 따라 바뀐다 (`panel.gd`의 `_sync_scene_nodes`, 시퀀스는 변경됨으로
@@ -118,7 +129,7 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
 | 리플 | 리플 모드에서 구간 / 키를 옮기거나 지우면 그 뒤의 모든 것이 같이 밀림 / 당겨짐. 범위: 트랙 / 전체 |
 | 시간 삽입 / 삭제 | 헤드 위치에 N 프레임 삽입, 재생 범위 삭제 (전체 리플, 시퀀스 길이 변경) |
 | 키 시간 스케일 | 선택 키 무리의 양 끝 핸들을 끌어 비율로 늘림 / 줄임 (Ctrl + 드래그: 반대쪽 기준). 숫자 입력 대화상자 |
-| Solo / Lock | Solo: 그 트랙 외 미리보기 뮤트 (게임에는 영향 없음). Lock: 편집 불가, 선택 불가 |
+| Lock / Enable | Lock: keys and sections cannot change (still selectable). Enable off: not played, hidden, not editable. See 4 |
 | 정렬 | 선택 키를 헤드로 모으기, 선택 구간의 시작 / 끝 맞추기 |
 
 ## 6. 키 넣기
@@ -300,7 +311,8 @@ headless 실행도 지원한다: `-s res://addons/cine_sequencer/editor/validate
 | Space | 재생 / 정지 |
 | Left / Right | 한 프레임 앞 / 뒤 |
 | , / . | 이전 / 다음 키 |
-| Home / End | 처음 / 끝 (재생 범위) |
+| Page Up / Page Down | Start / end (playback range) |
+| Home / End | Expand / collapse the selected row and everything under it (Ctrl: every row) |
 | Enter | 선택 트랙에 키 |
 | S | Transform 키 (위치 + 회전 + 스케일) |
 | M | 마커 추가 |

@@ -65,6 +65,9 @@ var _file_dlg: EditorFileDialog
 var _reload_dlg: ConfirmationDialog
 var _lock: ViewportLock
 var _last_lock := ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA
+## Outliner camera lock: the camera binding or the Camera Cut track the 3D view looks through, null
+## when off (one at a time, not saved).
+var _cam_lock: Resource
 var _scene_player: CinePlayer
 var _mtime: Dictionary = {}          # path -> modified time at load / save
 var _eval_xf: Dictionary = {}        # Node3D -> global transform written by the last evaluation
@@ -83,7 +86,7 @@ func _ready() -> void:
 
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	split.split_offset = 260
+	split.split_offset = 360
 	add_child(split)
 
 	var left := VBoxContainer.new()
@@ -175,6 +178,8 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	if _lock.is_piloting():
 		_lock.set_pilot(false)
 	_toolbar.pilot_btn.set_pressed_no_signal(false)
+	if _cam_lock != null:
+		_set_camera_lock(null)
 	preview.close()
 	thumbs.clear()
 	sequence = seq
@@ -213,6 +218,8 @@ func _open_preview() -> void:
 		return
 	preview.open(sequence, root, _scene_player)
 	_lock.lock_camera = preview.lock_camera
+	if _cam_lock != null:
+		_apply_camera_lock()
 	if not preview.player.evaluated.is_connected(_on_evaluated):
 		preview.player.evaluated.connect(_on_evaluated)
 	log_line("Opened %s on %s" % [_seq_title(), root.name])
@@ -589,9 +596,16 @@ func handle_key(e: InputEventKey) -> bool:
 			_jump_key(-1)
 		KEY_PERIOD:
 			_jump_key(1)
-		KEY_HOME:
+		KEY_HOME, KEY_END:
+			# Home opens the selected row and everything under it, End closes it; with Ctrl every row.
+			var open := e.keycode == KEY_HOME
+			if ctrl:
+				expand_all(open)
+			else:
+				expand_selected(open)
+		KEY_PAGEUP:
 			go_start()
-		KEY_END:
+		KEY_PAGEDOWN:
 			go_end()
 		KEY_ENTER, KEY_KP_ENTER:
 			key_selected_track()
@@ -792,8 +806,13 @@ func key_selected_track(row := 0) -> void:
 	var tr := sel.track
 	if tr == null:
 		return
-	if tr.locked:
-		log_line("Track is locked")
+	key_track(tr, row)
+
+
+## Keys a track at the playhead with the current value of its node (the row "key" button, Enter).
+func key_track(tr: CineTrack, row := 0) -> void:
+	if cmd.frozen(tr):
+		log_line("Track is locked or disabled")
 		return
 	var b := cmd.binding_of_track(tr)
 	var node: Node = preview.node_of(b.id) if b != null else null
@@ -1167,19 +1186,22 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_add(_menu, "Move up", func(): cmd.move_binding(b, -1))
 			_menu_add(_menu, "Move down", func(): cmd.move_binding(b, 1))
 			_menu.add_separator()
+			_fill_flag_items(b)
+			_menu.add_separator()
 			_menu_add(_menu, "Delete binding", func(): cmd.remove_binding(b))
 		"track", "channel", "group", "subtrack":
 			var tr: CineTrack = r.track
 			var lane: int = maxi(r.lane, 0)
-			_menu_add(_menu, "Key at the playhead (Enter)", _key_track_at.bind(tr, -1.0, lane), tr.locked)
-			_menu_add(_menu, "Add section at the playhead", func(): add_section_at(tr, time, lane), tr.locked)
+			var frozen: bool = cmd.frozen(tr)
+			_menu_add(_menu, "Key at the playhead (Enter)", _key_track_at.bind(tr, -1.0, lane), frozen)
+			_menu_add(_menu, "Add section at the playhead", func(): add_section_at(tr, time, lane), frozen)
 			if Rows.is_laned(tr):
-				_menu_add(_menu, "Add sub track", func(): cmd.add_lane(tr), tr.locked)
+				_menu_add(_menu, "Add sub track", func(): cmd.add_lane(tr), frozen)
 			if tr is CineCameraCutTrack:
 				_menu_add(_menu, "Refresh thumbnails", func(): thumbs.invalidate(true))
 			if r.kind == "subtrack":
 				_menu_add(_menu, "Delete sub track", func(): cmd.remove_lane(tr, lane),
-						tr.locked or Rows.lane_count(tr) <= 1)
+						frozen or Rows.lane_count(tr) <= 1)
 			if Rows.has_channels(tr):
 				_menu_check(_menu, "Show channels", rows.expanded.has(tr), func():
 					if rows.expanded.has(tr):
@@ -1188,9 +1210,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 						rows.expanded[tr] = true
 					rebuild_rows())
 			_menu.add_separator()
-			_menu_check(_menu, "Mute", tr.muted, func(): cmd.set_props(tr, {"muted": not tr.muted}, "Toggle mute"))
-			_menu_check(_menu, "Solo (preview only)", tr.solo, func(): cmd.set_props(tr, {"solo": not tr.solo}, "Toggle solo"))
-			_menu_check(_menu, "Lock", tr.locked, func(): cmd.set_props(tr, {"locked": not tr.locked}, "Toggle lock"))
+			_fill_flag_items(tr)
 			_menu_check(_menu, "Restore when finished", tr.completion == CineTrack.Completion.RESTORE, func():
 				cmd.set_props(tr, {"completion": CineTrack.Completion.KEEP if tr.completion == CineTrack.Completion.RESTORE else CineTrack.Completion.RESTORE}, "Track completion"))
 			_menu.add_separator()
@@ -1200,7 +1220,144 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_add(_menu, "Move down", func(): cmd.move_track(tr, 1))
 			_menu.add_separator()
 			_menu_add(_menu, "Delete track", func(): cmd.remove_track(tr))
+	# Expand / collapse (Home / End, Ctrl for every row).
+	var obj: Resource = r.binding if r.kind == "binding" else r.track
+	_menu.add_separator()
+	_menu_add(_menu, "Expand (Home)", func(): _open_subtree(obj, true), obj == null)
+	_menu_add(_menu, "Collapse (End)", func(): _open_subtree(obj, false), obj == null)
+	_menu_add(_menu, "Expand all (Ctrl+Home)", func(): expand_all(true))
+	_menu_add(_menu, "Collapse all (Ctrl+End)", func(): expand_all(false))
 	_popup(pos)
+
+
+## Pin / Lock / Enabled check items of a binding or track (the outliner's left toggles).
+func _fill_flag_items(obj: Resource) -> void:
+	var pinned := sequence.pins.has(obj)
+	_menu_check(_menu, "Pin", pinned, func(): cmd.set_pinned(obj, not pinned))
+	_menu_check(_menu, "Lock", obj.locked, func():
+		cmd.set_props(obj, {"locked": not obj.locked}, "Unlock" if obj.locked else "Lock"))
+	_menu_check(_menu, "Enabled", obj.enabled, func():
+		cmd.set_props(obj, {"enabled": not obj.enabled}, "Enable" if not obj.enabled else "Disable"))
+
+
+# --- expand / collapse ------------------------------------------------------------------------------
+
+## Home / End: opens or closes the selected binding or track and everything under it.
+func expand_selected(open: bool) -> void:
+	var r := _selected_row()
+	if r.is_empty():
+		log_line("Select a binding or a track in the outliner first")
+		return
+	_open_subtree(r.binding if r.kind == "binding" else r.track, open)
+
+
+func _open_subtree(obj: Resource, open: bool) -> void:
+	if obj == null:
+		return
+	rows.set_open(obj, open)
+	rebuild_rows()
+
+
+## Ctrl+Home / Ctrl+End: opens or closes every row.
+func expand_all(open: bool) -> void:
+	if sequence == null:
+		return
+	rows.set_all_open(sequence, open)
+	rebuild_rows()
+
+
+# --- row key buttons ------------------------------------------------------------------------------
+
+## The outliner's right block: "prev" / "next" move the playhead to the previous / next key of the
+## row's track (of every track under a binding row), "key" keys it (every track of a binding).
+func row_key_action(i: int, action: String) -> void:
+	var r: Dictionary = rows.rows[i]
+	var tracks: Array = []
+	if r.kind == "binding":
+		_tracks_under(r.binding, tracks)
+	elif r.track != null:
+		tracks.append(r.track)
+	if action == "key":
+		var keyed := 0
+		for tr in tracks:
+			if not cmd.frozen(tr) and not (r.kind == "binding" and cmd.binding_of_track(tr) != r.binding):
+				key_track(tr, maxi(r.lane, 0))
+				keyed += 1
+		if keyed == 0:
+			log_line("Nothing to key on this row")
+		return
+	var dir := -1 if action == "prev" else 1
+	var best := INF if dir > 0 else -INF
+	var parents := Rows.parent_map(sequence)
+	for tr in tracks:
+		if not tr.enabled or Rows.chain_of(tr, parents).any(func(b): return not b.enabled):
+			continue
+		for t in Rows.key_times(tr):
+			if dir > 0 and t > time + 1e-4 and t < best:
+				best = t
+			elif dir < 0 and t < time - 1e-4 and t > best:
+				best = t
+	if is_inf(best):
+		log_line("No %s key" % ("previous" if dir < 0 else "next"))
+		return
+	scrub(best)
+
+
+## Tracks of a binding and of its children.
+static func _tracks_under(b: CineBinding, out: Array) -> void:
+	for t in b.tracks:
+		if t != null:
+			out.append(t)
+	for c in b.children:
+		if c != null:
+			_tracks_under(c, out)
+
+
+# --- camera lock (outliner) -----------------------------------------------------------------------
+
+## True when a binding's node is a camera (a CineCamera or a Camera3D, a spawned CineCamera).
+func is_camera_binding(b: CineBinding) -> bool:
+	var n := node_of_binding(b)
+	if n != null:
+		return ViewportLock.is_pilot_target(n)
+	return b.kind == CineBinding.Kind.SPAWN and b.spawn_class == &"CineCamera"
+
+
+func camera_locked(r: Dictionary) -> bool:
+	return _cam_lock != null and _cam_lock == (r.binding if r.kind == "binding" else r.track)
+
+
+## The camera button of a camera binding or the Camera Cut row: the 3D view looks through that
+## camera (the cut result for the Camera Cut row) at the playhead. One at a time; again: off.
+func toggle_camera_lock(r: Dictionary) -> void:
+	var obj: Resource = r.binding if r.kind == "binding" else r.track
+	_set_camera_lock(null if _cam_lock == obj else obj)
+
+
+func _set_camera_lock(obj: Resource) -> void:
+	_cam_lock = obj
+	_apply_camera_lock()
+	outliner.queue_redraw()
+
+
+func _apply_camera_lock() -> void:
+	if _cam_lock == null:
+		_lock.set_lock(ViewportLock.LockMode.OFF)
+		_lock.lock_camera = preview.lock_camera
+		_toolbar.lock_opt.select(ViewportLock.LockMode.OFF)
+		return
+	var target: Node3D = preview.lock_camera
+	if _cam_lock is CineBinding:
+		target = node_of_binding(_cam_lock) as Node3D
+	if target == null:
+		log_line("Camera lock: the camera is not in the preview")
+		_cam_lock = null
+		_apply_camera_lock()
+		return
+	_lock.lock_camera = target
+	_lock.set_lock(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA)
+	_toolbar.lock_opt.select(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA)
+	log_line("Camera lock: %s" % (target.name if _cam_lock is CineBinding else "Camera Cut"))
 
 
 func open_context_menu(h: Dictionary, pos: Vector2) -> void:
@@ -1224,9 +1381,9 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 		"section", "edge", "ease":
 			var s: CineSection = h.section
 			var tr: CineTrack = rows.rows[h.row].track
-			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, s.row), tr.locked)
+			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, s.row), cmd.frozen(tr))
 			if not tr is CineCameraCutTrack:
-				_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), tr.locked)
+				_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), cmd.frozen(tr))
 			if tr is CineCameraCutTrack:
 				_menu_add(_menu, "Refresh thumbnails", func(): thumbs.invalidate(true))
 				# Off by default: with it on, the top corners of the cut set its blend.
@@ -1236,7 +1393,7 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			if not s.items.is_empty() and tr.handler() != null and not tr.handler().to_clips(tr, s).is_empty():
 				_menu_add(_menu, "Convert keys to clips", func():
 					cmd.convert_to_clips(tr, s)
-					sel.clear(), tr.locked)
+					sel.clear(), cmd.frozen(tr))
 			_menu_check(_menu, "Hold until done", s.hold_until_done, func():
 				cmd.set_props(s, {"hold_until_done": not s.hold_until_done}, "Hold until done"))
 			_menu_add(_menu, "Edit in the inspector", func():
@@ -1271,8 +1428,8 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			var tr: CineTrack = r.get("track")
 			if tr != null:
 				var lane: int = maxi(r.lane, 0)
-				_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, lane), tr.locked)
-				_menu_add(_menu, "Add section here", func(): add_section_at(tr, t, lane), tr.locked)
+				_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, lane), cmd.frozen(tr))
+				_menu_add(_menu, "Add section here", func(): add_section_at(tr, t, lane), cmd.frozen(tr))
 			_menu_add(_menu, "Paste at the playhead (Ctrl+V)", func(): _paste(time), sel.clipboard.is_empty())
 		_:
 			return
@@ -1498,7 +1655,15 @@ func set_pilot(on: bool) -> void:
 func set_lock(mode: int) -> void:
 	if mode != ViewportLock.LockMode.OFF:
 		_last_lock = mode
+	# The toolbar Lock always shows the cut result: the outliner lock follows it (Camera Cut row).
+	_cam_lock = null
+	if sequence != null and mode != ViewportLock.LockMode.OFF:
+		for t in sequence.master_tracks:
+			if t is CineCameraCutTrack:
+				_cam_lock = t
+	_lock.lock_camera = preview.lock_camera
 	_lock.set_lock(mode)
+	outliner.queue_redraw()
 
 
 func toggle_lock() -> void:

@@ -85,24 +85,28 @@ func _sorted() -> Array:
 	return out
 
 
-## What a camera binding sees now (the editor's cut thumbnails), null when it is not a camera.
+## What a camera binding sees now (the editor's cut thumbnails, without noise), null when it is
+## not a camera.
 func camera_state(cam_id: StringName, ctx: CineContext) -> CineCameraState:
-	return _camera_state(cam_id, ctx)
+	return _camera_state(cam_id, ctx, false)
 
 
-func _camera_state(cam_id: StringName, ctx: CineContext) -> CineCameraState:
+## The camera's value, plus its Noise tracks' offset this frame (ctx.camera_noise) when noise.
+func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineCameraState:
 	var node := ctx.target(cam_id)
 	if node == null:
 		return null
+	var s: CineCameraState = null
 	if node.has_method("state"):
-		return node.state()
-	if node is Camera3D:
-		return CineCameraState.from_camera(node)
-	if node is Node3D:
-		var s := CineCameraState.new()
+		s = node.state()
+	elif node is Camera3D:
+		s = CineCameraState.from_camera(node)
+	elif node is Node3D:
+		s = CineCameraState.new()
 		s.transform = node.global_transform if node.is_inside_tree() else node.transform
-		return s
-	return null
+	if s != null and noise and ctx.camera_noise.has(cam_id):
+		s = (ctx.camera_noise[cam_id] as CineShakeOffset).apply(s)
+	return s
 
 
 func validate(section: CineSection, ctx: CineContext) -> Array:
