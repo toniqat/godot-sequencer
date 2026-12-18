@@ -434,11 +434,12 @@ static func _set_flag(set: Dictionary, key: Variant, on: bool) -> void:
 # --- key times ------------------------------------------------------------------------------------
 
 ## Sequence times of the keys of a track (channel keys and item keys inside their section), sorted,
-## without duplicates. channel: only the keys of that channel.
-static func key_times(t: CineTrack, channel := &"") -> Array:
+## without duplicates. channel: only the keys of that channel. lane >= 0: only the sections of that
+## section row (a sub track).
+static func key_times(t: CineTrack, channel := &"", lane := -1) -> Array:
 	var seen := {}
 	for s in t.sections:
-		if s == null:
+		if s == null or (lane >= 0 and s.row != lane):
 			continue
 		var locals: Array = []
 		if channel != &"":

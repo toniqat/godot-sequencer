@@ -13,7 +13,7 @@ editor/
   outliner.gd                  바인딩 > 트랙 > 채널 행 (폴더는 8단계)
   timeline_view.gd             룰러, 재생 헤드, 키 레인, 구간 막대, 마커. _draw 한 장 + 자체 히트 테스트
   rows.gd                      아웃라이너와 타임라인이 같이 쓰는 행 배치
-  node_info.gd                 인스펙터가 보여 주는 속성 이름 / 그룹 (Property 트랙 이름, "Inspector property" 메뉴)
+  node_info.gd                 인스펙터가 보여 주는 속성 이름 / 그룹 (Property 트랙 이름, "Property" 메뉴)
   curve_editor.gd
   selection.gd                 선택 상태 (키, 구간, 마커, 트랙 / 바인딩)와 클립보드
   commands.gd                  모든 편집 명령 (Undo / Redo 는 여기만 통한다)
@@ -87,24 +87,26 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
   stops key / section edits (timeline drags, keying, inspector, paste, delete). Enable off (a ban
   sign) skips the track in the game and the preview, hides its sections and keys and freezes it
   (replaces the former mute; Solo was removed). Lock and Enable on a binding reach every track below it.
-  Right block: previous key / key at the playhead / next key; a track with channel groups (Transform)
-  has them on each channel row instead (Position > X keys X only and steps through X keys), not on
-  the track row; on a camera binding and the Camera Cut
+  Right block: previous key / key at the playhead / next key on every row but Master (a group row:
+  its channels, a channel row: that channel only, a sub track: its section row), dim except on the
+  row under the mouse and on the selected row and the rows below it; on a camera binding and the Camera Cut
   row a camera lock button instead (the 3D view looks through that camera, or the cut result; one
   at a time).
 - Home / End: expand / collapse the selected row and everything under it; Ctrl+Home / Ctrl+End every
   row. Also at the end of the row context menu.
-- **Row menu** (right click, `row_menu.gd`): a panel of flat buttons, not a PopupMenu, so shortcuts
-  sit right aligned in a smaller grey font and Pin / Lock / Enable are one centred row of icons in
-  their own section (a click toggles, the menu stays open). Removed from it: key at the playhead
-  (the row key button / Enter), Refresh thumbnails (right click a cut), Restore when finished and
-  Edit track in the inspector (the inspector of the selected track).
+- **Row menu** (right click): a native PopupMenu (looks like the editor's own menus), an editor icon
+  on every entry, shortcuts as accelerators, Pin / Lock / Enable as check items that keep the menu
+  open. "Add key at the playhead" does what the row's key button does. A channel / group row has no
+  Rename / Move / Delete track, only "Delete" (removes its channels with their keys). Removed from
+  it: Add section at the playhead, Show channels (the arrow), Refresh thumbnails (right click a
+  cut), Restore when finished and Edit track in the inspector (the inspector of the selected track).
+  The timeline's context menu uses the same icons / accelerators.
 - **Channels "+"**: a track with channels (Transform: Position / Rotation / Scale, a Vector3
   property: x / y / z) and each group row (Position: X / Y / Z) have a "+" that lists them, checked
   when present. Unchecking removes the rows and deletes their keys (one undo step), checking adds
   the channel back without keys; removed channels are not keyed (`CineTrack.removed_channels`,
-  editor only). The "+" sits at the far right where the right block is empty (Transform, group
-  rows), beside the key buttons otherwise.
+  editor only). Every "+" (add track / sub track / channels) is a plain "+" without background,
+  just left of the right block.
 - **씬과 같은 이름**: 바인딩 행은 저장된 `binding.name`이 아니라 실제로 연결된 씬 노드의 이름과 그 클래스
   아이콘을 보여 준다. 미리보기의 임시 노드(스포너블, 런타임 바인딩의 stand-in)는 에디터에서 바인딩 이름으로
   붙는다 (런타임은 `<id>` / `<id>_preview`, `panel.gd`의 `_sync_preview_names`): 행 이름을 바꾸면 바인딩과 임시
@@ -115,7 +117,7 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
   (더블 클릭 / 행 메뉴 Rename, Enter 또는 바깥 클릭 = 적용, Escape = 취소).
 - **인스펙터와 같은 이름**: Property 트랙은 인스펙터에 보이는 이름으로 표시한다 (`light_energy` -> "Light > Energy",
   `node_info.gd`). 사용자가 이름을 바꾼 트랙은 그 이름을 유지한다. 트랙 행에는 값 타입 / 트랙 종류 아이콘.
-- **Add track menu**: "Inspector property" on top (the node's animatable properties as class > group > property,
+- **Add track menu**: "Property" on top (the node's animatable properties as class > group > property,
   a script class under its `class_name`; each adds a Property track, except a Node3D's Position / Rotation / Scale,
   which add the whole Transform track or add back the removed channels of that group, and Visible, which adds the
   Visibility track; the last entry "Type a path..." is the raw property list / typed path dialog such as

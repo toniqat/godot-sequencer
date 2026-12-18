@@ -576,8 +576,8 @@ func test_outliner_rows() -> void:
 	var tt := seq.bindings[0].find_track("Transform")
 	var ri: int = host.rows.index_of_track(tt)
 	var btns: Array = ol.row_buttons(ri)
-	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable", "channels"], "Transform: toggles and channels +, its keys are on the channel rows")
-	ok(btns[3].rect.end.x > ol.size.x - Outliner.RIGHT_W * 0.5, "channels + at the far right")
+	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next", "channels"], "Transform: toggles, keys, channels +")
+	ok(btns[6].rect.end.x <= ol.size.x - Outliner.RIGHT_W, "channels + left of the right block")
 	ok(btns[0].rect.end.x <= Outliner.LEFT_W, "toggles in the left block")
 	var pbtns: Array = ol.row_buttons(host.rows.index_of_track(seq.bindings[0].find_track("Property")))
 	eq(pbtns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next", "channels"], "left toggles, right keys, channels + beside them")
@@ -620,7 +620,8 @@ func test_outliner_rows() -> void:
 	eq(host.rows.rows[ri + 2].kind, "channel", "channel rows under the group")
 	eq(Outliner.row_label(host.rows.rows[ri + 2]), "X", "channel label")
 	eq(ol.row_buttons(ri + 2).map(func(b): return b.name), ["prev", "key", "next"], "a channel row has the keys")
-	eq(ol.row_buttons(ri + 1).map(func(b): return b.name), ["channels"], "a group row has the channels +")
+	eq(ol.row_buttons(ri + 1).map(func(b): return b.name), ["prev", "key", "next", "channels"], "a group row has the keys and the channels +")
+	ok(ol.row_buttons(ri + 1)[3].rect.end.x <= ol.size.x - Outliner.RIGHT_W, "group channels + left of the right block")
 	_mouse(ol, garrow.get_center(), true)
 	_mouse(ol, garrow.get_center(), false)
 	eq(host.rows.rows[ri + 2].kind, "group", "group collapsed again")
@@ -806,6 +807,8 @@ func test_key_times() -> void:
 	var tt := seq.bindings[0].find_track("Transform")
 	eq(Rows.key_times(tt), [0.0, 2.0], "transform key times")
 	eq(Rows.key_times(seq.master_tracks[0]), [1.5], "event key time")
+	eq(Rows.key_times(tt, &"", 0), [0.0, 2.0], "keys of section row 0")
+	eq(Rows.key_times(tt, &"", 1), [], "no section on row 1")
 
 
 # --- channel groups, colour tracks, sub tracks, cut blending ------------------------------------
@@ -930,6 +933,7 @@ func test_sub_tracks() -> void:
 	eq(Rows.row_sections(host.rows.rows[ti]).size(), 0, "the header draws no section")
 	eq(Rows.row_sections(host.rows.rows[ti + 1]), [a], "clip on the first sub track")
 	eq(Rows.row_sections(host.rows.rows[ti + 2]), [b], "clip on the second sub track")
+	eq(host.outliner.row_buttons(ti + 1).map(func(x): return x.name), ["prev", "key", "next"], "a sub track row has the keys")
 	# The clip is hit in its own row, and dragged at once (no need to select it first).
 	var rect: Rect2 = tl._section_rect(ti + 2, b)
 	near(rect.position.y, tl.row_top(ti + 2) + 2.0, 1e-6, "drawn in the sub track row")
