@@ -809,7 +809,7 @@ func _draw_rows(pinned: bool, font: Font, small: int, step: float) -> void:
 			continue
 		var top := row_top(ri)
 		var col := C_BINDING if r.kind == "binding" or r.kind == "master" else (C_LANE if ri % 2 == 0 else C_LANE_ALT)
-		if r.track != null and r.track == host.sel.track and r.kind == "track":
+		if r.kind != "binding" and host.sel.row_selected(r):
 			col = col.lightened(0.06)
 		if r.off:
 			col = col.darkened(0.25)

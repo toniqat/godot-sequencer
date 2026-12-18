@@ -27,6 +27,11 @@ const TRACK_ICONS := {"Transform": "Transform3D", "Visibility": "GuiVisibilityVi
 const TYPE_ICONS := {TYPE_BOOL: "bool", TYPE_INT: "int", TYPE_FLOAT: "float", TYPE_STRING: "String",
 		TYPE_STRING_NAME: "StringName", TYPE_VECTOR2: "Vector2", TYPE_VECTOR3: "Vector3",
 		TYPE_VECTOR4: "Vector4", TYPE_COLOR: "Color"}
+## How long a message stays in the toolbar.
+const STATUS_SECONDS := 6.0
+## Project metadata (editor settings, not in the project files) of the recent sequences list.
+const META_SECTION := "cine_sequencer"
+const META_RECENT := "recent_sequences"
 ## Most scene children listed in the "Child node" menu.
 const MAX_CHILD_ITEMS := 200
 
@@ -52,6 +57,8 @@ var inspector_plugin: InspectorKeys
 var _toolbar: Toolbar
 var _vscroll: VScrollBar
 var _add_btn: MenuButton
+var _filter: LineEdit
+var _opening_recent := false
 var _menu: PopupMenu
 var _menu_actions: Dictionary = {}
 var _menu_next_id := 0
@@ -104,8 +111,22 @@ func _ready() -> void:
 	_add_btn.about_to_popup.connect(_fill_add_menu)
 	_add_btn.get_popup().id_pressed.connect(_on_menu_id)
 	head.add_child(_add_btn)
+	_filter = LineEdit.new()
+	_filter.placeholder_text = "Search"
+	_filter.tooltip_text = "Show only the rows whose name holds this text (and the rows above / below them)"
+	_filter.clear_button_enabled = true
+	_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_filter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_filter.text_changed.connect(set_filter)
+	_filter.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE and _filter.text != "":
+			_filter.clear()
+			set_filter("")
+			_filter.accept_event())
+	head.add_child(_filter)
 	outliner = Outliner.new()
 	outliner.host = self
+	rows.label_fn = outliner.label_of
 	outliner.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_child(outliner)
 
@@ -161,12 +182,19 @@ func setup_editor() -> void:
 	inspector_plugin.panel = self
 	plugin.add_inspector_plugin(inspector_plugin)
 	_toolbar.float_btn.visible = plugin.can_float()
+	_filter.right_icon = _theme_icon("Search")
 
 
-func log_line(msg: String) -> void:
+## Prints a message and shows it in the toolbar for a few seconds (status: false prints only).
+func log_line(msg: String, status := true) -> void:
 	print("[Sequencer] ", msg)
-	if _toolbar != null and _toolbar.status != null:
-		_toolbar.status.text = msg
+	if not status or _toolbar == null or _toolbar.status == null:
+		return
+	_toolbar.status.text = msg
+	if is_inside_tree():
+		get_tree().create_timer(STATUS_SECONDS).timeout.connect(func():
+			if is_instance_valid(_toolbar) and _toolbar.status.text == msg:
+				_toolbar.status.text = "")
 
 
 # --- opening -----------------------------------------------------------------------------------------
@@ -191,7 +219,6 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	rows.collapsed.clear()
 	rows.expanded.clear()
 	if seq == null:
-		_toolbar.title.text = "CinePlayer has no sequence"
 		_refresh_view()
 		return
 	seq.migrate()
@@ -205,6 +232,7 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	_apply_range()
 	_open_preview()
 	_refresh_view()
+	_remember_recent()
 	timeline.frame_range(0.0, seq.length)
 	var root := EditorInterface.get_edited_scene_root()
 	if seq.preview_scene != "" and root != null and root.scene_file_path != seq.preview_scene:
@@ -224,7 +252,7 @@ func _open_preview() -> void:
 		_apply_camera_lock()
 	if not preview.player.evaluated.is_connected(_on_evaluated):
 		preview.player.evaluated.connect(_on_evaluated)
-	log_line("Opened %s on %s" % [_seq_title(), root.name])
+	log_line("Opened %s on %s" % [_seq_title(), root.name], false)
 
 
 ## The value captured for a track when the preview started (the timeline tints gradient bars with
@@ -239,6 +267,90 @@ func _seq_title() -> String:
 		return "No sequence"
 	var n := sequence.resource_path.get_file() if sequence.resource_path != "" else "(unsaved sequence)"
 	return n + (" (*)" if cmd.dirty.has(sequence) else "")
+
+
+# --- breadcrumb and recent sequences ---------------------------------------------------------------
+
+## The toolbar's "scene > sequence *" from the edited scene and the open sequence.
+func _update_crumb() -> void:
+	if _toolbar == null or _toolbar.crumb == null:
+		return
+	var root := EditorInterface.get_edited_scene_root() if Engine.is_editor_hint() else null
+	var scene_name := ""
+	if root != null:
+		scene_name = root.scene_file_path.get_file().get_basename() if root.scene_file_path != "" else String(root.name)
+	var seq_name := "No sequence"
+	if sequence != null:
+		var path := sequence.resource_path
+		if path == "" or path.contains("::"):
+			seq_name = "%s (in the scene)" % (_scene_player.name if _scene_player != null else "sequence")
+		else:
+			seq_name = path.get_file().get_basename()
+	elif _scene_player != null:
+		seq_name = "CinePlayer has no sequence"
+	var res_icon := _theme_icon("Resource")
+	_toolbar.set_crumb(scene_name, _theme_icon("PackedScene"), seq_name,
+			res_icon if res_icon != null else _theme_icon("Object"),
+			sequence != null and cmd.dirty.has(sequence))
+	_toolbar.crumb.tooltip_text = "%s\n%s\nClick: sequences opened recently in this project" % [
+			root.scene_file_path if root != null else "(no scene)",
+			sequence.resource_path if sequence != null else "(no sequence)"]
+
+
+static func _is_file_sequence(seq: CineSequence) -> bool:
+	return seq != null and seq.resource_path != "" and not seq.resource_path.contains("::")
+
+
+func _recent() -> Array:
+	return EditorInterface.get_editor_settings().get_project_metadata(META_SECTION, META_RECENT, [])
+
+
+## Puts the open sequence (a .tres of its own) first in the recent list, with the edited scene.
+func _remember_recent() -> void:
+	if not Engine.is_editor_hint() or not _is_file_sequence(sequence):
+		return
+	var root := EditorInterface.get_edited_scene_root()
+	var scene := root.scene_file_path if root != null else ""
+	var list := Toolbar.push_recent(_recent(), sequence.resource_path, scene, FileAccess.file_exists)
+	EditorInterface.get_editor_settings().set_project_metadata(META_SECTION, META_RECENT, list)
+
+
+## The breadcrumb's menu: the recent sequences of this project (the open one checked).
+func show_recent(btn: Control) -> void:
+	_menu_reset(_menu)
+	var icon := _theme_icon("Resource")
+	var list := _recent().filter(func(e): return e is Dictionary and FileAccess.file_exists(str(e.get("path", ""))))
+	if list.is_empty():
+		_menu_add(_menu, "No sequence opened yet", func(): pass, true)
+	for e in list:
+		var path := str(e.path)
+		var scene := str(e.get("scene", ""))
+		var text := path.get_file().get_basename()
+		if scene != "":
+			text += "   (%s)" % scene.get_file().get_basename()
+		var current := sequence != null and sequence.resource_path == path
+		_menu_add(_menu, text, func(): open_recent(path, scene), current, icon)
+		_menu.set_item_tooltip(_menu.item_count - 1, path + ("\nScene: " + scene if scene != "" else ""))
+	_popup(btn.get_screen_position() + Vector2(0, btn.size.y))
+
+
+## Opens a recent sequence, first opening the scene it was last edited in (when it still exists
+## and another scene is edited).
+func open_recent(path: String, scene: String) -> void:
+	if not FileAccess.file_exists(path):
+		log_line("%s is gone" % path)
+		return
+	var root := EditorInterface.get_edited_scene_root()
+	if scene != "" and FileAccess.file_exists(scene) and (root == null or root.scene_file_path != scene):
+		# The scene switch must not record the sequence open now with the new scene.
+		_opening_recent = true
+		EditorInterface.open_scene_from_path(scene)
+		_opening_recent = false
+	var seq := load(path) as CineSequence
+	if seq == null:
+		log_line("%s is not a sequence" % path)
+		return
+	open_sequence(seq, null)
 
 
 func shutdown() -> void:
@@ -261,12 +373,15 @@ func shutdown() -> void:
 
 
 func _on_scene_changed(_root: Node) -> void:
-	if sequence == null:
+	if sequence == null or _opening_recent:
+		_update_crumb()
 		return
 	_scene_player = null
 	preview.close()
 	thumbs.clear()
 	_open_preview()
+	_remember_recent()
+	_update_crumb()
 	thumbs.invalidate()
 	timeline.queue_redraw()
 
@@ -300,6 +415,12 @@ func edited_live() -> void:
 	_refresh_proxy_values()
 
 
+## The outliner's search box: rows are filtered by name (rows.gd filter). The selection stays.
+func set_filter(text: String) -> void:
+	rows.filter = text
+	rebuild_rows()
+
+
 func rebuild_rows() -> void:
 	rows.build(sequence)
 	_update_scroll()
@@ -311,7 +432,7 @@ func _refresh_view() -> void:
 	_apply_range()
 	rows.build(sequence)
 	_update_scroll()
-	_toolbar.title.text = _seq_title()
+	_update_crumb()
 	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
 	outliner.clear_labels()
 	timeline.queue_redraw()
@@ -529,6 +650,7 @@ func _refresh_proxy_values() -> void:
 func row_clicked(i: int) -> void:
 	var r: Dictionary = rows.rows[i]
 	sel.track = r.track
+	sel.sub = Rows.sub_key(r)
 	sel.binding = r.binding
 	if r.kind == "binding":
 		sel.track = null
@@ -1322,9 +1444,13 @@ func expand_all(open: bool) -> void:
 # --- row key buttons ------------------------------------------------------------------------------
 
 ## The outliner's right block: "prev" / "next" move the playhead to the previous / next key of the
-## row's track (of every track under a binding row), "key" keys it (every track of a binding).
+## row's track (of every track under a binding row, of one channel on a channel row), "key" keys it
+## (every track of a binding, one channel on a channel row).
 func row_key_action(i: int, action: String) -> void:
 	var r: Dictionary = rows.rows[i]
+	if r.kind == "channel":
+		_channel_key_action(r, action)
+		return
 	var tracks: Array = []
 	if r.kind == "binding":
 		_tracks_under(r.binding, tracks)
@@ -1354,6 +1480,71 @@ func row_key_action(i: int, action: String) -> void:
 		log_line("No %s key" % ("previous" if dir < 0 else "next"))
 		return
 	scrub(best)
+
+
+func _channel_key_action(r: Dictionary, action: String) -> void:
+	var tr: CineTrack = r.track
+	if action == "key":
+		if cmd.frozen(tr):
+			log_line("Track is locked or disabled")
+			return
+		var v: Variant = channel_value_now(tr, r.channel)
+		if v == null:
+			log_line("No value to key for %s" % r.channel)
+			return
+		cmd.key_values(tr, time, {r.channel: v})
+		return
+	var dir := -1 if action == "prev" else 1
+	var best := INF if dir > 0 else -INF
+	for t in Rows.key_times(tr, r.channel):
+		if dir > 0 and t > time + 1e-4 and t < best:
+			best = t
+		elif dir < 0 and t < time - 1e-4 and t > best:
+			best = t
+	if is_inf(best):
+		log_line("No %s key" % ("previous" if dir < 0 else "next"))
+		return
+	scrub(best)
+
+
+## The current value of one channel of a track, from its node (a Transform channel relative to the
+## origin, rotation kept continuous with the curve), else the channel's default. null: no node.
+func channel_value_now(tr: CineTrack, channel: StringName) -> Variant:
+	var b := cmd.binding_of_track(tr)
+	var node: Node = preview.node_of(b.id) if b != null else null
+	if tr is CineTransformTrack:
+		if not node is Node3D:
+			return null
+		var xf := _local_xf(node, tr)
+		var axis := ["x", "y", "z"].find(String(channel).get_extension())
+		if axis < 0:
+			return null
+		if String(channel).begins_with("loc"):
+			return xf.origin[axis]
+		if String(channel).begins_with("scale"):
+			return xf.basis.get_scale()[axis]
+		var v: float = CineTransformTrack.euler_deg(xf)[axis]
+		for sec in tr.sections:
+			if sec != null and sec.channels.has(channel) and time >= sec.start - 1e-6 and time <= sec.end + 1e-6:
+				var c: CineChannel = sec.channels[channel]
+				if c.key_count() > 0:
+					v += 360.0 * round((c.sample(sec.local_time(time)) - v) / 360.0)
+				break
+		return v
+	if tr is CinePropertyTrack:
+		if node == null:
+			return null
+		var target := _target_of(b)
+		if target == null:
+			target = node
+		var val: Variant = target.get_indexed(NodePath(String(tr.property)))
+		if val == null:
+			return null
+		return Commands.components(val, tr.value_type).get(channel)
+	for c in tr.channels():
+		if StringName(c.name) == channel:
+			return c.get("default", 0.0)
+	return 0.0
 
 
 ## Tracks of a binding and of its children.
@@ -1827,7 +2018,7 @@ func save_sequences() -> void:
 			_mtime[seq.resource_path] = FileAccess.get_modified_time(seq.resource_path)
 			cmd.dirty.erase(seq)
 		log_line("Saved %s (%s)" % [seq.resource_path, error_string(err)])
-	_toolbar.title.text = _seq_title()
+	_update_crumb()
 
 
 func unsaved_status() -> String:

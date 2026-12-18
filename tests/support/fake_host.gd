@@ -58,6 +58,13 @@ func section_double_clicked(_s: CineSection) -> void:
 
 func row_clicked(i: int) -> void:
 	log.append("row %d" % i)
+	var r: Dictionary = rows.rows[i]
+	sel.track = r.track
+	sel.sub = Rows.sub_key(r)
+	sel.binding = r.binding
+
+func row_key_action(i: int, action: String) -> void:
+	log.append("%s %d" % [action, i])
 
 func open_row_menu(i: int, _pos: Vector2) -> void:
 	log.append("row menu %d" % i)

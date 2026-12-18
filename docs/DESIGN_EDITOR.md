@@ -59,6 +59,13 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
 
 버튼은 에디터 뷰포트 상단 바처럼 플랫 아이콘 버튼이다 (`FlatButton`, 에디터 테마 `EditorIcons` 아이콘, 이름과
 단축키는 툴팁). 테마에 아이콘이 없으면(에디터 밖) 글자로 표시한다. 테마가 바뀌면 아이콘을 다시 읽는다.
+버튼은 정사각형이고 위아래 여백을 두고 가운데 놓인다: 바 높이는 가장 높은 컨트롤이 정한 그대로 두고, 시간 입력칸과
+Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`toolbar.gd`의 `_fit_height`).
+
+오른쪽 끝은 브레드크럼 `<씬 아이콘> 씬 > <리소스 아이콘> 시퀀스 *` (`*` = 저장 안 됨). 누르면 이 프로젝트에서 최근
+연 시퀀스(.tres) 목록이 뜨고, 고르면 그 시퀀스를 마지막으로 편집한 씬을 연 다음 시퀀스를 연다. 목록은 에디터의
+프로젝트 메타데이터(`cine_sequencer` / `recent_sequences`, `[{path, scene}]`, 최대 12개)에 있어 프로젝트 파일에는
+남지 않는다. 상태 메시지는 그 왼쪽에 몇 초 동안 보인다 (시퀀스를 열었다는 메시지는 Output 에만).
 
 ## 4. 아웃라이너
 
@@ -66,13 +73,19 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
   오버라이드 전용, 미리보기 대역 지정) / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
 - 트랙 추가 메뉴는 `CineRegistry` 기반이라 프로젝트 트랙이 자동으로 뜬다. `binding_filter`로 대상에 맞는 것만.
 - 이름 변경, 순서 드래그, 색 라벨.
+- **검색**: "+ Add" 오른쪽 검색창이 행을 이름으로 거른다 (`rows.gd`의 `filter`, 대소문자 무시). 일치한 행, 그 위의
+  행들(필터가 있는 동안만 펼침, 사용자의 펼침 상태는 그대로), 일치한 행 아래의 행들을 남긴다. 필터 중에 접은 행은
+  검색어가 바뀔 때까지 접힌 채로 둔다. 선택은 행이 아니라 객체에 붙어 있어 필터를 지워도 남는다. Escape 로 지운다.
+- **행 선택**: 채널 그룹 / 채널 / 하위 트랙 행도 클릭하면 그 행이 선택된다 (`selection.gd`의 `sub`).
 - Row buttons (binding and track rows), in two blocks set apart by vertical lines:
   left block Pin / Lock / Enable toggles (dim when off, lit when on). Pin keeps the row in a block at the
   top that does not scroll (pinned rows reorder by drag among themselves, `CineSequence.pins`). Lock
   stops key / section edits (timeline drags, keying, inspector, paste, delete). Enable off (a ban
   sign) skips the track in the game and the preview, hides its sections and keys and freezes it
   (replaces the former mute; Solo was removed). Lock and Enable on a binding reach every track below it.
-  Right block: previous key / key at the playhead / next key; on a camera binding and the Camera Cut
+  Right block: previous key / key at the playhead / next key; a track with channel groups (Transform)
+  has them on each channel row instead (Position > X keys X only and steps through X keys), not on
+  the track row; on a camera binding and the Camera Cut
   row a camera lock button instead (the 3D view looks through that camera, or the cut result; one
   at a time).
 - Home / End: expand / collapse the selected row and everything under it; Ctrl+Home / Ctrl+End every

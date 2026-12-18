@@ -62,12 +62,12 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways) |
-| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
-| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows), pinned block at the top, "+" add track / sub track, drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
+| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only), status messages (cleared after a few seconds), breadcrumb "scene > sequence *" at the right end (a click lists the recent sequences, `push_recent`). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height) |
+| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows; a Transform track has them on its channel rows, one channel each), pinned block at the top, "+" add track / sub track, drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label): Property track names and the "Inspector property" menu |
 | `timeline_view.gd` | Ruler (negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased Ctrl + wheel zoom / pan |
-| `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a subtree or of everything; key times of a track. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
-| `selection.gd` | Selected keys, sections, markers, the focused track / binding, key clipboard |
+| `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); key times of a track or of one channel. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
+| `selection.gd` | Selected keys, sections, markers, the focused row (a binding, a track or one of its sub rows: `sub`, `row_selected`), key clipboard |
 | `commands.gd` | Every edit, with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
@@ -136,7 +136,13 @@ back before every save and before running the game, and re-applied after. Spawne
 stand-ins appear in the Scene dock under `_CinePreview` while the preview runs (select them there,
 in the 3D view or from an outliner row); they are not saved with the scene either.
 
-- **Outliner** (left): "+ Add" makes bindings from the nodes selected in the Scene dock, spawnables
+- **Toolbar**: icon buttons (hover for the name). At the right end the breadcrumb shows the edited
+  scene and the open sequence (`demo > intro *`, `*` = unsaved); a click lists the sequences opened
+  recently in this project (kept in the editor's project metadata, not in the project files) and
+  opens the one picked, with the scene it was last edited in.
+- **Outliner** (left): the search box next to "+ Add" filters the rows by name (the rows above a
+  match stay, opened while the filter is on; a matching binding keeps its tracks; the selection
+  stays when the filter is cleared, Escape clears it). "+ Add" makes bindings from the nodes selected in the Scene dock, spawnables
   from a scene file, empty bindings (bound at runtime, previewed with a stand-in), a camera at the
   editor view (with its cut), master tracks and markers. "+" on a binding row adds a track: the menu
   lists the registered track types (project tracks included, filtered by their `binding_filter`),
@@ -149,7 +155,8 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   at the top while the rest scrolls (drag them to reorder the pinned block). Lock keeps keys and
   sections as they are. Enable off skips the track in the game and the preview and hides its keys.
   Lock and Enable on a binding reach every track below it. Right: previous key, key at the
-  playhead, next key (on a binding: every track under it); on a camera binding and on the Camera
+  playhead, next key (on a binding: every track under it; a Transform track has them on its
+  channel rows instead, Position > X keys and steps through X only); on a camera binding and on the Camera
   Cut row a camera button instead: the 3D view looks through that camera (the Camera Cut row: the
   cut result), one at a time, click again to stop. Home / End expand / collapse the selected row
   and everything under it, Ctrl+Home / Ctrl+End every row (also in the row menu). A tall row (Camera Cut, a track with several
@@ -379,7 +386,7 @@ panel opens. Messages go to the toolbar status and the Output dock. The spike to
 toolbar menu "Stage 0" (the bug icon at the end), Pilot (the camera icon) and Lock (the drop down
 next to it) are in the toolbar. Hover a toolbar icon for its name.
 
-1. **Panel**: the panel opens on the sequence and the title shows `standard.tres`. Drag the slider:
+1. **Panel**: the panel opens on the sequence and the breadcrumb shows `demo > standard`. Drag the slider:
    the boxes move and the light changes. Selecting the `CinePlayer` node in the scene also opens it.
 2. **Save safety**: scrub to 4 s, press Ctrl+S. `git diff tests/scenes/demo.tscn` shows no change, and
    the boxes stay where the preview put them.

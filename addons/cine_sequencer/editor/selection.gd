@@ -9,12 +9,20 @@ extends RefCounted
 
 signal changed
 
+const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
+
 var keys: Array = []
 var sections: Array = []          # CineSection
 var markers: Array = []           # CineMarker
-## Last clicked row target: a CineTrack, a CineBinding or null.
-var track: CineTrack
+## Last clicked row target: a CineTrack, a CineBinding or null. Setting track clears sub.
+var track: CineTrack:
+	set(v):
+		track = v
+		sub = ""
 var binding: CineBinding
+## The sub row of `track` that was clicked (Rows.sub_key: a channel group, a channel, a sub track),
+## "" for the track row itself.
+var sub := ""
 ## Copied keys: [{track, channel, item, dt (seconds after the first copied key), data}]
 var clipboard: Array = []
 
@@ -86,6 +94,17 @@ func clear(emit := true) -> void:
 	markers.clear()
 	if emit:
 		changed.emit()
+
+
+## True when row r (a rows.gd row) is the focused row: the track row, one of its sub rows (by
+## sub), or a binding row while no track is focused.
+func row_selected(r: Dictionary) -> bool:
+	match r.kind:
+		"binding":
+			return r.binding == binding and track == null
+		"track", "group", "channel", "subtrack":
+			return r.track == track and track != null and Rows.sub_key(r) == sub
+	return false
 
 
 func is_empty() -> bool:

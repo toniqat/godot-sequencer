@@ -22,6 +22,10 @@ extends RefCounted
 ##
 ## Pinned rows come first (y from 0 to pinned_h) and do not scroll; the other rows start at
 ## pinned_h and scroll under them. screen_y() / row_at_screen() convert with the scroll offset.
+##
+## filter: the outliner's search text. When set, only rows whose text (label_fn(row), the stored
+## binding name) holds it are kept, with the rows above them (opened for the time of the filter,
+## the user's expand state is not touched) and every row below them. Empty: every row.
 
 const BINDING_H := 36.0
 const LANE_H := 34.0
@@ -38,9 +42,161 @@ var pinned_h := 0.0
 ## expanded, the channels of a track and channel groups (keyed by group_key) collapsed.
 var collapsed: Dictionary = {}
 var expanded: Dictionary = {}
+## Search text of the outliner ("" = no filter), case is ignored.
+var filter := ""
+## Text of a row for the filter: (row) -> String. Unset: row_text().
+var label_fn: Callable
+## While filtering: rows (row_key) opened because a match is below them.
+var _force_open: Dictionary = {}
+## While filtering: rows the user closed (not opened again until the filter text changes).
+var _filter_closed: Dictionary = {}
+var _filter_of_closed := ""
+var _all_open := false
 
 
 func build(seq: CineSequence) -> void:
+	_force_open.clear()
+	var f := filter.strip_edges().to_lower()
+	if f != _filter_of_closed:
+		_filter_closed.clear()
+		_filter_of_closed = f
+	if f == "" or seq == null:
+		_build(seq)
+		return
+	# Pass 1, every row open: which rows match, which are above / below a match.
+	_all_open = true
+	_build(seq)
+	_all_open = false
+	var keep := {}
+	var stack: Array = []   # rows above the current one, by depth (one pass per block)
+	var under := -1         # depth of the match the current rows are below, -1 for none
+	var was_pinned := true
+	for r in rows:
+		if r.pinned != was_pinned:
+			stack.clear()
+			under = -1
+			was_pinned = r.pinned
+		while not stack.is_empty() and int(stack.back().depth) >= int(r.depth):
+			stack.pop_back()
+		if under >= 0 and int(r.depth) <= under:
+			under = -1
+		var key: Variant = row_key(r)
+		if under >= 0:
+			keep[key] = true
+		elif _matches(r, f):
+			keep[key] = true
+			under = int(r.depth)
+			for a in stack:
+				keep[row_key(a)] = true
+				if not _filter_closed.has(row_key(a)):
+					_force_open[row_key(a)] = true
+		stack.append(r)
+	# Pass 2: the user's expand state, matches opened up to, the rest left out.
+	_build(seq)
+	var out: Array = []
+	height = 0.0
+	pinned_h = 0.0
+	for r in rows:
+		if not keep.has(row_key(r)):
+			continue
+		r.y = height
+		height += r.h
+		if r.pinned:
+			pinned_h = height
+		out.append(r)
+	rows = out
+
+
+func _matches(r: Dictionary, f: String) -> bool:
+	var text: String = label_fn.call(r) if label_fn.is_valid() else row_text(r)
+	if text.to_lower().contains(f):
+		return true
+	return r.kind == "binding" and r.binding.name.to_lower().contains(f)
+
+
+## Text of a row from the sequence alone (the outliner shows scene node names instead).
+static func row_text(r: Dictionary) -> String:
+	match r.kind:
+		"master":
+			return "Master"
+		"binding":
+			return r.binding.name if r.binding.name != "" else String(r.binding.id)
+		"track":
+			if r.track.display_name != "":
+				return r.track.display_name
+			return String(r.track.property) if r.track is CinePropertyTrack else r.track.type_name()
+		"channel":
+			return r.label if r.label != "" else String(r.channel)
+	return r.label
+
+
+## A key that names a row across rebuilds: the binding / track itself, else a string.
+static func row_key(r: Dictionary) -> Variant:
+	match r.kind:
+		"binding":
+			return r.binding
+		"track":
+			return r.track
+		"master":
+			return &"__master"
+	return "%d|%s" % [r.track.get_instance_id(), sub_key(r)]
+
+
+## Which sub row of its track a row is: "" for the track row, "g:<group>", "c:<channel>",
+## "l:<lane>" for a channel group, a channel, a sub track.
+static func sub_key(r: Dictionary) -> String:
+	match r.kind:
+		"group":
+			return "g:" + str(r.group)
+		"channel":
+			return "c:" + String(r.channel)
+		"subtrack":
+			return "l:%d" % r.lane
+	return ""
+
+
+## True when the row's children are shown (its expand arrow points down).
+func row_open(r: Dictionary) -> bool:
+	if _all_open or _force_open.has(row_key(r)):
+		return true
+	match r.kind:
+		"binding":
+			return not collapsed.has(r.binding)
+		"master":
+			return not collapsed.has(&"__master")
+		"track":
+			if is_laned(r.track):
+				return not collapsed.has(r.track)
+			return expanded.has(r.track)
+		"group":
+			return expanded.has(group_key(r.track, r.group))
+	return false
+
+
+## Opens or closes one row (its expand arrow). A row opened by the filter closes.
+func toggle_row(r: Dictionary) -> void:
+	var open := not row_open(r)
+	var key: Variant = row_key(r)
+	if _force_open.has(key):
+		_force_open.erase(key)
+		_filter_closed[key] = true
+	elif open:
+		_filter_closed.erase(key)
+	match r.kind:
+		"binding":
+			_set_flag(collapsed, r.binding, not open)
+		"master":
+			_set_flag(collapsed, &"__master", not open)
+		"track":
+			if is_laned(r.track):
+				_set_flag(collapsed, r.track, not open)
+			else:
+				_set_flag(expanded, r.track, open)
+		"group":
+			_set_flag(expanded, group_key(r.track, r.group), open)
+
+
+func _build(seq: CineSequence) -> void:
 	rows.clear()
 	height = 0.0
 	pinned_h = 0.0
@@ -77,7 +233,7 @@ func build(seq: CineSequence) -> void:
 			others.append(t)
 	if not others.is_empty():
 		_add({"kind": "master", "depth": 0, "h": HEADER_H, "lanes": 0})
-		if not collapsed.has(&"__master"):
+		if _open(&"__master", not collapsed.has(&"__master")):
 			for t in others:
 				_add_track(null, t, 1, false, false)
 	for b in seq.bindings:
@@ -101,7 +257,7 @@ func _add_binding(b: CineBinding, depth: int, off: bool, frozen: bool, pins: Arr
 	frozen = frozen or off or b.locked
 	_add({"kind": "binding", "binding": b, "depth": depth, "h": BINDING_H, "lanes": 0, "off": off,
 			"frozen": frozen})
-	if collapsed.has(b):
+	if not _open(b, not collapsed.has(b)):
 		return
 	for t in b.tracks:
 		if t != null and (_pinned or not pins.has(t)):
@@ -115,14 +271,14 @@ func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: boo
 	frozen = frozen or off or t.locked
 	var f := {"off": off, "frozen": frozen}
 	var lanes := lane_count(t)
-	if is_laned(t) and not collapsed.has(t):
+	if is_laned(t) and _open(t, not collapsed.has(t)):
 		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": LANE_H, "lanes": 0, "laned": true}))
 		for i in lanes:
 			_add(_with(f, {"kind": "subtrack", "binding": b, "track": t, "depth": depth + 1, "h": LANE_H, "lanes": 1,
 					"lane": i, "label": "Track %d" % (i + 1)}))
 		return
 	_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": LANE_H * lanes, "lanes": lanes}))
-	if not expanded.has(t):
+	if not _open(t, expanded.has(t)):
 		return
 	var entries := channel_entries(t)
 	var i := 0
@@ -139,10 +295,15 @@ func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: boo
 			i += 1
 		_add(_with(f, {"kind": "group", "binding": b, "track": t, "depth": depth + 1, "h": CHANNEL_H, "lanes": 1,
 				"group": e.group, "label": e.group, "channels": members.map(func(m): return m.name)}))
-		if expanded.has(group_key(t, e.group)):
+		if _open("%d|g:%s" % [t.get_instance_id(), e.group], expanded.has(group_key(t, e.group))):
 			for m in members:
 				_add(_with(f, {"kind": "channel", "binding": b, "track": t, "channel": m.name, "depth": depth + 2,
 						"h": CHANNEL_H, "lanes": 1, "group": e.group, "label": m.label}))
+
+
+## The user's state of a row (state), opened while filtering (row_key key).
+func _open(key: Variant, state: bool) -> bool:
+	return state or _all_open or _force_open.has(key)
 
 
 static func _with(flags: Dictionary, r: Dictionary) -> Dictionary:
@@ -273,17 +434,21 @@ static func _set_flag(set: Dictionary, key: Variant, on: bool) -> void:
 # --- key times ------------------------------------------------------------------------------------
 
 ## Sequence times of the keys of a track (channel keys and item keys inside their section), sorted,
-## without duplicates.
-static func key_times(t: CineTrack) -> Array:
+## without duplicates. channel: only the keys of that channel.
+static func key_times(t: CineTrack, channel := &"") -> Array:
 	var seen := {}
 	for s in t.sections:
 		if s == null:
 			continue
 		var locals: Array = []
-		for c in s.channels.values():
-			locals.append_array(Array(c.times))
-		for it in s.items:
-			locals.append(float(it.get("t", 0.0)))
+		if channel != &"":
+			if s.channels.has(channel):
+				locals.append_array(Array(s.channels[channel].times))
+		else:
+			for c in s.channels.values():
+				locals.append_array(Array(c.times))
+			for it in s.items:
+				locals.append(float(it.get("t", 0.0)))
 		for lt in locals:
 			var st := s.start + (float(lt) - s.clip_in) / (s.rate if absf(s.rate) > 1e-9 else 1.0)
 			if st >= s.start - 1e-4 and st <= s.end + 1e-4:
@@ -361,6 +526,12 @@ static func channel_entries(t: CineTrack) -> Array:
 ## Channel names of a track: the declared ones, then any other found in its sections.
 static func channel_names(t: CineTrack) -> Array:
 	return channel_entries(t).map(func(e): return e.name)
+
+
+## True when the track's channels are in groups (Transform > Position > X): its key buttons are
+## on the channel rows, not on the track row.
+static func has_groups(t: CineTrack) -> bool:
+	return channel_entries(t).any(func(e): return e.group != "")
 
 
 ## True when the track has numeric keys that a channel sub row can show.

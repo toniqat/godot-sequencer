@@ -15,6 +15,8 @@ extends Control
 ##   switches the track off (a ban sign when off). Lock and enable reach every track below a binding.
 ## - right: previous key, key at the playhead, next key; on a camera binding and the Camera Cut
 ##   row a camera button instead (camera lock: the 3D view looks through it, one at a time).
+##   A track with channel groups (Transform) has them on its channel rows (Position > X keys X
+##   only), not on the track row. Every channel row has them.
 ##
 ## host: the panel (sequence, rows, sel, cmd, timeline, row_clicked(i), open_row_menu(i, pos),
 ## open_add_track_menu(binding, pos), rename_row(i), handle_key(event) -> bool, scroll_changed()).
@@ -107,6 +109,12 @@ func row_buttons(i: int) -> Array:
 	var out: Array = []
 	var y := rect.position.y + (rect.size.y - 16.0) * 0.5
 	var obj := row_object(r)
+	if r.kind == "channel":
+		var cx := size.x - RIGHT_W + 3.0
+		for n in ["prev", "key", "next"]:
+			var can: bool = not r.off if n != "key" else not r.frozen
+			out.append({"name": n, "rect": Rect2(cx, y, ICON_W - 2, 16), "on": false, "enabled": can})
+			cx += ICON_W
 	if obj != null:
 		var x := 3.0
 		for b in [["pin", host.sequence.pins.has(obj)], ["lock", obj.locked], ["enable", not obj.enabled]]:
@@ -117,7 +125,7 @@ func row_buttons(i: int) -> Array:
 			var locked: bool = host.camera_locked(r) if host.has_method("camera_locked") else false
 			out.append({"name": "camera", "rect": Rect2(x + ICON_W, y, ICON_W - 2, 16), "on": locked,
 					"enabled": not r.off})
-		else:
+		elif not (r.kind == "track" and Rows.has_groups(r.track)):
 			for n in ["prev", "key", "next"]:
 				var can: bool = not r.off if n != "key" else not r.frozen
 				out.append({"name": n, "rect": Rect2(x, y, ICON_W - 2, 16), "on": false, "enabled": can})
@@ -149,18 +157,7 @@ func _has_arrow(r: Dictionary) -> bool:
 
 
 func _expanded(r: Dictionary) -> bool:
-	match r.kind:
-		"binding":
-			return not host.rows.collapsed.has(r.binding)
-		"master":
-			return not host.rows.collapsed.has(&"__master")
-		"track":
-			if Rows.is_laned(r.track):
-				return not host.rows.collapsed.has(r.track)
-			return host.rows.expanded.has(r.track)
-		"group":
-			return host.rows.expanded.has(Rows.group_key(r.track, r.group))
-	return false
+	return host.rows.row_open(r)
 
 
 ## Text of a row: the node's name for a binding that resolved to one (a scene node, or a preview
@@ -362,32 +359,8 @@ func _button(i: int, b: Dictionary, e: InputEventMouseButton) -> void:
 
 
 func _toggle_expand(r: Dictionary) -> void:
-	match r.kind:
-		"binding":
-			if host.rows.collapsed.has(r.binding):
-				host.rows.collapsed.erase(r.binding)
-			else:
-				host.rows.collapsed[r.binding] = true
-		"master":
-			if host.rows.collapsed.has(&"__master"):
-				host.rows.collapsed.erase(&"__master")
-			else:
-				host.rows.collapsed[&"__master"] = true
-		"track":
-			if Rows.is_laned(r.track):
-				_flip(host.rows.collapsed, r.track)
-			else:
-				_flip(host.rows.expanded, r.track)
-		"group":
-			_flip(host.rows.expanded, Rows.group_key(r.track, r.group))
+	host.rows.toggle_row(r)
 	host.rebuild_rows()
-
-
-static func _flip(set: Dictionary, key: Variant) -> void:
-	if set.has(key):
-		set.erase(key)
-	else:
-		set[key] = true
 
 
 func _draw() -> void:
@@ -423,9 +396,7 @@ func _draw_rows(pinned: bool) -> void:
 			continue
 		var bg := C_BINDING if r.kind == "binding" or r.kind == "master" else C_ROW
 		draw_rect(rect, bg)
-		var selected: bool = (r.kind == "track" and r.track == host.sel.track) \
-				or (r.kind == "binding" and r.binding == host.sel.binding and host.sel.track == null)
-		if selected:
+		if host.sel.row_selected(r):
 			draw_rect(rect, C_SELECTED)
 		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), Color(0, 0, 0, 0.3))
 		var line_h := rect.size.y

@@ -576,17 +576,23 @@ func test_outliner_rows() -> void:
 	var tt := seq.bindings[0].find_track("Transform")
 	var ri: int = host.rows.index_of_track(tt)
 	var btns: Array = ol.row_buttons(ri)
-	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next"], "left toggles, right keys")
+	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable"], "Transform: toggles, its keys are on the channel rows")
 	ok(btns[0].rect.end.x <= Outliner.LEFT_W, "toggles in the left block")
-	ok(btns[3].rect.position.x >= ol.size.x - Outliner.RIGHT_W, "keys in the right block")
+	var pbtns: Array = ol.row_buttons(host.rows.index_of_track(seq.bindings[0].find_track("Property")))
+	eq(pbtns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next"], "left toggles, right keys")
+	ok(pbtns[3].rect.position.x >= ol.size.x - Outliner.RIGHT_W, "keys in the right block")
+	var pri: int = host.rows.index_of_track(seq.bindings[0].find_track("Property"))
 	var en: Dictionary = btns.filter(func(b): return b.name == "enable")[0]
 	ok(not en.on, "enabled: the toggle is not lit")
 	_mouse(ol, en.rect.get_center(), true)
 	_mouse(ol, en.rect.get_center(), false)
 	ok(not tt.enabled, "disabled from the outliner")
 	ok(host.rows.rows[ri].off and host.rows.rows[ri].frozen, "row off and frozen")
-	var key_btn: Dictionary = ol.row_buttons(ri).filter(func(b): return b.name == "key")[0]
+	seq.bindings[0].find_track("Property").enabled = false
+	host.rebuild_rows()
+	var key_btn: Dictionary = ol.row_buttons(pri).filter(func(b): return b.name == "key")[0]
 	ok(not key_btn.enabled, "no key button on a disabled track")
+	seq.bindings[0].find_track("Property").enabled = true
 	ur.undo()
 	ok(tt.enabled, "undo disable")
 	var lk: Dictionary = ol.row_buttons(ri).filter(func(b): return b.name == "lock")[0]
@@ -611,6 +617,8 @@ func test_outliner_rows() -> void:
 	_mouse(ol, garrow.get_center(), false)
 	eq(host.rows.rows[ri + 2].kind, "channel", "channel rows under the group")
 	eq(Outliner.row_label(host.rows.rows[ri + 2]), "X", "channel label")
+	eq(ol.row_buttons(ri + 2).map(func(b): return b.name), ["prev", "key", "next"], "a channel row has the keys")
+	eq(ol.row_buttons(ri + 1).size(), 0, "a group row has none")
 	_mouse(ol, garrow.get_center(), true)
 	_mouse(ol, garrow.get_center(), false)
 	eq(host.rows.rows[ri + 2].kind, "group", "group collapsed again")
@@ -1088,3 +1096,105 @@ func test_outliner_renames_in_place() -> void:
 	host.add_child(node)
 	host.nodes[seq.bindings[0].id] = node
 	eq(ol.label_of(host.rows.rows[bi]), "Lamp_preview", "a resolved node (scene or preview): its name")
+const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
+
+
+func test_channel_rows_select_and_key() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	var tt := seq.bindings[0].find_track("Transform")
+	host.rows.expanded[tt] = true
+	host.rows.expanded[Rows.group_key(tt, "Position")] = true
+	host.rebuild_rows()
+	var ti: int = host.rows.index_of_track(tt)
+	var gi := ti + 1
+	var ci: int = host.rows.index_of_track(tt, &"loc.x")
+	eq(host.rows.rows[gi].kind, "group", "group row")
+	# A click on the name of a channel row selects that row (not its track row).
+	var y: float = ol.row_rect(ci).get_center().y
+	_mouse(ol, Vector2(140, y), true)
+	_mouse(ol, Vector2(140, y), false)
+	ok(host.sel.track == tt and host.sel.sub == "c:loc.x", "channel row focused")
+	ok(host.sel.row_selected(host.rows.rows[ci]), "channel row selected")
+	ok(not host.sel.row_selected(host.rows.rows[ti]), "its track row is not")
+	_mouse(ol, Vector2(140, ol.row_rect(gi).get_center().y), true)
+	_mouse(ol, Vector2(140, ol.row_rect(gi).get_center().y), false)
+	ok(host.sel.row_selected(host.rows.rows[gi]) and not host.sel.row_selected(host.rows.rows[ci]), "group row selected")
+	host.sel.track = tt
+	eq(host.sel.sub, "", "setting the track clears the sub row")
+	# The channel row's key buttons go to the host with the row.
+	var kb: Dictionary = ol.row_buttons(ci).filter(func(b): return b.name == "key")[0]
+	_mouse(ol, kb.rect.get_center(), true)
+	_mouse(ol, kb.rect.get_center(), false)
+	ok(host.log.has("key %d" % ci), "key action of the channel row")
+	# Key times of one channel.
+	tt.sections[0].ensure_channel(&"rot.y").add_key(1.0, 90.0)
+	eq(Rows.key_times(tt, &"loc.x"), [0.0, 2.0], "loc.x key times")
+	eq(Rows.key_times(tt, &"rot.y"), [1.0], "rot.y key times")
+	eq(Rows.key_times(tt, &"scale.z"), [], "a channel without keys")
+	await tree.process_frame
+
+
+func test_rows_filter() -> void:
+	var seq := _seq()
+	var rows := Rows.new()
+	var tt := seq.bindings[0].find_track("Transform")
+	var pt := seq.bindings[0].find_track("Property")
+	rows.build(seq)
+	var all := rows.rows.size()
+	var labels := func() -> Array: return rows.rows.map(func(r): return Rows.row_text(r))
+	rows.filter = "SCALE"
+	rows.build(seq)
+	# The Property track on "scale" and the Scale group of the Transform track, with the rows above.
+	eq(labels.call(), ["box", "Transform", "Scale", "scale"], "matches and the rows above them")
+	ok(not rows.expanded.has(tt), "the user's expand state is untouched")
+	ok(rows.row_open(rows.rows[1]), "the Transform track shows open while filtering")
+	ok(not rows.row_open(rows.rows[2]), "a match keeps its own state (Scale closed)")
+	var y := 0.0
+	for r in rows.rows:
+		near(r.y, y, 1e-6, "rows packed")
+		y += r.h
+	near(rows.height, y, 1e-6, "height of the filtered rows")
+	# A binding that matches brings every row below it.
+	rows.filter = "bo"
+	rows.build(seq)
+	eq(labels.call(), ["box", "Transform", "scale"], "binding match: its tracks")
+	# Channel match: the track and the group opened up to it.
+	rows.filter = "y"
+	rows.build(seq)
+	eq(labels.call(), ["box", "Transform", "Position", "Y", "Rotation", "Y", "Scale", "Y", "scale", "y"],
+			"channel matches")
+	rows.toggle_row(rows.rows[1])
+	rows.build(seq)
+	eq(labels.call(), ["box", "Transform", "scale", "y"], "a row opened by the filter closes")
+	rows.filter = "nothing like it"
+	rows.build(seq)
+	eq(rows.rows.size(), 0, "no match: no rows")
+	rows.filter = ""
+	rows.build(seq)
+	eq(rows.rows.size(), all, "filter cleared: every row")
+	# The outliner's filter keeps the selection.
+	var host := _widgets(seq)
+	host.sel.track = pt
+	host.rows.filter = "Position"
+	host.rebuild_rows()
+	eq(host.rows.index_of_track(pt), -1, "selected row filtered out")
+	host.rows.filter = ""
+	host.rebuild_rows()
+	ok(host.sel.track == pt and host.sel.row_selected(host.rows.rows[host.rows.index_of_track(pt)]), "still selected")
+	host.outliner.queue_redraw()
+	await tree.process_frame
+
+
+func test_recent_list() -> void:
+	var l: Array = Toolbar.push_recent([], "res://a.tres", "res://s.tscn")
+	l = Toolbar.push_recent(l, "res://b.tres", "")
+	l = Toolbar.push_recent(l, "res://a.tres", "res://t.tscn")
+	eq(l.map(func(e): return e.path), ["res://a.tres", "res://b.tres"], "most recent first, no duplicate")
+	eq(l[0].scene, "res://t.tscn", "the scene it was last opened with")
+	for i in 20:
+		l = Toolbar.push_recent(l, "res://x%d.tres" % i, "")
+	eq(l.size(), Toolbar.MAX_RECENT, "capped")
+	l = Toolbar.push_recent(l, "res://new.tres", "", func(p): return p != "res://x19.tres")
+	ok(not l.any(func(e): return e.path == "res://x19.tres"), "gone files dropped")
