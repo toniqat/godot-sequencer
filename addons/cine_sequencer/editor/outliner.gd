@@ -1,8 +1,9 @@
 @tool
 extends Control
 ## The outliner (DESIGN_EDITOR 4): one line per row of rows.gd, aligned with the timeline lanes.
-## Bindings, tracks and channel rows; expand arrows; mute / solo / lock toggles; "+" to add a track;
-## drag to reorder among siblings; double click to rename; right click for the row menu.
+## Bindings, tracks, channel groups and channels (Transform > Position > X), the sub tracks of a
+## laned track; expand arrows; mute / solo / lock toggles; "+" to add a track (on a laned track: a
+## sub track); drag to reorder among siblings; double click to rename; right click for the row menu.
 ##
 ## host: the panel (sequence, rows, sel, cmd, timeline, row_clicked(i), open_row_menu(i, pos),
 ## open_add_track_menu(binding, pos), rename_row(i), handle_key(event) -> bool, scroll_changed()).
@@ -55,6 +56,8 @@ func row_buttons(i: int) -> Array:
 			for b in [["lock", tr.locked], ["solo", tr.solo], ["mute", tr.muted]]:
 				out.append({"name": b[0], "rect": Rect2(x, y, ICON_W - 2, 16), "on": b[1]})
 				x -= ICON_W
+			if Rows.is_laned(tr):
+				out.append({"name": "add", "rect": Rect2(x, y, ICON_W - 2, 16), "on": false})
 		"binding", "master":
 			out.append({"name": "add", "rect": Rect2(x, y, ICON_W - 2, 16), "on": false})
 	return out
@@ -73,7 +76,9 @@ func _has_arrow(r: Dictionary) -> bool:
 		"master":
 			return true
 		"track":
-			return Rows.has_channels(r.track)
+			return Rows.has_channels(r.track) or Rows.is_laned(r.track)
+		"group":
+			return true
 	return false
 
 
@@ -84,7 +89,11 @@ func _expanded(r: Dictionary) -> bool:
 		"master":
 			return not host.rows.collapsed.has(&"__master")
 		"track":
+			if Rows.is_laned(r.track):
+				return not host.rows.collapsed.has(r.track)
 			return host.rows.expanded.has(r.track)
+		"group":
+			return host.rows.expanded.has(Rows.group_key(r.track, r.group))
 	return false
 
 
@@ -104,7 +113,9 @@ static func row_label(r: Dictionary) -> String:
 		"track":
 			return track_label(r.track)
 		"channel":
-			return String(r.channel)
+			return r.label if r.label != "" else String(r.channel)
+		"group", "subtrack":
+			return r.label
 	return ""
 
 
@@ -112,7 +123,9 @@ static func track_label(tr: CineTrack) -> String:
 	if tr.display_name != "":
 		return tr.display_name
 	if tr is CinePropertyTrack:
-		return String(tr.property)
+		# A plain property reads as in the inspector ("color" -> "Color"), a sub path stays as typed.
+		var path := String(tr.property)
+		return path.capitalize() if not path.contains(":") and not path.contains("/") else path
 	if tr.is_missing():
 		return "%s (not registered)" % tr.type
 	return tr.type_name()
@@ -166,7 +179,7 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 	if _has_arrow(r) and _arrow_rect(i).grow(3).has_point(e.position):
 		_toggle_expand(r)
 		return
-	if e.double_click and r.kind != "master" and r.kind != "channel":
+	if e.double_click and (r.kind == "binding" or r.kind == "track"):
 		host.rename_row(i)
 		return
 	host.row_clicked(i)
@@ -205,7 +218,10 @@ func _button(i: int, name: String, e: InputEventMouseButton) -> void:
 	var r: Dictionary = host.rows.rows[i]
 	match name:
 		"add":
-			host.open_add_track_menu(r.binding, get_screen_transform() * e.position)
+			if r.kind == "track":
+				host.cmd.add_lane(r.track)
+			else:
+				host.open_add_track_menu(r.binding, get_screen_transform() * e.position)
 		"mute", "solo", "lock":
 			var prop: String = {"mute": "muted", "solo": "solo", "lock": "locked"}[name]
 			host.cmd.set_props(r.track, {prop: not r.track.get(prop)}, "Toggle " + name)
@@ -224,11 +240,20 @@ func _toggle_expand(r: Dictionary) -> void:
 			else:
 				host.rows.collapsed[&"__master"] = true
 		"track":
-			if host.rows.expanded.has(r.track):
-				host.rows.expanded.erase(r.track)
+			if Rows.is_laned(r.track):
+				_flip(host.rows.collapsed, r.track)
 			else:
-				host.rows.expanded[r.track] = true
+				_flip(host.rows.expanded, r.track)
+		"group":
+			_flip(host.rows.expanded, Rows.group_key(r.track, r.group))
 	host.rebuild_rows()
+
+
+static func _flip(set: Dictionary, key: Variant) -> void:
+	if set.has(key):
+		set.erase(key)
+	else:
+		set[key] = true
 
 
 func _draw() -> void:
@@ -260,13 +285,13 @@ func _draw() -> void:
 			draw_colored_polygon(pts, C_DIM_TEXT)
 		x += 16.0
 		var tcol := C_TEXT
-		if r.kind == "channel":
+		if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack":
 			tcol = C_DIM_TEXT
 		elif r.kind == "track" and (r.track.muted or r.track.is_missing()):
 			tcol = C_DIM_TEXT
 		var buttons := row_buttons(i)
 		var max_w: float = size.x - x - buttons.size() * ICON_W - 8.0
-		var fsz := small if r.kind == "channel" else fs
+		var fsz := small if r.kind == "channel" or r.kind == "group" else fs
 		draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), row_label(r),
 				HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
 		for b in buttons:

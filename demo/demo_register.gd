@@ -8,13 +8,16 @@ extends RefCounted
 
 const Rig := preload("res://demo/character/character_rig.gd")
 const DemoEase := preload("res://demo/demo_ease.gd")
-const PoseTrack := preload("res://demo/tracks/pose_track.gd")
+const AnimationTrack := preload("res://demo/tracks/animation_track.gd")
 const DialogueTrack := preload("res://demo/tracks/dialogue_track.gd")
 const FadeTrack := preload("res://demo/tracks/fade_track.gd")
 
 
 static func register() -> void:
-	CineRegistry.register_track(PoseTrack, {name = "Pose", menu = "Character/Pose", order = 10,
+	# "Pose" is the former name: sequences saved with it still load. lanes: clips on sub tracks.
+	CineRegistry.register_track(AnimationTrack, {name = "Animation", menu = "Character/Animation", order = 10,
+			aliases = ["Pose"], lanes = true,
+			section_defaults = {ease_in = AnimationTrack.DEFAULT_BLEND, ease_in_curve = AnimationTrack.DEFAULT_EASE},
 			binding_filter = func(node: Node) -> bool: return node is Node3D and node.find_child("Torso") != null})
 	CineRegistry.register_track(DialogueTrack, {name = "Dialogue", menu = "UI/Dialogue", order = 20,
 			binding_filter = func(node: Node) -> bool: return node is Label})

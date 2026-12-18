@@ -7,12 +7,15 @@ extends Control
 ## host: the panel (duck typed, so tests can use a stand-in): sequence, rows (rows.gd), sel
 ## (selection.gd), cmd (commands.gd), time, snap_on, show_frames, scrub(t), edited_live(),
 ## selection_changed(), open_context_menu(hit, screen_pos), handle_key(event) -> bool,
-## scroll_changed(), edit_marker(m), section_double_clicked(s), row_clicked(row_index).
+## scroll_changed(), edit_marker(m), section_double_clicked(s), row_clicked(row_index). Optional:
+## track_base(track) -> the value captured for the track when the preview started (the colours a
+## gradient section does not key).
 ## Editor only, no class_name.
 
 const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
 const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
 const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
+const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 
 const RULER_H := 22.0
 const MARKER_H := 16.0
@@ -22,6 +25,13 @@ const EDGE_PX := 5.0
 const EASE_PX := 6.0
 const SNAP_PX := 8.0
 const DRAG_PX := 3.0
+const GRADIENT_STEP := 3.0
+const CHECKER := 6.0
+const PPS_MIN := 2.0
+const PPS_MAX := 5000.0
+## Zoom per wheel tick (Ctrl + wheel) and how fast the view eases toward the target (1 / s).
+const ZOOM_STEP := 1.12
+const ZOOM_SPEED := 18.0
 
 const C_BG := Color(0.13, 0.14, 0.16)
 const C_LANE := Color(0.16, 0.17, 0.2)
@@ -68,6 +78,8 @@ var _drag_keys: Array = []       # keys at drag start
 var _drag_anchor := 0.0          # sequence time of the grabbed thing at drag start
 var _drag_rows := 0
 var _snap_exclude: Array = []
+var _zoom_target := -1.0         # pixels per second the view eases toward, -1 when idle
+var _zoom_x := 0.0
 
 
 func _init() -> void:
@@ -98,16 +110,45 @@ func content_height() -> float:
 func frame_range(a: float, b: float) -> void:
 	var w := maxf(size.x, 100.0)
 	var span := maxf(b - a, 0.1)
-	pps = clampf((w - 40.0) / span, 2.0, 5000.0)
+	_zoom_target = -1.0
+	pps = clampf((w - 40.0) / span, PPS_MIN, PPS_MAX)
 	t0 = a - 20.0 / pps
 	queue_redraw()
 
 
 func zoom_at(factor: float, at_x: float) -> void:
+	_zoom_target = -1.0
+	set_process(false)
+	_set_pps(pps * factor, at_x)
+
+
+## Zoom over a few frames: the target compounds with every wheel tick, the view eases toward it and
+## keeps the time under at_x in place.
+func smooth_zoom_at(factor: float, at_x: float) -> void:
+	var from := _zoom_target if _zoom_target > 0.0 else pps
+	_zoom_target = clampf(from * factor, PPS_MIN, PPS_MAX)
+	_zoom_x = at_x
+	set_process(true)
+
+
+func _set_pps(v: float, at_x: float) -> void:
 	var t := t_of(at_x)
-	pps = clampf(pps * factor, 2.0, 5000.0)
+	pps = clampf(v, PPS_MIN, PPS_MAX)
 	t0 = t - at_x / pps
 	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if _zoom_target <= 0.0:
+		set_process(false)
+		return
+	# Exponential ease in log space, so zooming in and out feel the same.
+	var k := 1.0 - exp(-delta * ZOOM_SPEED)
+	var v := exp(lerpf(log(pps), log(_zoom_target), k))
+	if absf(log(v / _zoom_target)) < 0.002:
+		v = _zoom_target
+		_zoom_target = -1.0
+	_set_pps(v, _zoom_x)
 
 
 func set_scroll_y(v: float) -> void:
@@ -117,16 +158,17 @@ func set_scroll_y(v: float) -> void:
 
 # --- keys of a row ----------------------------------------------------------------------------------
 
-## Drawable keys of a row: [{key (selection entry), x, y, color, item}]
+## Drawable keys of a row: [{key (selection entry), keys (every selection entry the mark stands
+## for: the channels of a group row), x, y, color, item, t}]
 func row_keys(ri: int) -> Array:
 	var out: Array = []
 	var r: Dictionary = host.rows.rows[ri]
-	if r.kind != "track" and r.kind != "channel":
+	if not r.kind in ["track", "subtrack", "group", "channel"] or r.laned:
 		return out
 	var tr: CineTrack = r.track
 	var top := row_top(ri)
 	for s in tr.sections:
-		if s == null:
+		if s == null or (r.kind == "subtrack" and s.row != r.lane):
 			continue
 		var y: float
 		if r.kind == "track":
@@ -138,6 +180,24 @@ func row_keys(ri: int) -> Array:
 			if c != null:
 				for i in c.key_count():
 					_add_key(out, tr, s, c.times[i], r.channel, false, y, c.interps[i])
+			continue
+		if r.kind == "group":
+			# One mark per key time of the group's channels; it stands for each of them.
+			var members: Array = []
+			for n in r.channels:
+				if s.channels.has(n):
+					members.append(n)
+			for t in KeyOps.union_times(members.map(func(n): return s.channels[n])):
+				var entries: Array = []
+				var interp := CineChannel.Interp.LINEAR
+				for n in members:
+					var i := KeyOps.find_key(s.channels[n], t)
+					if i >= 0:
+						if entries.is_empty():
+							interp = s.channels[n].interps[i]
+						entries.append(Selection.key(tr, s, t, n, false))
+				if not entries.is_empty():
+					_add_key(out, tr, s, t, entries[0].channel, false, y, interp, entries)
 			continue
 		var chans: Array = s.channels.values()
 		for t in KeyOps.union_times(chans):
@@ -154,17 +214,21 @@ func row_keys(ri: int) -> Array:
 
 
 func _add_key(out: Array, tr: CineTrack, s: CineSection, lt: float, ch: StringName, is_item: bool,
-		y: float, interp: int) -> void:
+		y: float, interp: int, entries: Array = []) -> void:
 	var st := KeyOps.to_seq(s, lt)
 	if st < s.start - 1e-4 or st > s.end + 1e-4:
 		return
 	var col: Color = Color(0.95, 0.9, 0.55) if is_item else INTERP_COLORS.get(interp, Color.WHITE)
-	out.append({"key": Selection.key(tr, s, lt, ch, is_item), "x": x_of(st), "y": y, "color": col,
-			"item": is_item, "t": st})
+	var k := Selection.key(tr, s, lt, ch, is_item)
+	out.append({"key": k, "keys": entries if not entries.is_empty() else [k], "x": x_of(st), "y": y,
+			"color": col, "item": is_item, "t": st})
 
 
 func _section_rect(ri: int, s: CineSection) -> Rect2:
-	var top: float = row_top(ri) + s.row * host.rows.LANE_H
+	# A track row stacks its section rows; a sub track row is one of them.
+	var top: float = row_top(ri)
+	if host.rows.rows[ri].kind == "track":
+		top += s.row * host.rows.LANE_H
 	var x0 := x_of(s.start)
 	var x1 := x_of(s.end)
 	return Rect2(x0, top + 2.0, maxf(x1 - x0, 2.0), host.rows.LANE_H - 4.0)
@@ -173,7 +237,9 @@ func _section_rect(ri: int, s: CineSection) -> Rect2:
 # --- hit testing ------------------------------------------------------------------------------------
 
 ## What is under a point: {kind: key | section | edge | ease | marker | ruler | markers | lane |
-## none, row, key, section, edge (-1 / 1), marker, t}
+## none, row, key, keys (every entry the key mark stands for), section, edge (-1 / 1), marker, t}.
+## ease: a top corner that sets a blend (ease in / out, the blend of a camera cut once its
+## blending is on); a corner without one resizes like the edge below it.
 func hit(p: Vector2) -> Dictionary:
 	var out := {"kind": "none", "row": -1, "t": t_of(p.x)}
 	if host == null or host.sequence == null:
@@ -201,29 +267,32 @@ func hit(p: Vector2) -> Dictionary:
 			best = d
 			out.kind = "key"
 			out["key"] = k.key
+			out["keys"] = k.keys
 	if out.kind == "key":
 		return out
 	var r: Dictionary = host.rows.rows[ri]
-	if r.kind != "track":
-		return out
-	for s in r.track.sections:
-		if s == null:
-			continue
+	var tr: CineTrack = r.track
+	# The section drawn last is on top.
+	var secs: Array = Rows.row_sections(r)
+	secs.reverse()
+	for s in secs:
 		var rect := _section_rect(ri, s)
 		if not rect.grow_individual(EDGE_PX, 0, EDGE_PX, 0).has_point(p):
 			continue
 		out["section"] = s
 		var top_zone := p.y < rect.position.y + EASE_PX
+		var blend_in := Commands.blend_len(tr, s, -1)
+		var blend_out := Commands.blend_len(tr, s, 1)
 		if absf(p.x - rect.position.x) <= EDGE_PX:
-			out.kind = "ease" if top_zone else "edge"
+			out.kind = "ease" if top_zone and Commands.can_blend(tr, s, -1) else "edge"
 			out["edge"] = -1
 		elif absf(p.x - rect.end.x) <= EDGE_PX:
-			out.kind = "ease" if top_zone else "edge"
+			out.kind = "ease" if top_zone and Commands.can_blend(tr, s, 1) else "edge"
 			out["edge"] = 1
-		elif top_zone and s.ease_in > 0.0 and absf(p.x - x_of(s.start + s.ease_in)) <= EDGE_PX:
+		elif top_zone and blend_in > 0.0 and absf(p.x - x_of(s.start + blend_in)) <= EDGE_PX:
 			out.kind = "ease"
 			out["edge"] = -1
-		elif top_zone and s.ease_out > 0.0 and absf(p.x - x_of(s.end - s.ease_out)) <= EDGE_PX:
+		elif top_zone and blend_out > 0.0 and absf(p.x - x_of(s.end - blend_out)) <= EDGE_PX:
 			out.kind = "ease"
 			out["edge"] = 1
 		else:
@@ -240,8 +309,16 @@ func keys_in_rect(rect: Rect2) -> Array:
 		if top > rect.end.y or top + host.rows.rows[ri].h < rect.position.y:
 			continue
 		for k in row_keys(ri):
-			if rect.has_point(Vector2(k.x, k.y)):
-				out.append(k.key)
+			if not rect.has_point(Vector2(k.x, k.y)):
+				continue
+			for e in k.keys:
+				var known := false
+				for o in out:
+					if Selection.same_key(o, e):
+						known = true
+						break
+				if not known:
+					out.append(e)
 	return out
 
 
@@ -260,10 +337,10 @@ func snap_time(t: float, exclude: Array = []) -> float:
 		cand.append(m.time)
 	for ri in host.rows.rows.size():
 		var r: Dictionary = host.rows.rows[ri]
-		if r.kind != "track":
+		if r.kind != "track" and r.kind != "subtrack":
 			continue
-		for s in r.track.sections:
-			if s != null and not exclude.has(s):
+		for s in Rows.row_sections(r):
+			if not exclude.has(s):
 				cand.append(s.start)
 				cand.append(s.end)
 		for k in row_keys(ri):
@@ -311,7 +388,9 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			var dir := 1.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 			if e.ctrl_pressed:
 				var hx := x_of(host.time)
-				zoom_at(1.15 if dir > 0 else 1.0 / 1.15, hx if hx >= 0.0 and hx <= size.x else e.position.x)
+				# e.factor is the wheel amount (fractional on touchpads, 1 on a mouse).
+				var amount := e.factor if e.factor > 0.0 else 1.0
+				smooth_zoom_at(pow(ZOOM_STEP, dir * amount), hx if hx >= 0.0 and hx <= size.x else e.position.x)
 			elif e.shift_pressed:
 				t0 -= dir * 60.0 / pps
 				queue_redraw()
@@ -370,23 +449,30 @@ func _press(e: InputEventMouseButton) -> void:
 		"key":
 			var k: Dictionary = _press_hit.key
 			if e.ctrl_pressed:
-				sel.toggle_key(k)
+				for x in _press_hit.keys:
+					sel.toggle_key(x)
 			elif not sel.has_key(k):
 				if not additive:
 					sel.clear(false)
-				sel.add_key(k)
+				for x in _press_hit.keys:
+					sel.add_key(x)
 			sel.track = k.track
 			host.selection_changed()
 			_drag = "pending:keys"
 		"section":
 			# A selected section moves when dragged. On an unselected one a drag box-selects keys
-			# (sections often span the whole track) and a click selects it.
+			# (sections often span the whole track) and a click selects it. Clips are the exception.
 			var s: CineSection = _press_hit.section
 			sel.track = host.rows.rows[_press_hit.row].track
 			if e.double_click:
 				host.section_double_clicked(s)
 				return
 			if sel.sections.has(s) and not e.ctrl_pressed:
+				_drag = "pending:sections"
+			elif host.rows.rows[_press_hit.row].kind == "subtrack" and not e.ctrl_pressed:
+				# A clip on a sub track is picked up at once.
+				sel.select_section(s, e.shift_pressed)
+				host.selection_changed()
 				_drag = "pending:sections"
 			else:
 				_drag = "pending:box_or_section"
@@ -519,7 +605,8 @@ func _release(e: InputEventMouseButton) -> void:
 			# Click on a selected key without moving: select only it.
 			if not (e.shift_pressed or e.ctrl_pressed):
 				sel.clear(false)
-				sel.add_key(_press_hit.key)
+				for x in _press_hit.keys:
+					sel.add_key(x)
 				host.selection_changed()
 	_drag = ""
 	_box_rect = Rect2()
@@ -541,7 +628,8 @@ func _select_for_menu(h: Dictionary) -> void:
 		"key":
 			if not sel.has_key(h.key):
 				sel.clear(false)
-				sel.add_key(h.key)
+				for x in h.keys:
+					sel.add_key(x)
 			sel.track = h.key.track
 		"section", "edge", "ease":
 			if not sel.sections.has(h.section):
@@ -607,7 +695,7 @@ func _draw() -> void:
 		var top := row_top(ri)
 		if top > size.y or top + r.h < HEAD_H:
 			continue
-		if r.kind == "track":
+		if r.kind == "track" or r.kind == "subtrack":
 			_draw_sections(ri, r, font, small)
 		if r.kind == "channel":
 			_draw_channel_curve(ri, r)
@@ -662,19 +750,31 @@ func _draw_ruler(font: Font, fs: int, step: float) -> void:
 	draw_rect(Rect2(0, 0, size.x, RULER_H), C_RULER)
 	var fps := float(host.sequence.fps)
 	var minor := step / 5.0
-	var t := floorf(t_of(0.0) / minor) * minor
-	var i := 0
-	while x_of(t) < size.x:
+	# Ticks by integer index (no float drift), five minor ticks per major one, negative times too.
+	var k := int(floorf(t_of(0.0) / minor))
+	for _i in 2000:
+		var t := k * minor
 		var x := x_of(t)
-		var major := absf(fposmod(t + minor * 0.5, step) - minor * 0.5) < minor * 0.25
-		draw_line(Vector2(x, RULER_H - (10.0 if major else 4.0)), Vector2(x, RULER_H), C_TICK)
-		if major and t >= -1e-6:
-			var label := str(int(round(t * fps))) if host.show_frames else ("%.2f" % t).trim_suffix("0").trim_suffix(".0")
-			draw_string(font, Vector2(x + 3, RULER_H - 9), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, C_TICK)
-		t += minor
-		i += 1
-		if i > 2000:
+		if x >= size.x:
 			break
+		var major := posmod(k, 5) == 0
+		draw_line(Vector2(x, RULER_H - (10.0 if major else 4.0)), Vector2(x, RULER_H), C_TICK)
+		if major:
+			draw_string(font, Vector2(x + 3, RULER_H - 9), time_label(t, fps, host.show_frames),
+					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, C_TICK)
+		k += 1
+
+
+## Ruler label: whole frames, or seconds with up to two decimals. Zero is "0", never "-0".
+static func time_label(t: float, fps: float, frames: bool) -> String:
+	if frames:
+		var f := int(round(t * fps))
+		return str(f)
+	var c := int(round(t * 100.0))
+	if c == 0:
+		return "0"
+	var txt := "%.2f" % (c / 100.0)
+	return txt.trim_suffix("0").trim_suffix("0").trim_suffix(".")
 
 
 func _draw_markers(font: Font, fs: int) -> void:
@@ -704,23 +804,45 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 		base = info.color
 	if tr.is_missing():
 		base = Color(0.4, 0.4, 0.4)
-	for s in tr.sections:
-		if s == null:
-			continue
+	var tint: Variant = host.track_base(tr) if host.has_method("track_base") else null
+	for s in Rows.row_sections(r):
 		var rect := _section_rect(ri, s)
 		if rect.end.x < 0 or rect.position.x > size.x:
 			continue
 		var selected: bool = host.sel.sections.has(s)
 		var col := base.darkened(0.35) if not tr.muted else base.darkened(0.7)
-		draw_rect(rect, Color(col, 0.85))
+		var gradient := _draw_gradient(tr, s, rect, tint)
+		if not gradient:
+			draw_rect(rect, Color(col, 0.85))
 		draw_rect(rect, C_SEL if selected else base.lightened(0.1), false, 1.5 if selected else 1.0)
-		# Ease ramps.
-		if s.ease_in > 0.0:
-			var xe := x_of(s.start + s.ease_in)
-			draw_line(Vector2(rect.position.x, rect.end.y), Vector2(xe, rect.position.y), Color(1, 1, 1, 0.5), 1.0)
-		if s.ease_out > 0.0:
-			var xe := x_of(s.end - s.ease_out)
-			draw_line(Vector2(xe, rect.position.y), Vector2(rect.end.x, rect.end.y), Color(1, 1, 1, 0.5), 1.0)
+		# Blend ramps: the part of the bar the blend has not reached yet is shaded.
+		var blend_in := Commands.blend_len(tr, s, -1)
+		var blend_out := Commands.blend_len(tr, s, 1)
+		if blend_in > 0.0:
+			var xe := minf(x_of(s.start + blend_in), rect.end.x)
+			if xe - rect.position.x >= 1.0:
+				draw_colored_polygon(PackedVector2Array([rect.position, Vector2(xe, rect.position.y),
+						Vector2(rect.position.x, rect.end.y)]), Color(0, 0, 0, 0.4))
+			draw_line(Vector2(rect.position.x, rect.end.y), Vector2(xe, rect.position.y), Color(1, 1, 1, 0.6), 1.0)
+		if blend_out > 0.0:
+			var xe := maxf(x_of(s.end - blend_out), rect.position.x)
+			if rect.end.x - xe >= 1.0:
+				draw_colored_polygon(PackedVector2Array([Vector2(xe, rect.position.y),
+						Vector2(rect.end.x, rect.position.y), rect.end]), Color(0, 0, 0, 0.4))
+			draw_line(Vector2(xe, rect.position.y), Vector2(rect.end.x, rect.end.y), Color(1, 1, 1, 0.6), 1.0)
+		# Blend handles at the top corners: clips, selected sections, cuts with blending on.
+		if rect.size.x > 14.0 and (selected or r.kind == "subtrack" or tr is CineCameraCutTrack):
+			var hc := Color(1, 1, 1, 0.85 if selected else 0.45)
+			if Commands.can_blend(tr, s, -1):
+				var hx := clampf(x_of(s.start + blend_in), rect.position.x, rect.end.x - EASE_PX)
+				draw_colored_polygon(PackedVector2Array([Vector2(hx, rect.position.y),
+						Vector2(hx + EASE_PX, rect.position.y), Vector2(hx, rect.position.y + EASE_PX)]), hc)
+			if Commands.can_blend(tr, s, 1):
+				var hx := clampf(x_of(s.end - blend_out), rect.position.x + EASE_PX, rect.end.x)
+				draw_colored_polygon(PackedVector2Array([Vector2(hx, rect.position.y),
+						Vector2(hx - EASE_PX, rect.position.y), Vector2(hx, rect.position.y + EASE_PX)]), hc)
+		if gradient:
+			continue
 		if s.hold_until_done:
 			var x := rect.end.x
 			draw_rect(Rect2(x - 7, rect.position.y + 3, 2, rect.size.y - 6), C_SEL)
@@ -730,6 +852,41 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 			var lx := maxf(rect.position.x, 0.0) + 4.0
 			draw_string(font, Vector2(lx, rect.position.y + rect.size.y * 0.5 + fs * 0.35), label,
 					HORIZONTAL_ALIGNMENT_LEFT, maxf(rect.end.x - lx - 4.0, 10.0), fs, Color(C_TEXT, 0.8))
+
+
+## Fills a section bar with the colour the track gives over time (a Color property track), over a
+## checkerboard that shows through where it is transparent. False when the track has no colour.
+func _draw_gradient(tr: CineTrack, s: CineSection, rect: Rect2, base: Variant) -> bool:
+	if tr.section_color(s, s.clip_in, base) == null:
+		return false
+	var x0 := maxf(rect.position.x, 0.0)
+	var x1 := minf(rect.end.x, size.x)
+	if x1 <= x0:
+		return true
+	draw_rect(Rect2(x0, rect.position.y, x1 - x0, rect.size.y), Color(0.32, 0.32, 0.32))
+	var cx := rect.position.x + floorf((x0 - rect.position.x) / CHECKER) * CHECKER
+	var col_i := int(round((cx - rect.position.x) / CHECKER))
+	while cx < x1:
+		var cy := rect.position.y
+		var row_i := 0
+		while cy < rect.end.y:
+			if (col_i + row_i) % 2 == 0:
+				var cell := Rect2(cx, cy, CHECKER, minf(CHECKER, rect.end.y - cy)).intersection(
+						Rect2(x0, rect.position.y, x1 - x0, rect.size.y))
+				if cell.size.x > 0.0:
+					draw_rect(cell, Color(0.55, 0.55, 0.55))
+			cy += CHECKER
+			row_i += 1
+		cx += CHECKER
+		col_i += 1
+	var x := x0
+	while x < x1:
+		var w := minf(GRADIENT_STEP, x1 - x)
+		var c: Variant = tr.section_color(s, s.local_time(t_of(x + w * 0.5)), base)
+		if c is Color:
+			draw_rect(Rect2(x, rect.position.y, w, rect.size.y), c)
+		x += GRADIENT_STEP
+	return true
 
 
 ## A faint value curve under a channel row's keys, normalised to the row.

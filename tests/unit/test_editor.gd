@@ -304,8 +304,19 @@ func test_rows_layout() -> void:
 	var tt := seq.bindings[0].find_track("Transform")
 	rows.expanded[tt] = true
 	rows.build(seq)
-	eq(rows.rows.size(), 14, "transform channels shown (9)")
-	eq(rows.rows[4].channel, &"loc.x", "first channel row")
+	eq(rows.rows.size(), 8, "transform groups shown (3)")
+	eq(rows.rows[4].kind, "group", "group row")
+	eq(rows.rows[4].label, "Position", "loc is shown as Position")
+	eq(rows.rows[5].label, "Rotation", "second group")
+	eq(rows.rows[4].channels, [&"loc.x", &"loc.y", &"loc.z"], "channels of the group")
+	rows.expanded[Rows.group_key(tt, "Position")] = true
+	rows.build(seq)
+	eq(rows.rows.size(), 11, "X, Y, Z under Position")
+	eq(rows.rows[5].channel, &"loc.x", "first channel row, stored name kept")
+	eq(rows.rows[5].label, "X", "channel label")
+	eq(rows.rows[5].depth, rows.rows[4].depth + 1, "channel under its group")
+	eq(rows.index_of_track(tt), 3, "track row")
+	eq(rows.index_of_track(tt, &"loc.y"), 6, "channel row")
 	rows.collapsed[seq.bindings[0]] = true
 	rows.build(seq)
 	eq(rows.rows.size(), 3, "binding collapsed")
@@ -577,7 +588,17 @@ func test_outliner_rows() -> void:
 	_mouse(ol, arrow.get_center(), true)
 	_mouse(ol, arrow.get_center(), false)
 	ok(host.rows.expanded.has(tt), "expanded")
-	eq(host.rows.rows[ri + 1].kind, "channel", "channel rows")
+	eq(host.rows.rows[ri + 1].kind, "group", "group rows")
+	eq(Outliner.row_label(host.rows.rows[ri + 1]), "Position", "group label")
+	# The group arrow shows X, Y, Z.
+	var garrow: Rect2 = ol._arrow_rect(ri + 1)
+	_mouse(ol, garrow.get_center(), true)
+	_mouse(ol, garrow.get_center(), false)
+	eq(host.rows.rows[ri + 2].kind, "channel", "channel rows under the group")
+	eq(Outliner.row_label(host.rows.rows[ri + 2]), "X", "channel label")
+	_mouse(ol, garrow.get_center(), true)
+	_mouse(ol, garrow.get_center(), false)
+	eq(host.rows.rows[ri + 2].kind, "group", "group collapsed again")
 	# Drag reorder: the Property track above the Transform track.
 	var pt := seq.bindings[0].find_track("Property")
 	var pi: int = host.rows.index_of_track(pt)
@@ -589,3 +610,205 @@ func test_outliner_rows() -> void:
 	_mouse(ol, Vector2(60, y_to), false)
 	eq(seq.bindings[0].tracks[0], pt, "reordered")
 	eq(Outliner.row_label(host.rows.rows[host.rows.index_of_binding(seq.bindings[0])]), "box", "binding label")
+
+
+# --- channel groups, colour tracks, sub tracks, cut blending ------------------------------------
+
+const CounterTrack := preload("res://tests/support/counter_track.gd")
+
+
+func test_group_keys() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var tt := seq.bindings[0].find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	# A rotation key at 1 s, so the Position group does not show every key of the track.
+	s.ensure_channel(&"rot.y").add_key(1.0, 90.0)
+	host.rows.expanded[tt] = true
+	host.rebuild_rows()
+	var gi: int = host.rows.index_of_track(tt) + 1
+	eq(host.rows.rows[gi].label, "Position", "position group row")
+	var keys: Array = tl.row_keys(gi)
+	eq(keys.size(), 2, "position keys only")
+	eq(keys[1].keys.size(), 3, "a group key stands for x, y, z")
+	eq(tl.row_keys(gi + 1).size(), 1, "rotation group: its one key")
+	# Dragging the group key moves the three channels, not the rotation key.
+	var k: Dictionary = keys[1]
+	_mouse(tl, Vector2(k.x, k.y), true)
+	eq(host.sel.keys.size(), 3, "x, y, z selected")
+	_move(tl, Vector2(k.x + 20, k.y))
+	_move(tl, Vector2(k.x + 50, k.y))
+	_mouse(tl, Vector2(k.x + 50, k.y), false)
+	near(s.channels[&"loc.x"].times[1], 2.5, 1e-6, "x moved")
+	near(s.channels[&"loc.z"].times[1], 2.5, 1e-6, "z moved")
+	near(s.channels[&"rot.y"].times[0], 1.0, 1e-6, "rotation untouched")
+	ur.undo()
+	near(s.channels[&"loc.y"].times[1], 2.0, 1e-6, "one undo step")
+
+
+func test_color_component_tracks_become_color_tracks() -> void:
+	eq(Array(CinePropertyTrack.color_component("color:a")), ["color", "a"], "color:a")
+	eq(Array(CinePropertyTrack.color_component("material:albedo_color:g")), ["material:albedo_color", "g"], "nested")
+	eq(CinePropertyTrack.color_component("position:x").size(), 0, "a vector component is not a colour")
+	eq(CinePropertyTrack.color_component("color").size(), 0, "whole property")
+	var veil := ColorRect.new()
+	veil.color = Color(0, 0, 0, 0)
+	add_node(veil, "Veil")
+	var build := func() -> CineSequence:
+		var b := CineBuilder.new(2.0, 30)
+		var v := b.possess("veil", {path = "Veil"})
+		b.property(v, "color:a").key(0.0, 1.0).key(2.0, 0.0)
+		b.property(v, "color:r").key(0.0, 0.0).key(2.0, 1.0)
+		return b.build()
+	# What the two component tracks play.
+	var seq: CineSequence = build.call()
+	var p := make_player(seq)
+	p.seek(0.5)
+	var want := veil.color
+	p.abort()
+	near(want.a, 0.75, 1e-6, "alpha animated")
+	# Opened in the editor: one Color track with the channels r and a.
+	seq = build.call()
+	var id := seq.bindings[0].tracks[0].id
+	eq(Commands.upgrade(seq), 2, "both tracks changed")
+	eq(seq.bindings[0].tracks.size(), 1, "merged into one Color track")
+	var tr: CinePropertyTrack = seq.bindings[0].tracks[0]
+	eq(String(tr.property), "color", "the whole property")
+	eq(tr.value_type, TYPE_COLOR, "Color track")
+	eq(tr.id, id, "same track")
+	var chans: Array = tr.sections[0].channels.keys()
+	chans.sort()
+	eq(chans, [&"a", &"r"], "only the keyed components")
+	eq(Commands.upgrade(seq), 0, "nothing left to do")
+	var p2 := make_player(seq)
+	p2.seek(0.5)
+	ok(veil.color.is_equal_approx(want), "same result as the component tracks")
+	p2.abort()
+	# Rows: Color > r, g, b, a. The bar is a gradient.
+	var rows := Rows.new()
+	rows.expanded[tr] = true
+	rows.build(seq)
+	eq(rows.rows.slice(2).map(func(r): return String(r.channel)), ["r", "g", "b", "a"], "r, g, b, a rows")
+	eq(Outliner.track_label(tr), "Color", "track label")
+	var c: Color = tr.section_color(tr.sections[0], 1.0, Color(0, 0.2, 0.4, 1))
+	ok(c.is_equal_approx(Color(0.5, 0.2, 0.4, 0.5)), "keyed components from the keys, the others from the base")
+	eq(seq.bindings[0].find_track("Transform"), null, "no transform track")
+	var host := _widgets(seq)
+	host.timeline.queue_redraw()
+	await tree.process_frame
+	await tree.process_frame
+	# Keying one component goes to the Color track; a new "x:a" track is a Color track.
+	var cmd := _cmd(seq)
+	eq(cmd.key_property(seq.bindings[0], "color:g", 0.3, 1.0), tr, "color:g keys the Color track")
+	near(tr.sections[0].channels[&"g"].sample(1.0), 0.3, 1e-6, "g keyed")
+	var mt: CinePropertyTrack = cmd.key_property(seq.bindings[0], "modulate:a", 0.5, 1.0)
+	eq([String(mt.property), mt.value_type], ["modulate", TYPE_COLOR], "new Color track for modulate:a")
+	eq(mt.sections[0].channels.keys(), [&"a"], "only a keyed")
+	var at := cmd.add_track(seq.bindings[0], "Property", {property = "self_modulate:a", value_type = TYPE_FLOAT})
+	eq([String(at.property), at.value_type], ["self_modulate", TYPE_COLOR], "added track is a Color track")
+
+
+func test_sub_tracks() -> void:
+	CineRegistry.register_track(CounterTrack, {name = "Clips", lanes = true,
+			section_defaults = {ease_in = 0.25, ease_in_curve = "in_out"}})
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var cmd = host.cmd
+	var tr := cmd.add_track(seq.bindings[0], "Clips")
+	var ti: int = host.rows.index_of_track(tr)
+	ok(host.rows.rows[ti].laned, "header row")
+	eq(host.rows.rows[ti + 1].kind, "subtrack", "one sub track to start with")
+	eq(Outliner.row_label(host.rows.rows[ti + 1]), "Track 1", "sub track label")
+	# "+" on the header adds a sub track.
+	var add: Dictionary = host.outliner.row_buttons(ti).filter(func(b): return b.name == "add")[0]
+	_mouse(host.outliner, add.rect.get_center(), true)
+	_mouse(host.outliner, add.rect.get_center(), false)
+	eq(Rows.lane_count(tr), 2, "sub track added")
+	eq(host.rows.rows[ti + 2].lane, 1, "second sub track row")
+	var a := cmd.add_section(tr, 0.0, 0, 2.0, {ease_in = 0.25, pose = "x"})
+	var b := cmd.add_section(tr, 1.0, 1)
+	near(a.ease_in, 0.25, 1e-9, "section property from opts")
+	eq(a.params.get("pose"), "x", "param from opts")
+	eq(Rows.row_sections(host.rows.rows[ti]).size(), 0, "the header draws no section")
+	eq(Rows.row_sections(host.rows.rows[ti + 1]), [a], "clip on the first sub track")
+	eq(Rows.row_sections(host.rows.rows[ti + 2]), [b], "clip on the second sub track")
+	# The clip is hit in its own row, and dragged at once (no need to select it first).
+	var rect: Rect2 = tl._section_rect(ti + 2, b)
+	near(rect.position.y, tl.row_top(ti + 2) + 2.0, 1e-6, "drawn in the sub track row")
+	var body := rect.get_center()
+	eq(tl.hit(body).get("section"), b, "hit")
+	_mouse(tl, body, true)
+	_move(tl, body + Vector2(30, -Rows.LANE_H))
+	_move(tl, body + Vector2(50, -Rows.LANE_H))
+	_mouse(tl, body + Vector2(50, -Rows.LANE_H), false)
+	near(b.start, 1.5, 1e-6, "clip moved")
+	eq(b.row, 0, "to the sub track above")
+	# Two clips on one sub track: the later one is on top.
+	eq(tl.hit(Vector2(tl.x_of(1.75), tl._section_rect(ti + 1, a).get_center().y)).get("section"), b, "later clip on top")
+	# Blend handle: the top right corner sets the ease out.
+	rect = tl._section_rect(ti + 1, b)
+	_mouse(tl, Vector2(rect.end.x - 1, rect.position.y + 1), true)
+	_move(tl, Vector2(rect.end.x - 30, rect.position.y + 1))
+	_move(tl, Vector2(rect.end.x - 50, rect.position.y + 1))
+	_mouse(tl, Vector2(rect.end.x - 50, rect.position.y + 1), false)
+	near(b.ease_out, 0.5, 1e-6, "ease out from the top right corner")
+	# Deleting the first sub track removes its clips and moves the rest up.
+	cmd.add_section(tr, 0.0, 1)
+	cmd.remove_lane(tr, 0)
+	eq(tr.sections.size(), 1, "clips of the sub track deleted")
+	eq(tr.sections[0].row, 0, "the sub track below moved up")
+	ur.undo()
+	eq(tr.sections.size(), 3, "undo")
+	# Collapsed: one row again, with every section.
+	host.rows.collapsed[tr] = true
+	host.rebuild_rows()
+	eq(host.rows.rows[host.rows.index_of_track(tr)].lanes, 2, "collapsed to one row of two lanes")
+	tl.queue_redraw()
+	host.outliner.queue_redraw()
+	await tree.process_frame
+	await tree.process_frame
+
+
+func test_cut_blending_from_the_corners() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var cmd = host.cmd
+	cmd.add_camera(0.0, Transform3D.IDENTITY)
+	cmd.add_camera(2.0, Transform3D.IDENTITY)
+	var cuts := seq.find_master("Camera Cut")
+	var c1: CineSection = cuts.sections[0]
+	var c2: CineSection = cuts.sections[1]
+	var ri: int = host.rows.index_of_track(cuts)
+	var rect: Rect2 = tl._section_rect(ri, c2)
+	var corner := Vector2(rect.position.x + 1, rect.position.y + 1)
+	# Off: the corner resizes like the edge.
+	ok(not Commands.can_blend(cuts, c2, -1), "blending is off by default")
+	eq(tl.hit(corner).kind, "edge", "corner is an edge while blending is off")
+	cmd.set_cut_blending(c2, true)
+	eq(tl.hit(corner).kind, "ease", "corner is a blend handle once it is on")
+	_mouse(tl, corner, true)
+	_move(tl, corner + Vector2(30, 0))
+	_move(tl, corner + Vector2(49, 0))
+	_mouse(tl, corner + Vector2(49, 0), false)
+	near(float(c2.params.get("blend_in", 0.0)), 0.5, 1e-6, "blend in from the cut before")
+	near(c2.ease_in, 0.0, 1e-9, "not the section ease")
+	near(c2.start, 2.0, 1e-9, "the cut did not move")
+	near(Commands.blend_len(cuts, c2, -1), 0.5, 1e-6, "drawn length")
+	# The cut blends at runtime.
+	var p := make_player(seq)
+	p.seek(2.25)
+	ok(p.context().camera_out != null, "blending cut evaluates")
+	p.abort()
+	# First cut: from the game camera. Last cut: out to it. No right handle on a cut in the middle.
+	eq(Commands.blend_param(cuts, c1, -1), "from_game", "first cut blends in from the game")
+	eq(Commands.blend_param(cuts, c1, 1), "", "no blend out before another cut")
+	eq(Commands.blend_param(cuts, c2, 1), "blend_out", "last cut blends out")
+	ur.undo()
+	near(float(c2.params.get("blend_in", 0.0)), 0.0, 1e-9, "undo the drag")
+	ur.redo()
+	cmd.set_cut_blending(c2, false)
+	ok(not c2.params.has("blend_in"), "switching it off removes the blend")
+	eq(tl.hit(corner).kind, "edge", "corner is an edge again")

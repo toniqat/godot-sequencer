@@ -54,9 +54,9 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline |
 | `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
-| `outliner.gd` | Rows of bindings, tracks and channels: expand, mute / solo / lock, "+" add track, drag to reorder, rename |
-| `timeline_view.gd` | Ruler, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, zoom / pan |
-| `rows.gd` | Row layout shared by the outliner and the timeline |
+| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, mute / solo / lock, "+" add track / sub track, drag to reorder, rename |
+| `timeline_view.gd` | Ruler (negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased Ctrl + wheel zoom / pan |
+| `rows.gd` | Row layout shared by the outliner and the timeline: track, channel group, channel and sub track rows |
 | `selection.gd` | Selected keys, sections, markers, the focused track / binding, key clipboard |
 | `commands.gd` | Every edit, with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
@@ -64,7 +64,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
 | `float_window.gd` | Godot 4.5: the separate window the panel floats in. Editor style background, passes unused key presses to the main editor window so editor shortcuts keep working |
-| `viewport_lock.gd` | Viewport Pilot and the four Lock candidates (A to D). Only the adopted one will stay (stage 5) |
+| `viewport_lock.gd` | Viewport Pilot (cameras only, relative follow of the editor view) and the four Lock candidates (A to D). Only the adopted one will stay (stage 5) |
 
 ## Concepts
 
@@ -132,14 +132,35 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
 - **Timeline** (right): click or drag the ruler to scrub. Keys: click, Shift / Ctrl to add / toggle,
   drag to move, Alt + drag to copy, drag in empty space (or over a section that is not selected)
   to box select. Sections: click to select, drag a selected one to move it (up / down changes its
-  row), drag an end to trim (content stays in place), drag a top corner for ease in / out.
+  row), drag an end to trim (content stays in place), drag a top corner left / right for ease in /
+  out (the blend of the section: the handles show on selected sections and on clips).
   Markers: double click the marker strip to add, drag to move, right click for the kind (label,
-  gate, loop gate). Esc or right click cancels a drag. Ctrl + wheel zooms, Shift + wheel or the
-  middle button pans, the wheel scrolls rows. Right click the ruler for the playback range.
+  gate, loop gate). Esc or right click cancels a drag. Ctrl + wheel zooms (eased over a few frames,
+  around the playhead when it is in view), Shift + wheel or the middle button pans, the wheel
+  scrolls rows. Right click the ruler for the playback range. The ruler labels times before 0 as
+  negative seconds / frames, and zero is always "0".
+- **Channel rows**: the arrow of a track shows its channels. Transform shows Position, Rotation
+  and Scale, each with X, Y, Z (the stored channel names stay `loc.x`...); a key on a group row
+  stands for its three channels. A Color property shows r, g, b, a, and its bar is drawn as the
+  colour over time (a gradient over a checkerboard where it is transparent). A track on one
+  component of a colour (`color:a`) becomes a Color track on the whole property when the
+  sequence is opened (the sequence is then marked changed): the components without keys keep
+  the node's own value, so it plays the same.
+- **Clips and sub tracks**: a track type registered with `lanes` (the demo's Animation track)
+  shows a header row with sub tracks under it. "+" on the header (or "Add sub track") adds one.
+  Each clip is a bar: drag it to move it or to another sub track, drag its top left / top right
+  corner for the blend in / out. Where clips overlap the top sub track wins.
+- **Camera cut blending**: right click a cut > "Blending". With it on, the top corners of the cut
+  set its blend: the left one blends in from the cut before it (from the game camera on the
+  first cut), the right one of the last cut blends out to the game camera. Off (the default),
+  the corners resize the cut like its edges; switching it off removes the blends.
 - **Keying**: select a bound node; the inspector shows "Key transform" and "Key property", and a key
   button under every animated property. Enter keys the selected track with the node's current
   value, S keys the transform. With Auto key on, changing an animated property in the inspector or
   moving the node with the gizmo keys it at the playhead (Pilot moves too).
+- **Pilot** (Shift+P): select a camera (CineCamera or Camera3D) and fly the editor view (right mouse
+  + WASD). The view looks through the camera once, then the camera moves by as much as the view
+  moves (relative follow), so it never jumps to where the editor view was. Other nodes are refused.
 - **Inspector**: selecting keys, a section or a marker shows their fields in the inspector (time,
   values, interpolation, ease; section timing, blend, extrapolation, hold; the track's
   `key_properties`).
@@ -201,6 +222,8 @@ validation know the project types), and a game can run the same with
 
 ```gdscript
 CineRegistry.register_track(PoseHandler, {name = "Pose", menu = "Character/Pose", order = 10})
+# more info keys: aliases = ["OldName"] (former names, see below), lanes = true (clips on sub
+# tracks), section_defaults = {ease_in = 0.2} (fields / params of a section the editor adds)
 CineRegistry.register_adapter(&"character", func(node, ctx): return CharacterWrapper.new(node))
 CineRegistry.register_ease(&"in_out", MyEasing.in_out)   # override a default preset
 CineRegistry.register_sampler(&"character", func(target): return {...})
@@ -229,6 +252,14 @@ Built-in samplers: `transform` (global `pos`, `rot` as a quaternion, `scale` of 
 (`pos`, `rot`, `fov` of a Camera3D; plus `focus_distance`, `aperture` of a CineCamera) and
 `property:<path>` (one channel named after the property path, indexed paths like `position:x` too).
 `CineRegistry.sampler(name)` returns the callable.
+
+To rename a type, register the new name with `aliases = ["OldName"]`: sequences saved with the
+old name still play, and the editor rewrites them when they are opened.
+
+A channel entry of `channels()` may carry `group` and `label` for the outliner (`{name =
+&"loc.x", group = "Position", label = "X"}`). `section_color(track, section, local_t, base)`
+returning a Color makes the editor draw the section as a gradient. `to_clips(track, section)`
+backs the editor command "Convert keys to clips".
 
 Optional: `seeked`, `channels`, `section_label`, `key_properties`, `validate`, `bake`,
 `wants_target`, `always_evaluate`. Keep per playback state in `ctx`, not in the handler.

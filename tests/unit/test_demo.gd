@@ -4,7 +4,7 @@ extends "res://tests/test_base.gd"
 
 const Register := preload("res://demo/demo_register.gd")
 const Rig := preload("res://demo/character/character_rig.gd")
-const PoseTrack := preload("res://demo/tracks/pose_track.gd")
+const PoseTrack := preload("res://demo/tracks/animation_track.gd")
 const Sequences := preload("res://demo/cutscenes/sequences.gd")
 const Staging := preload("res://demo/cutscenes/staging.gd")
 const DemoEase := preload("res://demo/demo_ease.gd")
@@ -91,12 +91,106 @@ func test_pose_overlap_starts_from_half_blend() -> void:
 
 func test_pose_validate() -> void:
 	Register.register()
+	# "Pose" is the former name of the Animation track.
 	var t := CineRegistry.create_track("Pose")
+	eq(t.type, "Animation", "the former name gives the registered type")
 	var s := CineSection.make(0.0, 1.0)
 	s.add_item({"t": 0.0, "value": "idle"})
 	s.add_item({"t": 0.5, "value": "moonwalk", "ease": "nope"})
 	eq(t.validate(s, null).size(), 2, "unknown pose and ease")
 	eq(t.section_label(s), "idle > moonwalk", "label")
+	eq(t.key_properties(s, s.items[0]).size(), 3, "a key: pose, blend, ease")
+	# A clip.
+	var c := CineSection.make(0.0, 1.0)
+	c.params["pose"] = "wave"
+	eq(t.section_label(c), "wave", "clip label")
+	eq(t.validate(c, null).size(), 0, "valid clip")
+	c.params["pose"] = "moonwalk"
+	c.ease_in_curve = "nope"
+	eq(t.validate(c, null).size(), 2, "unknown pose and ease of a clip")
+	eq(t.key_properties(c, null).map(func(p): return p.name), ["pose"], "a clip has its pose")
+	eq(str(t.key_properties(null, {})), str(t.key_properties(null, null)), "a new key is a clip (a section)")
+	# A track saved under the former name plays, and reads as Animation.
+	var old := CineTrack.new()
+	old.type = "Pose"
+	ok(not old.is_missing(), "former type name still has its handler")
+	eq(old.type_name(), "Animation", "type name")
+
+
+func test_animation_clips_layer_top_wins() -> void:
+	var w := _world()
+	var b := CineBuilder.new(4.0, 30)
+	var friend := b.possess(&"friend", {path = "Friend", adapter = &"character"})
+	var th := b.track(friend, "Animation")
+	# Sub track 0 (top): wave from 1 s with a 0.5 s blend in and a 0.5 s blend out to 3 s.
+	th.section(1.0, 3.0, {pose = "wave", ease_in = 0.5, ease_out = 0.5})
+	# Sub track 1 (below): crouch over the whole sequence.
+	th.section(0.0, 4.0, {pose = "crouch", row = 1})
+	var p := _player(w, b.build())
+	p.seek(0.5)
+	_pose_close(w.friend.rig.get_pose(), Rig.pose("crouch"), 1e-3, "only the lower sub track")
+	p.seek(2.0)
+	_pose_close(w.friend.rig.get_pose(), Rig.pose("wave"), 1e-3, "the top sub track wins")
+	p.seek(1.25)
+	_pose_close(w.friend.rig.get_pose(), Rig.blend(Rig.pose("crouch"), Rig.pose("wave"), 0.5), 1e-3,
+			"blend in over the sub track below")
+	p.seek(2.75)
+	_pose_close(w.friend.rig.get_pose(), Rig.blend(Rig.pose("crouch"), Rig.pose("wave"), 0.5), 1e-3, "blend out")
+	p.seek(3.5)
+	_pose_close(w.friend.rig.get_pose(), Rig.pose("crouch"), 1e-3, "after the clip")
+	p.abort()
+
+
+func test_animation_seek_into_a_gap_shows_the_captured_pose() -> void:
+	var w := _world()
+	var before: Dictionary = w.friend.rig.get_pose()
+	var b := CineBuilder.new(4.0, 30)
+	var friend := b.possess(&"friend", {path = "Friend", adapter = &"character"})
+	b.track(friend, "Animation").section(1.0, 2.0, {pose = "wave"})
+	var p := _player(w, b.build())
+	p.seek(1.5)
+	_pose_close(w.friend.rig.get_pose(), Rig.pose("wave"), 1e-3, "in the clip")
+	p.seek(0.2)
+	_pose_close(w.friend.rig.get_pose(), before, 1e-3, "back before the clip: the pose from before")
+	p.abort()
+
+
+func test_animation_keys_to_clips_play_the_same() -> void:
+	var w := _world()
+	var b := CineBuilder.new(5.0, 30)
+	var friend := b.possess(&"friend", {path = "Friend", adapter = &"character"})
+	var th := b.track(friend, "Pose")
+	th.section(0.5, 4.5) \
+		.key(0.5, "wave", {blend = 0.4}) \
+		.key(1.5, "talk", {blend = 0.3}) \
+		.key(3.0, "shrug", {blend = 0.5, ease = "linear"})
+	var seq := b.build()
+	var start_pose: Dictionary = w.friend.rig.get_pose()
+	var p := _player(w, seq)
+	var times := [0.5, 0.7, 1.0, 1.5, 1.65, 2.5, 3.0, 3.25, 4.0, 4.5]
+	var want: Array = []
+	for t in times:
+		p.seek(t)
+		want.append(w.friend.rig.get_pose())
+	p.abort()
+	const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
+	var ur := UndoRedo.new()
+	var cmd := Commands.new(ur, seq)
+	var clips: Array = cmd.convert_to_clips(th.track, th.track.sections[0])
+	eq(clips.size(), 3, "one clip per key")
+	eq(th.track.sections.size(), 3, "the section of keys is replaced")
+	near(clips[0].end, 1.8, 1e-9, "a clip lasts until the next blend is over")
+	near(clips[2].end, 4.5, 1e-9, "the last clip ends with the section")
+	eq(clips[2].ease_in_curve, "linear", "ease of the key")
+	w.friend.rig.set_pose(start_pose)   # the first run kept its last pose
+	var p2 := _player(w, seq)
+	for i in times.size():
+		p2.seek(times[i])
+		_pose_close(w.friend.rig.get_pose(), want[i], 1e-3, "clips == keys at %.2f" % times[i])
+	p2.abort()
+	ur.undo()
+	eq(th.track.sections.size(), 1, "undo gives the keys back")
+	ur.free()
 
 
 func test_character_adapter_paths() -> void:
@@ -121,8 +215,10 @@ func test_register_script_setting() -> void:
 			"project setting")
 	CineRegistry.reset()
 	ok(CineRegistry.load_project_registration(), "registration ran")
-	for n in ["Pose", "Dialogue", "Fade"]:
+	for n in ["Animation", "Dialogue", "Fade"]:
 		ok(CineRegistry.track_names().has(n), n + " registered")
+	ok(CineRegistry.track_handler("Pose") != null, "the former name Pose still resolves")
+	ok(CineRegistry.track_info("Animation").get("lanes", false), "Animation has sub tracks")
 	ok(CineRegistry.has_ease("smooth"), "project ease registered")
 	near(CineRegistry.apply_ease("smooth", 0.25), DemoEase.smooth(0.25), 1e-12, "same curve")
 
@@ -142,7 +238,7 @@ func test_saved_sequences_reference_no_project_scripts() -> void:
 		var text := FileAccess.get_file_as_string(path)
 		ok(text != "", path + " exists (demo/build_demo.gd)")
 		ok(not text.contains("demo/tracks") and not text.contains("demo_register"), path + " has no project script")
-		ok(text.contains("type = \"Pose\""), path + " has Pose tracks")
+		ok(text.contains("type = \"Animation\""), path + " has Animation tracks")
 	Register.register()
 	var built := Sequences.build_pickup()
 	var saved: CineSequence = load("res://demo/sequences/pickup.tres")
@@ -290,7 +386,7 @@ func test_abort_keeps_game_state() -> void:
 	ok(not w.dialogue.visible, "dialogue restored (RESTORE)")
 
 
-## ROADMAP stage 4: a key time changed through the editor commands is saved and changes the run.
+## ROADMAP stage 4: a clip moved through the editor commands is saved and changes the run.
 ## Also checks the hero turn of the duet acts on the node (Transform track on an adapter binding).
 func test_editor_edit_reaches_the_run() -> void:
 	const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
@@ -300,20 +396,20 @@ func test_editor_edit_reaches_the_run() -> void:
 	var path := "user://cine_test/duet_edited.tres"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://cine_test"))
 	var seq: CineSequence = ResourceLoader.load("res://demo/sequences/duet.tres", "", ResourceLoader.CACHE_MODE_IGNORE)
-	var pose_tr: CineTrack = seq.find_binding(&"friend").find_track("Pose")
-	var s: CineSection = pose_tr.sections[0]
-	var key_t: float = s.items[1].t
-	var seq_t := s.start + (key_t - s.clip_in) / s.rate
-	# Pose just after the key, before the edit.
+	var pose_tr: CineTrack = seq.find_binding(&"friend").find_track("Animation")
+	var s: CineSection = pose_tr.sections[1]
+	eq(s.params.get("pose"), "talk", "the second clip of the friend")
+	var seq_t := s.start
+	# Pose just after the clip's blend, before the edit.
 	var p := _player(w, seq)
 	p.seek(seq_t + 0.3)
 	var before: Dictionary = w.friend.rig.get_pose() if w.friend.get("rig") else Rig.new(w.friend).get_pose()
 	p.abort()
-	# Move that key 1 s later through the editor commands, save like the editor (authored).
+	# Move that clip 1 s later through the editor commands, save like the editor (authored).
 	var ur := UndoRedo.new()
 	var cmd := Commands.new(ur, seq)
-	cmd.begin("Move key")
-	cmd.move_keys_live([Selection.key(pose_tr, s, key_t, &"", true)], 1.0)
+	cmd.begin("Move sections")
+	cmd.move_sections_live([s], 1.0)
 	cmd.commit()
 	seq.authored = true
 	eq(ResourceSaver.save(seq, path), OK, "saved")
@@ -325,8 +421,8 @@ func test_editor_edit_reaches_the_run() -> void:
 	var worst := 0.0
 	for j in Rig.JOINTS:
 		worst = maxf(worst, _angle_deg(before[j], after[j]))
-	ok(worst > 1.0, "moving the key changes the pose at that time (%.2f deg)" % worst)
-	near(float(again.find_binding(&"friend").find_track("Pose").sections[0].items[1].t), key_t + 1.0, 1e-6, "saved key time")
+	ok(worst > 1.0, "moving the clip changes the pose at that time (%.2f deg)" % worst)
+	near(again.find_binding(&"friend").find_track("Animation").sections[1].start, seq_t + 1.0, 1e-6, "saved clip time")
 	p2.abort()
 	# The duet turns the hero (its binding has the character adapter; completion KEEP).
 	var want := Staging.yaw_to(Staging.ITEM_SPOT, Staging.FRIEND_POS)

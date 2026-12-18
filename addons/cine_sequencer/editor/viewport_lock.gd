@@ -13,7 +13,7 @@ const MODE_NAMES := ["Off", "A: attach camera RID", "B: write editor camera", "C
 
 var viewport_index := 0
 var lock_mode: LockMode = LockMode.OFF
-## Node3D written by Pilot (a CineCamera or any Node3D).
+## Camera moved by Pilot (a CineCamera or a Camera3D).
 var pilot_target: Node3D
 ## Camera3D the preview writes the cut result to (owner-less, inside the edited scene).
 var lock_camera: Camera3D
@@ -21,6 +21,10 @@ var log_fn: Callable
 
 var _pilot_on := false
 var _saved_fov := -1.0
+var _view_before: Transform3D
+var _view_written: Transform3D
+var _view_prev: Transform3D
+var _await_snap := false
 var _pre_draw_connected := false
 var _ui_toggled: Object
 var _saved_editor_xf: Transform3D
@@ -43,19 +47,34 @@ func editor_camera() -> Camera3D:
 
 
 # --- Pilot ----------------------------------------------------------------------------------------
+# The editor camera keeps its own navigation state (private), so a transform written to it lasts only
+# until the next navigation input, when the view snaps back to where it was. Pilot therefore moves the
+# target by how much the view moved each frame (relative follow), never by copying the view. A snap
+# back of the view after the look-through write is not a move and is ignored.
+
+## Pilot targets: cut cameras only.
+static func is_pilot_target(n: Node) -> bool:
+	return n is CineCamera or n is Camera3D
+
 
 func set_pilot(on: bool) -> void:
 	var cam := editor_camera()
 	if on and (pilot_target == null or cam == null):
-		_log("Pilot: select a Node3D / CineCamera first")
+		_log("Pilot: select a camera (CineCamera / Camera3D) first")
+		return
+	if on and not is_pilot_target(pilot_target):
+		_log("Pilot: %s is not a camera" % pilot_target.name)
 		return
 	_pilot_on = on
 	if on:
-		# One shot: move the editor camera onto the target, then follow the editor camera.
-		_move_editor_camera_to(pilot_target.global_transform)
-		if pilot_target is CineCamera:
-			_saved_fov = cam.fov
-			cam.fov = pilot_target.fov
+		# Look through the target once. _view_before is where the view snaps back to.
+		_view_before = cam.global_transform
+		_view_written = pilot_target.global_transform
+		_view_prev = _view_written
+		_await_snap = true
+		_move_editor_camera_to(_view_written)
+		_saved_fov = cam.fov
+		cam.fov = pilot_target.fov
 		_log("Pilot on: %s" % pilot_target.name)
 	else:
 		if _saved_fov > 0.0 and cam != null:
@@ -69,11 +88,29 @@ func is_piloting() -> bool:
 
 
 func _move_editor_camera_to(xf: Transform3D) -> void:
-	# The editor camera's own navigation state is private, so writing its transform may be undone by
-	# the next navigation input. A one shot move is all Pilot needs.
 	var cam := editor_camera()
 	if cam != null:
 		cam.global_transform = xf
+
+
+func _pilot_process() -> void:
+	if not _pilot_on or pilot_target == null or not is_instance_valid(pilot_target):
+		return
+	var cam := editor_camera()
+	if cam == null:
+		return
+	var now := cam.global_transform
+	if now.is_equal_approx(_view_prev):
+		return
+	if _await_snap:
+		# First view change after the look-through write: if it lands nearer the view from before
+		# Pilot, the editor snapped back; measure the move from there.
+		_await_snap = false
+		if now.origin.distance_to(_view_before.origin) < now.origin.distance_to(_view_written.origin):
+			_view_prev = _view_before
+	var delta := now * _view_prev.affine_inverse()
+	pilot_target.global_transform = delta * pilot_target.global_transform
+	_view_prev = now
 
 
 # --- Lock -----------------------------------------------------------------------------------------
@@ -128,10 +165,7 @@ func _unlock() -> void:
 
 ## Called every editor frame by the panel.
 func process() -> void:
-	if _pilot_on and pilot_target != null and is_instance_valid(pilot_target):
-		var cam := editor_camera()
-		if cam != null:
-			pilot_target.global_transform = cam.global_transform
+	_pilot_process()
 	if lock_mode == LockMode.B_WRITE_EDITOR_CAMERA and lock_camera != null:
 		var cam := editor_camera()
 		if cam != null:

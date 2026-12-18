@@ -165,6 +165,10 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 		return
 	seq.migrate()
 	seq.ensure_ids()
+	# Former track type names, "color:a" tracks -> Color tracks: the sequence then needs a save.
+	var upgraded := Commands.upgrade(seq)
+	if upgraded > 0:
+		cmd.dirty[seq] = true
 	if seq.resource_path != "":
 		_mtime[seq.resource_path] = FileAccess.get_modified_time(seq.resource_path)
 	_apply_range()
@@ -188,6 +192,13 @@ func _open_preview() -> void:
 	if not preview.player.evaluated.is_connected(_on_evaluated):
 		preview.player.evaluated.connect(_on_evaluated)
 	log_line("Opened %s on %s" % [_seq_title(), root.name])
+
+
+## The value captured for a track when the preview started (the timeline tints gradient bars with
+## the colour components the track does not key).
+func track_base(tr: CineTrack) -> Variant:
+	var ctx := preview.context() if preview.is_ready() else null
+	return ctx.pre.get(tr.id) if ctx != null else null
 
 
 func _seq_title() -> String:
@@ -244,6 +255,9 @@ func _on_history_changed() -> void:
 
 func edited_live() -> void:
 	preview.refresh()
+	# A clip dragged below the last sub track needs its row while the drag goes on.
+	rows.build(sequence)
+	_update_scroll()
 	outliner.queue_redraw()
 	_refresh_proxy_values()
 
@@ -627,8 +641,9 @@ func has_key_now(node: Object, prop: String) -> bool:
 	return false
 
 
-## Enter: key the selected track at the playhead with the current value.
-func key_selected_track() -> void:
+## Enter: key the selected track at the playhead with the current value. row: the section row
+## (sub track) a new section goes to.
+func key_selected_track(row := 0) -> void:
 	var tr := sel.track
 	if tr == null:
 		return
@@ -651,7 +666,7 @@ func key_selected_track() -> void:
 	elif tr is CineEventTrack:
 		cmd.add_item(tr, time, {"name": &"event"})
 	elif tr is CineCameraCutTrack:
-		cmd.add_section(tr, time)
+		add_section_at(tr, time, row)
 	else:
 		var props := tr.key_properties(null, {})
 		# Fields that do not depend on the key belong to the section (one line of dialogue...).
@@ -664,12 +679,24 @@ func key_selected_track() -> void:
 				vals[StringName(c.name)] = c.get("default", 0.0)
 			cmd.key_values(tr, time, vals)
 		elif props.is_empty():
-			cmd.add_section(tr, time)
+			add_section_at(tr, time, row)
 		else:
 			var item := {}
 			for p in props:
 				item[p.name] = _default_for(p)
 			cmd.add_item(tr, time, item)
+
+
+## A new section of a track at t: the track type's section_defaults (register_track info) and the
+## first choice of each enum field of the section (a clip starts with a pose, not an empty name).
+func add_section_at(tr: CineTrack, t: float, row := 0) -> CineSection:
+	var opts: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {}).duplicate()
+	for p in tr.key_properties(null, null):
+		var hs := str(p.get("hint_string", ""))
+		if int(p.get("hint", 0)) == PROPERTY_HINT_ENUM and hs != "" and not hs.begins_with("$") \
+				and not opts.has(str(p.name)):
+			opts[str(p.name)] = hs.split(",")[0]
+	return cmd.add_section(tr, t, maxi(row, 0), 2.0, opts)
 
 
 static func _default_for(p: Dictionary) -> Variant:
@@ -918,10 +945,16 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_add(_menu, "Move down", func(): cmd.move_binding(b, 1))
 			_menu.add_separator()
 			_menu_add(_menu, "Delete binding", func(): cmd.remove_binding(b))
-		"track", "channel":
+		"track", "channel", "group", "subtrack":
 			var tr: CineTrack = r.track
-			_menu_add(_menu, "Key at the playhead (Enter)", _key_track_at.bind(tr, -1.0), tr.locked)
-			_menu_add(_menu, "Add section at the playhead", func(): cmd.add_section(tr, time), tr.locked)
+			var lane: int = maxi(r.lane, 0)
+			_menu_add(_menu, "Key at the playhead (Enter)", _key_track_at.bind(tr, -1.0, lane), tr.locked)
+			_menu_add(_menu, "Add section at the playhead", func(): add_section_at(tr, time, lane), tr.locked)
+			if Rows.is_laned(tr):
+				_menu_add(_menu, "Add sub track", func(): cmd.add_lane(tr), tr.locked)
+			if r.kind == "subtrack":
+				_menu_add(_menu, "Delete sub track", func(): cmd.remove_lane(tr, lane),
+						tr.locked or Rows.lane_count(tr) <= 1)
 			if Rows.has_channels(tr):
 				_menu_check(_menu, "Show channels", rows.expanded.has(tr), func():
 					if rows.expanded.has(tr):
@@ -966,8 +999,17 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 		"section", "edge", "ease":
 			var s: CineSection = h.section
 			var tr: CineTrack = rows.rows[h.row].track
-			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t), tr.locked)
-			_menu_add(_menu, "Add section here (new row)", func(): cmd.add_section(tr, t, s.row + 1), tr.locked)
+			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, s.row), tr.locked)
+			_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), tr.locked)
+			if tr is CineCameraCutTrack:
+				# Off by default: with it on, the top corners of the cut set its blend.
+				var blending := Commands.cut_blending(s)
+				_menu_check(_menu, "Blending (drag the top corners)", blending, func():
+					cmd.set_cut_blending(s, not blending))
+			if not s.items.is_empty() and tr.handler() != null and not tr.handler().to_clips(tr, s).is_empty():
+				_menu_add(_menu, "Convert keys to clips", func():
+					cmd.convert_to_clips(tr, s)
+					sel.clear(), tr.locked)
 			_menu_check(_menu, "Hold until done", s.hold_until_done, func():
 				cmd.set_props(s, {"hold_until_done": not s.hold_until_done}, "Hold until done"))
 			_menu_add(_menu, "Edit in the inspector", func():
@@ -1001,20 +1043,21 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			var r: Dictionary = rows.rows[h.row] if h.row >= 0 else {}
 			var tr: CineTrack = r.get("track")
 			if tr != null:
-				_menu_add(_menu, "Key here", _key_track_at.bind(tr, t), tr.locked)
-				_menu_add(_menu, "Add section here", func(): cmd.add_section(tr, t), tr.locked)
+				var lane: int = maxi(r.lane, 0)
+				_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, lane), tr.locked)
+				_menu_add(_menu, "Add section here", func(): add_section_at(tr, t, lane), tr.locked)
 			_menu_add(_menu, "Paste at the playhead (Ctrl+V)", func(): _paste(time), sel.clipboard.is_empty())
 		_:
 			return
 	_popup(pos)
 
 
-## Keys a track at t (t < 0: at the playhead).
-func _key_track_at(tr: CineTrack, t: float) -> void:
+## Keys a track at t (t < 0: at the playhead). row: the section row for a new section.
+func _key_track_at(tr: CineTrack, t: float, row := 0) -> void:
 	if t >= 0.0:
 		scrub(t)
 	sel.track = tr
-	key_selected_track()
+	key_selected_track(row)
 
 
 func _set_range(a: float, b: float) -> void:
@@ -1165,10 +1208,13 @@ func _add_property_track() -> void:
 
 func set_pilot(on: bool) -> void:
 	var target: Node3D = null
+	var skipped := ""
 	for n in EditorInterface.get_selection().get_selected_nodes():
-		if n is Node3D:
+		if ViewportLock.is_pilot_target(n):
 			target = n
 			break
+		if n is Node3D and skipped == "":
+			skipped = n.name
 	if target == null and preview.is_ready() and preview.player.is_active():
 		var ctx := preview.context()
 		var cam_id := ctx.camera_binding
@@ -1180,6 +1226,8 @@ func set_pilot(on: bool) -> void:
 				if n is CineCamera:
 					target = n
 					break
+	if on and target == null and skipped != "":
+		log_line("Pilot moves cameras only (%s is not a camera)" % skipped)
 	_lock.pilot_target = target
 	_lock.set_pilot(on)
 	_toolbar.pilot_btn.set_pressed_no_signal(_lock.is_piloting())

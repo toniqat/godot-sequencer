@@ -70,6 +70,8 @@ func seeked(target: Object, ctx: CineContext) -> void:
 
 
 ## [{name: StringName, type: CineChannel.ValueType, default: float, min: float, max: float}]
+## Optional, for the editor outliner: group (channels with the same group name sit under one
+## row: "Position" > X, Y, Z) and label (the row text instead of the channel name).
 func channels() -> Array:
 	var h := handler()
 	return h.channels(self) if h != null else []
@@ -78,6 +80,13 @@ func channels() -> Array:
 func section_label(section: CineSection) -> String:
 	var h := handler()
 	return h.section_label(self, section) if h != null else ""
+
+
+## The colour a section stands for at section local time, or null. The editor draws sections that
+## give one as a colour gradient. base: the value captured when the preview started (may be null).
+func section_color(section: CineSection, local_t: float, base: Variant) -> Variant:
+	var h := handler()
+	return h.section_color(self, section, local_t, base) if h != null else null
 
 
 ## Editable fields shown in the editor inspector: key == null for a selected section (the fields
@@ -140,7 +149,7 @@ func is_missing() -> bool:
 
 func type_name() -> String:
 	if type != "":
-		return type
+		return CineRegistry.canonical_track_name(type)
 	return CineRegistry.name_of_track(self)
 
 

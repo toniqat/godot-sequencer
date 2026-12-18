@@ -48,6 +48,33 @@ func section_label(_section: CineSection) -> String:
 	return String(property)
 
 
+## "color:a" -> ["color", "a"]: a path that ends in one component of a Color (only Color has the
+## sub names r, g, b, a). Anything else gives an empty array. The editor keeps such a path as a
+## Color track on the whole property with only that channel keyed: compose() takes the other
+## components from the captured value, so the result is the same.
+static func color_component(path: String) -> PackedStringArray:
+	var i := path.rfind(":")
+	if i <= 0:
+		return PackedStringArray()
+	var comp := path.substr(i + 1)
+	if not comp in ["r", "g", "b", "a"]:
+		return PackedStringArray()
+	return PackedStringArray([path.substr(0, i), comp])
+
+
+## A Color track is drawn as a gradient: the keyed components, the others from base.
+func section_color(section: CineSection, local_t: float, base: Variant) -> Variant:
+	if value_type != TYPE_COLOR:
+		return null
+	var out: Color = base if base is Color else Color.WHITE
+	var names := channel_names_for(TYPE_COLOR)
+	for i in 4:
+		var c: CineChannel = section.channels.get(names[i])
+		if c != null and c.key_count() > 0:
+			out[i] = c.sample(local_t)
+	return out
+
+
 func capture(target: Object, _ctx: CineContext) -> Variant:
 	if target == null or property.is_empty():
 		return null

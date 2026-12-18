@@ -145,7 +145,7 @@ godot-sequencer/
 - 2026-12-17, 3단계: 수직 슬라이스 (`demo/`). 사용자 결정: 가변 길이는 Gate (D12), 완료된 항목은 ROADMAP 에서 지움.
   프로젝트 쪽: 등록 스크립트(`demo_register.gd`, 프로젝트 설정 `cine_sequencer/register_script`), 기본 도형 관절
   캐릭터 + `@tool` 아닌 캐릭터 스크립트와 래퍼(`character_rig.gd`), `character` 어댑터, 프로젝트 이징 `smooth` / `snap`,
-  프로젝트 트랙 Pose(이름 포즈 블렌드, 블렌드 도중 키는 반쯤 섞인 포즈에서 시작) / Dialogue(`hold_until_done` 줄,
+  프로젝트 트랙 Animation(예전 이름 Pose. 포즈 클립을 하위 트랙에 놓고 위쪽 모서리로 블렌드, 예전 키 방식도 재생) / Dialogue(`hold_until_done` 줄,
   타이핑) / Fade, 샘플러 `character`. 컷씬 A: 코드 버전(`pickup_code.gd`, 타이머 await 사슬 + 트윈, 걷기 길이는 시작
   위치에 달림)을 녹화해 `demo/golden/pickup.golden.json`으로 두고, 빌더로 옮긴 시퀀스(`build_pickup`, 걷기는 이벤트 +
   게이트)를 비교. 컷씬 B(`build_duet`): 카메라 한 대 달리, 두 캐릭터 포즈, 대사 2줄(게이트), 페이드 인 / 아웃, 주인공

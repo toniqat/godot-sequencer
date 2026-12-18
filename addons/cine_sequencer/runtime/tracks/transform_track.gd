@@ -3,7 +3,8 @@ class_name CineTransformTrack
 extends CineTrack
 ## Location, rotation (euler degrees, YXZ like Node3D) and scale of a Node3D, relative to the
 ## player's origin. Channels: loc.x/y/z, rot.x/y/z, scale.x/y/z. A channel missing from every
-## active section keeps the captured value. Section param quat_interp: true slerps rotation
+## active section keeps the captured value. The editor shows them as Position / Rotation / Scale,
+## each with X, Y, Z. Section param quat_interp: true slerps rotation
 ## between keys (the rot channels should share key times).
 
 func wants_adapter() -> bool:
@@ -18,12 +19,17 @@ const SCL := [&"scale.x", &"scale.y", &"scale.z"]
 @export var use_origin := true
 
 
+## Outliner groups: the stored channel names stay loc.* / rot.* / scale.*.
+const GROUPS := [["Position", LOC, 0.0], ["Rotation", ROT, 0.0], ["Scale", SCL, 1.0]]
+const AXES := ["X", "Y", "Z"]
+
+
 func channels() -> Array:
 	var out: Array = []
-	for n in LOC + ROT:
-		out.append({"name": n, "type": CineChannel.ValueType.FLOAT, "default": 0.0})
-	for n in SCL:
-		out.append({"name": n, "type": CineChannel.ValueType.FLOAT, "default": 1.0})
+	for g in GROUPS:
+		for i in 3:
+			out.append({"name": g[1][i], "type": CineChannel.ValueType.FLOAT, "default": g[2],
+					"group": g[0], "label": AXES[i]})
 	return out
 
 

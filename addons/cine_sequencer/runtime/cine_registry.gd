@@ -30,6 +30,7 @@ const BUILTIN_INFO := {
 }
 
 static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}
+static var _aliases: Dictionary = {}       # former track name -> registered name
 static var _adapters: Dictionary = {}      # name -> Callable(node, ctx) -> Object
 static var _eases: Dictionary = {}         # name -> Callable(u) -> float
 static var _samplers: Dictionary = {}      # name -> Callable(target) -> Dictionary
@@ -64,7 +65,10 @@ static func _ensure_builtins() -> void:
 ## Registers a project track type. handler: a CineTrackHandler instance, or a script extending
 ## CineTrackHandler. info keys: name (required, stored in the sequence: do not rename), menu,
 ## binding_filter: Callable(node) -> bool, master: bool, order: int (evaluation order, default 0),
-## color: Color, icon: Texture2D.
+## color: Color, icon: Texture2D, aliases: former names of the type (sequences saved with one
+## still load; the editor rewrites them to `name`), lanes: bool (the editor shows the track as a
+## header with sub tracks of clips, the top one wins), section_defaults: Dictionary (fields and
+## params of a section the editor adds).
 static func register_track(handler: Variant, info: Dictionary) -> void:
 	_ensure_builtins()
 	var n: String = info.get("name", "")
@@ -76,16 +80,26 @@ static func register_track(handler: Variant, info: Dictionary) -> void:
 	if not i.has("order"):
 		i["order"] = 0
 	_tracks[n] = {"handler": h, "info": i}
+	for a in i.get("aliases", []):
+		_aliases[str(a)] = n
 
 
 static func unregister_track(name: String) -> void:
 	if not BUILTIN_TRACKS.has(name):
 		_tracks.erase(name)
+		for a in _aliases.keys():
+			if _aliases[a] == name:
+				_aliases.erase(a)
+
+
+## The registered name for a track type name (a former name gives the current one).
+static func canonical_track_name(name: String) -> String:
+	return _aliases.get(name, name)
 
 
 static func track_handler(name: String) -> CineTrackHandler:
 	_ensure_builtins()
-	var e: Dictionary = _tracks.get(name, {})
+	var e: Dictionary = _tracks.get(canonical_track_name(name), {})
 	return e.get("handler")
 
 
@@ -103,7 +117,7 @@ static func track_script(name: String) -> Script:
 
 static func track_info(name: String) -> Dictionary:
 	_ensure_builtins()
-	var e: Dictionary = _tracks.get(name, {})
+	var e: Dictionary = _tracks.get(canonical_track_name(name), {})
 	return e.get("info", {})
 
 
@@ -124,7 +138,7 @@ static func create_track(name: String) -> CineTrack:
 		return s.new()
 	if track_handler(name) != null:
 		var t := CineTrack.new()
-		t.type = name
+		t.type = canonical_track_name(name)
 		return t
 	push_error("CineRegistry: unknown track type '%s'" % name)
 	return null
@@ -265,6 +279,7 @@ static func reset() -> void:
 ## calls it on exit: scripts and callables left in static variables crash the editor at exit.
 static func clear() -> void:
 	_tracks.clear()
+	_aliases.clear()
 	_adapters.clear()
 	_eases.clear()
 	_samplers.clear()

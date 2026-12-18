@@ -6,12 +6,12 @@ plays two cutscenes. The plugin never references this folder.
 
 | Path | Role |
 |---|---|
-| `demo_register.gd` | The project's registration (`static func register()`): tracks Pose, Dialogue, Fade; adapter `character`; eases `smooth`, `snap`; sampler `character`. Named by the project setting `cine_sequencer/register_script`, so the editor runs it too |
+| `demo_register.gd` | The project's registration (`static func register()`): tracks Animation (former name Pose, kept as an alias), Dialogue, Fade; adapter `character`; eases `smooth`, `snap`; sampler `character`. Named by the project setting `cine_sequencer/register_script`, so the editor runs it too |
 | `demo_ease.gd` | The project's own easing functions. The code cutscene calls them, the registry gets the same functions, so sequence keys follow the same curves |
 | `character/character.tscn` | A jointed character made of primitive shapes (generated) |
 | `character/demo_character.gd` | Game side character script: `play_pose()` with tweens, `walk_to()` (length depends on the distance), `finish_walk()`, `stop_walk()`. Not `@tool` on purpose |
 | `character/character_rig.gd` | Wrapper on the node tree: named poses, `get_pose()` / `set_pose()`, slerp blend, the sampler. Not `@tool`; created with `new()` it works in the editor too |
-| `tracks/pose_track.gd` | Pose: named pose keys with a blend time and ease; a key that starts during the previous blend starts from the half blended pose (like a tween from the current pose), computed from the keys, so evaluation stays pure. The editor inspector shows a key's pose, blend and ease (`key_properties`; the section itself has none) |
+| `tracks/animation_track.gd` | Animation (formerly Pose): pose clips on sub tracks. A clip is a section with the param `pose`; its ease in / out is the blend (drag the top corners in the editor). Lower sub tracks are applied first, so the top one wins where clips overlap; on one sub track the later clip is on top and blends in over the one before (`make_clips` builds such a chain). Sections of pose keys (the former format: blend time and ease per key) still play; "Convert keys to clips" in the editor replaces them (`to_clips`). After a seek the captured pose is put back first, so a gap shows it |
 | `tracks/dialogue_track.gd` | Dialogue: one line per section on a Label, types on with section time; with `hold_until_done` the line waits for its gate |
 | `tracks/fade_track.gd` | Fade: channel `alpha` written to `color:a` (or another property) of a ColorRect |
 | `cutscenes/staging.gd` | Positions and camera framings shared by the world and both versions of cutscene A |

@@ -12,6 +12,7 @@ extends RefCounted
 
 const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
 const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
+const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 
 ## Emitted after every change (live drag steps, commit, undo, redo).
 signal edited
@@ -325,6 +326,11 @@ func add_track(binding: CineBinding, type_name: String, opts := {}) -> CineTrack
 	if tr is CinePropertyTrack:
 		tr.property = NodePath(str(opts.get("property", "")))
 		tr.value_type = int(opts.get("value_type", TYPE_FLOAT))
+		# "color:a": a Color track on the whole property (r, g, b, a rows, gradient bar).
+		var cc := CinePropertyTrack.color_component(String(tr.property))
+		if not cc.is_empty() and tr.value_type == TYPE_FLOAT:
+			tr.property = NodePath(cc[0])
+			tr.value_type = TYPE_COLOR
 	begin("Add %s track" % type_name)
 	if binding != null:
 		touch(binding)
@@ -368,6 +374,31 @@ func move_track(tr: CineTrack, delta: int) -> void:
 	commit()
 
 
+## Adds a sub track (a section row) to a laned track.
+func add_lane(tr: CineTrack) -> void:
+	begin("Add sub track")
+	touch(tr)
+	tr.settings["lanes"] = Rows.lane_count(tr) + 1
+	commit()
+
+
+## Removes a sub track with its clips; the ones below move up.
+func remove_lane(tr: CineTrack, lane: int) -> void:
+	var count := Rows.lane_count(tr)
+	begin("Delete sub track")
+	touch(tr)
+	for s in tr.sections.duplicate():
+		if s == null:
+			continue
+		if s.row == lane:
+			tr.sections.erase(s)
+		elif s.row > lane:
+			touch(s)
+			s.row -= 1
+	tr.settings["lanes"] = maxi(1, count - 1)
+	commit()
+
+
 ## The binding holding a track, the sequence for master tracks, null when not in the sequence.
 func owner_of_track(tr: CineTrack) -> Resource:
 	if sequence.master_tracks.has(tr):
@@ -397,7 +428,8 @@ func track_of_section(s: CineSection) -> CineTrack:
 # --- sections --------------------------------------------------------------------------------------
 
 ## A new section from t: until the next section on the same row or 2 s, within the sequence.
-func add_section(tr: CineTrack, t: float, row := 0, length := 2.0) -> CineSection:
+## opts: section properties (ease_in...) and, for any other name, section params.
+func add_section(tr: CineTrack, t: float, row := 0, length := 2.0, opts := {}) -> CineSection:
 	var end := minf(t + length, sequence.length)
 	for s in tr.sections:
 		if s != null and s.row == row and s.start > t + 1e-6:
@@ -410,6 +442,12 @@ func add_section(tr: CineTrack, t: float, row := 0, length := 2.0) -> CineSectio
 		var cams := camera_bindings()
 		if not cams.is_empty():
 			sec.params = {"camera": cams[0].id}
+	for k in opts:
+		if k in sec:
+			sec.set(k, opts[k])
+		else:
+			sec.params[k] = opts[k]
+	sec.ease_in = minf(sec.ease_in, sec.length())
 	begin("Add section")
 	touch(tr)
 	tr.sections.append(sec)
@@ -456,15 +494,163 @@ func resize_section_live(s: CineSection, edge: int, new_t: float) -> void:
 	live()
 
 
-## Sets ease_in (edge < 0) or ease_out (edge > 0) of a section from a time (live).
+## Sets ease_in (edge < 0) or ease_out (edge > 0) of a section from a time (live). On a camera
+## cut the same drag sets the cut's blend (blend_param).
 func ease_section_live(s: CineSection, edge: int, at_t: float) -> void:
 	touch(s)
 	revert()
+	var tr := track_of_section(s)
+	if tr is CineCameraCutTrack:
+		var param := blend_param(tr, s, edge)
+		if param != "":
+			var v := at_t - s.start if edge < 0 else s.end - at_t
+			s.params[param] = clampf(v, 0.0, s.length())
+		live()
+		return
 	if edge < 0:
 		s.ease_in = clampf(at_t - s.start, 0.0, s.length())
 	else:
 		s.ease_out = clampf(s.end - at_t, 0.0, s.length())
 	live()
+
+
+# --- blend handles (the top corners of a section) ----------------------------------------------------
+
+## Camera cut blending is edited with the corner handles only after it is switched on for the cut
+## (context menu), or when the cut already has a blend.
+static func cut_blending(s: CineSection) -> bool:
+	if s.params.get("blending", false):
+		return true
+	for n in ["blend_in", "from_game", "blend_out"]:
+		if float(s.params.get(n, 0.0)) > 0.0:
+			return true
+	return false
+
+
+## The cut param a corner of a cut section edits: the left one blends in from the cut before it
+## (blend_in; from_game on the first cut), the right one blends out to the game camera on the
+## last cut (blend_out). "" when that corner has no blend.
+static func blend_param(tr: CineTrack, s: CineSection, edge: int) -> String:
+	var first := true
+	var last := true
+	for o in tr.sections:
+		if o == null or o == s:
+			continue
+		if o.start < s.start:
+			first = false
+		if o.start >= s.start:
+			last = false
+	if edge < 0:
+		return "from_game" if first else "blend_in"
+	return "blend_out" if last else ""
+
+
+## True when dragging that top corner of a section sets a blend.
+static func can_blend(tr: CineTrack, s: CineSection, edge: int) -> bool:
+	if tr is CineCameraCutTrack:
+		return cut_blending(s) and blend_param(tr, s, edge) != ""
+	return true
+
+
+## Blend length in seconds at the start (edge < 0) or end of a section, as drawn in the timeline.
+static func blend_len(tr: CineTrack, s: CineSection, edge: int) -> float:
+	if tr is CineCameraCutTrack:
+		var param := blend_param(tr, s, edge)
+		return clampf(float(s.params.get(param, 0.0)), 0.0, s.length()) if param != "" else 0.0
+	return s.ease_in if edge < 0 else s.ease_out
+
+
+## Switches the corner blend handles of a camera cut on, or off (which also removes its blends).
+func set_cut_blending(s: CineSection, on: bool) -> void:
+	begin("Cut blending")
+	touch(s)
+	s.params["blending"] = on
+	if not on:
+		for n in ["blend_in", "from_game", "blend_out"]:
+			s.params.erase(n)
+	commit()
+
+
+## Replaces a section of item keys with clips, one per key (the track handler's to_clips).
+## Returns the clips, [] when the track has no such conversion.
+func convert_to_clips(tr: CineTrack, s: CineSection) -> Array:
+	var h := tr.handler()
+	var clips: Array = h.to_clips(tr, s) if h != null else []
+	if clips.is_empty():
+		return clips
+	begin("Convert keys to clips")
+	touch(tr)
+	var i := tr.sections.find(s)
+	tr.sections.remove_at(i)
+	for c in clips:
+		tr.sections.insert(i, c)
+		i += 1
+	commit()
+	return clips
+
+
+# --- opening ------------------------------------------------------------------------------------------
+
+## Brings a sequence up to date when the editor opens it, without an undo step: track types saved
+## under a former name get the registered one, and a Property track on one component of a colour
+## ("color:a") becomes a Color track on the whole property (same result, see
+## CinePropertyTrack.color_component). Returns how many tracks changed.
+static func upgrade(seq: CineSequence) -> int:
+	var n := _upgrade_tracks(seq.master_tracks)
+	for b in seq.all_bindings():
+		n += _upgrade_tracks(b.tracks)
+	return n
+
+
+static func _upgrade_tracks(tracks: Array) -> int:
+	var n := 0
+	for tr in tracks.duplicate():
+		if tr == null:
+			continue
+		if tr.type != "" and CineRegistry.canonical_track_name(tr.type) != tr.type:
+			tr.type = CineRegistry.canonical_track_name(tr.type)
+			n += 1
+		if not (tr is CinePropertyTrack and tr.value_type == TYPE_FLOAT):
+			continue
+		var cc := CinePropertyTrack.color_component(String(tr.property))
+		if cc.is_empty():
+			continue
+		var comp := StringName(cc[1])
+		var whole: CinePropertyTrack = null
+		for o in tracks:
+			if o is CinePropertyTrack and o != tr and o.value_type == TYPE_COLOR and String(o.property) == cc[0]:
+				whole = o
+		if whole == null:
+			tr.property = NodePath(cc[0])
+			tr.value_type = TYPE_COLOR
+			for s in tr.sections:
+				if s != null and s.channels.has(&"value"):
+					s.channels[comp] = s.channels[&"value"]
+					s.channels.erase(&"value")
+			n += 1
+		elif _same_sections(whole, tr, comp):
+			# Another component of the same colour: one more channel of the Color track.
+			for i in tr.sections.size():
+				if tr.sections[i].channels.has(&"value"):
+					whole.sections[i].channels[comp] = tr.sections[i].channels[&"value"]
+			tracks.erase(tr)
+			n += 1
+	return n
+
+
+## True when b's sections line up with a's and a does not have the channel yet.
+static func _same_sections(a: CineTrack, b: CineTrack, channel: StringName) -> bool:
+	if a.sections.size() != b.sections.size():
+		return false
+	for i in a.sections.size():
+		var x: CineSection = a.sections[i]
+		var y: CineSection = b.sections[i]
+		if x == null or y == null or x.channels.has(channel):
+			return false
+		for p in ["start", "end", "clip_in", "rate", "row", "blend", "pre", "post", "ease_in", "ease_out"]:
+			if x.get(p) != y.get(p):
+				return false
+	return true
 
 
 ## Section to put a key in at sequence time t: the active one on the lowest row, else the closest
@@ -539,7 +725,26 @@ func _key_values_in(tr: CineTrack, t: float, values: Dictionary, interp := -1) -
 ## merge: UndoRedo.MERGE_ENDS for continuous keying (auto key while dragging).
 func key_property(binding: CineBinding, path: String, value: Variant, t: float, merge := 0) -> CinePropertyTrack:
 	var tr := find_property_track(binding, path)
+	var only := &""
+	if tr == null and value is float:
+		# One component of a colour ("color:a"): that channel of the Color track on the property.
+		var cc := CinePropertyTrack.color_component(path)
+		if not cc.is_empty():
+			path = cc[0]
+			only = StringName(cc[1])
+			tr = find_property_track(binding, path)
 	begin("Key %s" % path, merge)
+	if tr == null and only != &"":
+		tr = CineRegistry.create_track("Property") as CinePropertyTrack
+		tr.property = NodePath(path)
+		tr.value_type = TYPE_COLOR
+		touch(binding)
+		binding.tracks.append(tr)
+		sequence.ensure_ids()
+	if only != &"":
+		_key_values_in(tr, t, {only: value})
+		commit()
+		return tr
 	if tr == null:
 		tr = CineRegistry.create_track("Property") as CinePropertyTrack
 		tr.property = NodePath(path)

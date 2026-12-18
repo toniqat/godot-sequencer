@@ -38,6 +38,17 @@ func key_properties(_track: CineTrack, _section: CineSection, _key: Variant) -> 
 	return []
 
 
+## Colour of a section at section local time (the editor draws a gradient), or null.
+func section_color(_track: CineTrack, _section: CineSection, _local_t: float, _base: Variant) -> Variant:
+	return null
+
+
+## Editor command "Convert keys to clips": the sections that replace a section holding item keys
+## (one clip per key), or [] when the track has no such conversion.
+func to_clips(_track: CineTrack, _section: CineSection) -> Array:
+	return []
+
+
 func validate(_track: CineTrack, _section: CineSection, _ctx: CineContext) -> Array:
 	return []
 

@@ -11,7 +11,8 @@ extends RefCounted
 ## Porting the timing exactly (the golden diff checks it, tests/run_golden.gd):
 ## - Each `await create_timer(d).timeout` becomes CineBuilder.timer_seconds(): floor(d * fps)
 ##   frames, one more when the timer is created in another timer's timeout (an await chain).
-## - Pose changes started in a timer callback are tweens: they start at that time.
+## - Pose changes started in a timer callback are tweens: they start at that time. Each becomes
+##   a clip of the Animation track whose ease in is the tween (_poses).
 ## - The walk is game code in the character's _process. A timer callback runs after every node's
 ##   _process of its frame, a sequence event inside CinePlayer._process, which comes after the
 ##   hero. So the event that starts the walk goes one frame after the time the code reached
@@ -21,6 +22,7 @@ extends RefCounted
 ## dolly, poses on two characters, two dialogue lines that wait for the player, a fade in and out.
 
 const Staging := preload("res://demo/cutscenes/staging.gd")
+const AnimationTrack := preload("res://demo/tracks/animation_track.gd")
 const CHARACTER := "res://demo/character/character.tscn"
 
 const WALK_GATE := &"walked"
@@ -34,6 +36,16 @@ static func _hero(b: CineBuilder) -> CineBinding:
 	# previews a stand-in instead.
 	return b.possess(&"hero", {adapter = &"character", required = true, name = "Hero",
 			preview = load(CHARACTER), preview_transform = Transform3D(Basis(), Staging.HERO_START)})
+
+
+## A chain of pose clips on one sub track of an Animation track, until `end`.
+## poses: [[time, pose name, blend seconds], ...] in time order.
+static func _poses(track: CineTrack, end: float, poses: Array) -> void:
+	var keys: Array = []
+	for p in poses:
+		keys.append({"t": p[0], "value": p[1], "blend": p[2]})
+	for clip in AnimationTrack.make_clips(keys, end):
+		track.add_section(clip)
 
 
 static func build_pickup() -> CineSequence:
@@ -51,17 +63,12 @@ static func build_pickup() -> CineSequence:
 	var cam := b.spawn_camera(&"cam_wide", {fov = Staging.PICKUP_CAM_FOV,
 			transform = Staging.look(Staging.PICKUP_CAM_POS, Staging.PICKUP_CAM_LOOK)})
 
-	var pose := b.track(hero, "Pose")
-	pose.section(0.0, t_walk - 0.05) \
-		.key(0.0, "look_left", {blend = 0.3}) \
-		.key(t_look_right, "look_right", {blend = 0.4}) \
-		.key(t_idle, "idle", {blend = 0.3})
-	# Starts at the gate: while time holds there the section has not started yet, so it does
-	# not fight the walk cycle the character script writes meanwhile (DESIGN_RUNTIME 4.6).
-	pose.section(t_gate, length) \
-		.key(t_gate, "crouch", {blend = 0.25}) \
-		.key(t_pickup, "hold_up", {blend = 0.3}) \
-		.key(t_rest, "idle", {blend = 0.4})
+	var anim := b.track(hero, "Animation").track
+	_poses(anim, t_walk - 0.05, [[0.0, "look_left", 0.3], [t_look_right, "look_right", 0.4],
+			[t_idle, "idle", 0.3]])
+	# Starts at the gate: while time holds there the clip has not started yet, so it does not
+	# fight the walk cycle the character script writes meanwhile (DESIGN_RUNTIME 4.6).
+	_poses(anim, length, [[t_gate, "crouch", 0.25], [t_pickup, "hold_up", 0.3], [t_rest, "idle", 0.4]])
 
 	b.cut(0.0, cam).from_game(0.6, "smooth").blend_out(0.8, "smooth")
 	b.event(t_gate, &"walk")
@@ -92,16 +99,10 @@ static func build_duet() -> CineSequence:
 	turn.section.ease_in = 0.6
 	turn.section.ease_in_curve = "smooth"
 
-	b.track(friend, "Pose").section(0.0, length) \
-		.key(0.6, "wave", {blend = 0.4}) \
-		.key(1.4, "talk", {blend = 0.3}) \
-		.key(3.6, "idle", {blend = 0.4}) \
-		.key(5.6, "shrug", {blend = 0.4}) \
-		.key(6.6, "idle", {blend = 0.5})
-	b.track(hero, "Pose").section(0.0, length) \
-		.key(3.4, "hold_up", {blend = 0.35}) \
-		.key(4.6, "point", {blend = 0.4}) \
-		.key(6.2, "idle", {blend = 0.5})
+	_poses(b.track(friend, "Animation").track, length, [[0.6, "wave", 0.4], [1.4, "talk", 0.3],
+			[3.6, "idle", 0.4], [5.6, "shrug", 0.4], [6.6, "idle", 0.5]])
+	_poses(b.track(hero, "Animation").track, length, [[3.4, "hold_up", 0.35], [4.6, "point", 0.4],
+			[6.2, "idle", 0.5]])
 
 	var lines := b.track(dialogue, "Dialogue")
 	lines.track.completion = CineTrack.Completion.RESTORE

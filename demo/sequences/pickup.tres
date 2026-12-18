@@ -14,46 +14,70 @@
 
 [sub_resource type="Resource" id="Resource_myegd"]
 script = ExtResource("4_od6t2")
-end = 1.9166666666666665
-items = Array[Dictionary]([{
-&"blend": 0.3,
-"t": 0.0,
-"value": "look_left"
-}, {
-&"blend": 0.4,
-"t": 0.7,
-"value": "look_right"
-}, {
-&"blend": 0.3,
-"t": 1.5333333333333332,
-"value": "idle"
-}])
+end = 1.1
+ease_in = 0.3
+ease_in_curve = "smooth"
+params = {
+"pose": "look_left"
+}
 
 [sub_resource type="Resource" id="Resource_h33yb"]
 script = ExtResource("4_od6t2")
-start = 2.0
-end = 4.066666666666666
-items = Array[Dictionary]([{
-&"blend": 0.25,
-"t": 0.0,
-"value": "crouch"
-}, {
-&"blend": 0.3,
-"t": 0.3333333333333335,
-"value": "hold_up"
-}, {
-&"blend": 0.4,
-"t": 1.2666666666666666,
-"value": "idle"
-}])
+start = 0.7
+end = 1.8333333333333333
+ease_in = 0.4
+ease_in_curve = "smooth"
+params = {
+"pose": "look_right"
+}
 
 [sub_resource type="Resource" id="Resource_jovi1"]
-script = ExtResource("3_xcdm2")
-type = "Pose"
-id = &"t1"
-sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_myegd"), SubResource("Resource_h33yb")])
+script = ExtResource("4_od6t2")
+start = 1.5333333333333332
+end = 1.9166666666666665
+ease_in = 0.3
+ease_in_curve = "smooth"
+params = {
+"pose": "idle"
+}
 
 [sub_resource type="Resource" id="Resource_ont2w"]
+script = ExtResource("4_od6t2")
+start = 2.0
+end = 2.6333333333333333
+ease_in = 0.25
+ease_in_curve = "smooth"
+params = {
+"pose": "crouch"
+}
+
+[sub_resource type="Resource" id="Resource_ypej0"]
+script = ExtResource("4_od6t2")
+start = 2.3333333333333335
+end = 3.6666666666666665
+ease_in = 0.3
+ease_in_curve = "smooth"
+params = {
+"pose": "hold_up"
+}
+
+[sub_resource type="Resource" id="Resource_tc514"]
+script = ExtResource("4_od6t2")
+start = 3.2666666666666666
+end = 4.066666666666666
+ease_in = 0.4
+ease_in_curve = "smooth"
+params = {
+"pose": "idle"
+}
+
+[sub_resource type="Resource" id="Resource_mqbe0"]
+script = ExtResource("3_xcdm2")
+type = "Animation"
+id = &"t1"
+sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_myegd"), SubResource("Resource_h33yb"), SubResource("Resource_jovi1"), SubResource("Resource_ont2w"), SubResource("Resource_ypej0"), SubResource("Resource_tc514")])
+
+[sub_resource type="Resource" id="Resource_n6gig"]
 script = ExtResource("1_lw085")
 id = &"hero"
 name = "Hero"
@@ -61,9 +85,9 @@ preview_template = ExtResource("2_7jnfb")
 preview_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 0, 1.8)
 required = true
 adapter = &"character"
-tracks = Array[ExtResource("3_xcdm2")]([SubResource("Resource_jovi1")])
+tracks = Array[ExtResource("3_xcdm2")]([SubResource("Resource_mqbe0")])
 
-[sub_resource type="Resource" id="Resource_ypej0"]
+[sub_resource type="Resource" id="Resource_oaeoh"]
 script = ExtResource("6_iad0n")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(45)
@@ -76,22 +100,22 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_tc514"]
+[sub_resource type="Resource" id="Resource_xk3bg"]
 script = ExtResource("4_od6t2")
 end = 4.066666666666666
 pre = 1
 post = 1
 channels = {
-&"value": SubResource("Resource_ypej0")
+&"value": SubResource("Resource_oaeoh")
 }
 
-[sub_resource type="Resource" id="Resource_mqbe0"]
+[sub_resource type="Resource" id="Resource_4t32c"]
 script = ExtResource("5_5b0sh")
 property = NodePath("fov")
 id = &"t2"
-sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_tc514")])
+sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_xk3bg")])
 
-[sub_resource type="Resource" id="Resource_n6gig"]
+[sub_resource type="Resource" id="Resource_a0y4m"]
 script = ExtResource("6_iad0n")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(-0.6)
@@ -104,7 +128,7 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_oaeoh"]
+[sub_resource type="Resource" id="Resource_4vnkv"]
 script = ExtResource("6_iad0n")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(2.1)
@@ -117,7 +141,7 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_xk3bg"]
+[sub_resource type="Resource" id="Resource_fglkw"]
 script = ExtResource("6_iad0n")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(5.6)
@@ -130,7 +154,7 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_4t32c"]
+[sub_resource type="Resource" id="Resource_yladh"]
 script = ExtResource("6_iad0n")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(-11.876655)
@@ -143,7 +167,7 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_a0y4m"]
+[sub_resource type="Resource" id="Resource_3o46d"]
 script = ExtResource("6_iad0n")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(-9.309941)
@@ -156,7 +180,7 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_4vnkv"]
+[sub_resource type="Resource" id="Resource_ug3dp"]
 script = ExtResource("6_iad0n")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(0)
@@ -169,40 +193,40 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_fglkw"]
+[sub_resource type="Resource" id="Resource_vu8lh"]
 script = ExtResource("4_od6t2")
 end = 4.066666666666666
 pre = 1
 post = 1
 channels = {
-&"loc.x": SubResource("Resource_n6gig"),
-&"loc.y": SubResource("Resource_oaeoh"),
-&"loc.z": SubResource("Resource_xk3bg"),
-&"rot.x": SubResource("Resource_4t32c"),
-&"rot.y": SubResource("Resource_a0y4m"),
-&"rot.z": SubResource("Resource_4vnkv")
+&"loc.x": SubResource("Resource_a0y4m"),
+&"loc.y": SubResource("Resource_4vnkv"),
+&"loc.z": SubResource("Resource_fglkw"),
+&"rot.x": SubResource("Resource_yladh"),
+&"rot.y": SubResource("Resource_3o46d"),
+&"rot.z": SubResource("Resource_ug3dp")
 }
 
-[sub_resource type="Resource" id="Resource_yladh"]
+[sub_resource type="Resource" id="Resource_j4qnx"]
 script = ExtResource("7_mqc84")
 id = &"t3"
-sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_fglkw")])
+sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_vu8lh")])
 
-[sub_resource type="Resource" id="Resource_3o46d"]
+[sub_resource type="Resource" id="Resource_kwd0s"]
 script = ExtResource("1_lw085")
 id = &"cam_wide"
 name = "cam_wide"
 kind = 1
 spawn_class = &"CineCamera"
-tracks = Array[ExtResource("3_xcdm2")]([SubResource("Resource_mqbe0"), SubResource("Resource_yladh")])
+tracks = Array[ExtResource("3_xcdm2")]([SubResource("Resource_4t32c"), SubResource("Resource_j4qnx")])
 
-[sub_resource type="Resource" id="Resource_ug3dp"]
+[sub_resource type="Resource" id="Resource_38psw"]
 script = ExtResource("8_b3pcw")
 name = &"walked"
 time = 2.0
 kind = 1
 
-[sub_resource type="Resource" id="Resource_vu8lh"]
+[sub_resource type="Resource" id="Resource_3kws1"]
 script = ExtResource("4_od6t2")
 end = 4.066666666666666
 params = {
@@ -213,12 +237,12 @@ params = {
 "from_game": 0.6
 }
 
-[sub_resource type="Resource" id="Resource_j4qnx"]
+[sub_resource type="Resource" id="Resource_2fjpq"]
 script = ExtResource("9_kh3oo")
 id = &"t4"
-sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_vu8lh")])
+sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_3kws1")])
 
-[sub_resource type="Resource" id="Resource_kwd0s"]
+[sub_resource type="Resource" id="Resource_bgtri"]
 script = ExtResource("4_od6t2")
 end = 4.066666666666666
 items = Array[Dictionary]([{
@@ -230,14 +254,14 @@ items = Array[Dictionary]([{
 "t": 2.3333333333333335
 }])
 
-[sub_resource type="Resource" id="Resource_38psw"]
+[sub_resource type="Resource" id="Resource_gil6t"]
 script = ExtResource("10_a62m0")
 id = &"t5"
-sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_kwd0s")])
+sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_bgtri")])
 
 [resource]
 script = ExtResource("11_kcflp")
 length = 4.066666666666666
-bindings = Array[ExtResource("1_lw085")]([SubResource("Resource_ont2w"), SubResource("Resource_3o46d")])
-master_tracks = Array[ExtResource("3_xcdm2")]([SubResource("Resource_j4qnx"), SubResource("Resource_38psw")])
-markers = Array[ExtResource("8_b3pcw")]([SubResource("Resource_ug3dp")])
+bindings = Array[ExtResource("1_lw085")]([SubResource("Resource_n6gig"), SubResource("Resource_kwd0s")])
+master_tracks = Array[ExtResource("3_xcdm2")]([SubResource("Resource_2fjpq"), SubResource("Resource_gil6t")])
+markers = Array[ExtResource("8_b3pcw")]([SubResource("Resource_38psw")])

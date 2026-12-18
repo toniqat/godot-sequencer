@@ -162,7 +162,10 @@ func update_time(t: float, seq: CineSequence, show_frames: bool, playing: bool) 
 		length_label.text = ""
 		return
 	if not time_edit.has_focus():
-		time_edit.text = str(int(round(t * seq.fps))) if show_frames else "%.3f" % t
+		var shown := snappedf(t, 0.001)
+		if is_zero_approx(shown):
+			shown = 0.0   # no "-0.000"
+		time_edit.text = str(int(round(t * seq.fps))) if show_frames else "%.3f" % shown
 	length_label.text = (" / %d f" % int(round(seq.length * seq.fps))) if show_frames else (" / %.2f s" % seq.length)
 	if playing != _playing:
 		_playing = playing
