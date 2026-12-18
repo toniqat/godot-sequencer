@@ -30,7 +30,9 @@ editor/
 
 ## 2. 패널과 열기
 
-- `EditorPlugin.add_control_to_bottom_panel`로 하단 패널 "Sequencer".
+- 하단 패널 "Sequencer". Godot 4.6 이상은 `EditorDock`(하단 슬롯, 가로 + floating 레이아웃 허용)을 만들어
+  `add_dock()`으로 붙인다. 예전 API `add_control_to_bottom_panel`은 가로 레이아웃만 허용하는 dock으로 감싸서
+  floating이 안 되기 때문. 4.5에는 `EditorDock`이 없으므로 `add_control_to_bottom_panel`을 쓴다.
 - 플러그인은 시작할 때 프로젝트 등록 스크립트(`cine_sequencer/register_script`)를 부르고 끝날 때 레지스트리를 비운다
   (RUNTIME 6). 그래서 미리보기와 트랙 메뉴가 프로젝트 트랙을 안다.
 - `_handles()`: `CineSequence` 리소스를 열거나(파일 시스템 더블클릭), 씬에서 `CinePlayer` 노드를 선택하면 열린다.
@@ -48,6 +50,9 @@ editor/
 재생 / 정지 / 처음 / 끝 / 프레임 앞뒤, 루프, 현재 시간(프레임 / 초 전환), fps, 스냅 토글과 간격, 오토키, 뷰포트 락,
 Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미리보기 토글 (CAMERA 4.3), 가이드 메뉴, 검증 패널 버튼,
 영상 렌더 버튼, 검색 필터.
+
+버튼은 에디터 뷰포트 상단 바처럼 플랫 아이콘 버튼이다 (`FlatButton`, 에디터 테마 `EditorIcons` 아이콘, 이름과
+단축키는 툴팁). 테마에 아이콘이 없으면(에디터 밖) 글자로 표시한다. 테마가 바뀌면 아이콘을 다시 읽는다.
 
 ## 4. 아웃라이너
 

@@ -9,6 +9,9 @@ const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.
 
 var _panel: Control
 var _button: Button
+## Godot 4.6+: the EditorDock that holds the panel (bottom slot, can float). Null on 4.5, where the
+## panel goes to the legacy bottom panel. Typed as Node so the script still parses on 4.5.
+var _dock: Node
 
 
 func _enter_tree() -> void:
@@ -22,14 +25,14 @@ func _enter_tree() -> void:
 	_panel = SequencerPanel.new()
 	_panel.plugin = self
 	_panel.custom_minimum_size = Vector2(0, 260)
-	_button = add_control_to_bottom_panel(_panel, "Sequencer")
+	_add_panel()
 	_panel.setup_editor()
 
 
 func _exit_tree() -> void:
 	if _panel != null:
 		_panel.shutdown()
-		remove_control_from_bottom_panel(_panel)
+		_remove_panel()
 		_panel.queue_free()
 		_panel = null
 	# Drop the project's handlers and callables while their scripts are still alive: static
@@ -53,8 +56,39 @@ func _edit(object: Object) -> void:
 
 
 func _make_visible(visible: bool) -> void:
-	if visible and _button != null:
+	if not visible:
+		return
+	if _dock != null:
+		_dock.call("make_visible")
+	elif _button != null:
 		make_bottom_panel_item_visible(_panel)
+
+
+# The legacy add_control_to_bottom_panel wraps the panel in an EditorDock that allows only the
+# horizontal layout, so it can never float. On 4.6+ build the dock ourselves with floating allowed.
+func _add_panel() -> void:
+	if not ClassDB.class_exists(&"EditorDock"):
+		_button = add_control_to_bottom_panel(_panel, "Sequencer")
+		return
+	_dock = ClassDB.instantiate(&"EditorDock")
+	_dock.set("title", "Sequencer")
+	_dock.set("default_slot", ClassDB.class_get_integer_constant(&"EditorDock", &"DOCK_SLOT_BOTTOM"))
+	_dock.set("available_layouts",
+			ClassDB.class_get_integer_constant(&"EditorDock", &"DOCK_LAYOUT_HORIZONTAL")
+			| ClassDB.class_get_integer_constant(&"EditorDock", &"DOCK_LAYOUT_FLOATING"))
+	_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_dock.add_child(_panel)
+	call(&"add_dock", _dock)
+
+
+func _remove_panel() -> void:
+	if _dock != null:
+		call(&"remove_dock", _dock)
+		_dock.remove_child(_panel)
+		_dock.queue_free()
+		_dock = null
+	else:
+		remove_control_from_bottom_panel(_panel)
 
 
 func _forward_3d_gui_input(camera: Camera3D, event: InputEvent) -> int:

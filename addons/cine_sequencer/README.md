@@ -13,7 +13,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 
 | Path | Role |
 |---|---|
-| `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export |
+| `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel |
 | `runtime/` | Ships with the game. Every script is `@tool` (the editor preview runs the same code) |
 | `runtime/tracks/` | Built-in tracks |
 | `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track |
@@ -53,7 +53,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline |
-| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools |
+| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools. Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
 | `outliner.gd` | Rows of bindings, tracks and channels: expand, mute / solo / lock, "+" add track, drag to reorder, rename |
 | `timeline_view.gd` | Ruler, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, zoom / pan |
 | `rows.gd` | Row layout shared by the outliner and the timeline |
@@ -267,7 +267,8 @@ double click `res://tests/sequences/standard.tres` in the FileSystem dock. (The 
 `res://demo/world/demo_world.tscn` with `res://demo/sequences/duet.tres` shows project tracks: the
 friend's poses move and a stand-in hero appears.) The "Sequencer" bottom
 panel opens. Messages go to the toolbar status and the Output dock. The spike tools are in the
-toolbar menu "Stage 0", Pilot and Lock are toolbar buttons.
+toolbar menu "Stage 0" (the bug icon at the end), Pilot (the camera icon) and Lock (the drop down
+next to it) are in the toolbar. Hover a toolbar icon for its name.
 
 1. **Panel**: the panel opens on the sequence and the title shows `standard.tres`. Drag the slider:
    the boxes move and the light changes. Selecting the `CinePlayer` node in the scene also opens it.
