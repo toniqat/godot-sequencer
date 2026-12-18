@@ -214,7 +214,7 @@ func row_keys(ri: int) -> Array:
 		if s == null or (r.kind == "subtrack" and s.row != r.lane):
 			continue
 		var y: float
-		if r.kind == "track" and not r.single:
+		if r.kind == "track" and not r.single and not r.merged:
 			y = top + (s.row + 0.5) * host.rows.LANE_H
 		else:
 			y = top + r.h * 0.5
@@ -882,6 +882,20 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 	if tr.is_missing():
 		base = Color(0.4, 0.4, 0.4)
 	var tint: Variant = host.track_base(tr) if host.has_method("track_base") else null
+	if r.merged:
+		if r.off:
+			return
+		# A collapsed laned track: one bar per span its sub tracks' clips cover.
+		var top := row_top(ri)
+		for sp in Rows.merged_spans(tr):
+			var x0 := x_of(sp[0])
+			var x1 := x_of(sp[1])
+			if x1 < 0 or x0 > size.x:
+				continue
+			var rect := Rect2(x0, top + 2.0, maxf(x1 - x0, 2.0), r.h - 4.0)
+			draw_rect(rect, Color(base.darkened(0.35 if not r.frozen else 0.5), 0.85))
+			draw_rect(rect, base.lightened(0.1), false, 1.0)
+		return
 	for s in Rows.row_sections(r):
 		var rect := _section_rect(ri, s)
 		if rect.end.x < 0 or rect.position.x > size.x:

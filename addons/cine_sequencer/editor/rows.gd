@@ -12,7 +12,8 @@ extends RefCounted
 ## channels: Array}
 ## lanes: section rows drawn in a track row (CineSection.row + 1), each LANE_H high; 0 for the
 ## header of a laned track (its sections are in the subtrack rows). lane: the section row of a
-## subtrack row. group / channels: name and channel names of a group row. label: row text of a
+## subtrack row. merged: a collapsed laned track, one row that draws merged_spans() of its sub
+## tracks (no section of its own to click or drag, its keys on the middle line). group / channels: name and channel names of a group row. label: row text of a
 ## group or channel row. single: the Camera Cut track, one row of THUMB_H at the very top (outside
 ## the master header) with no sub rows: every cut on it, drawn as camera thumbnails.
 ## off: the row's track or binding is disabled, itself or through a binding above it (nothing is
@@ -277,6 +278,11 @@ func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: boo
 			_add(_with(f, {"kind": "subtrack", "binding": b, "track": t, "depth": depth + 1, "h": LANE_H, "lanes": 1,
 					"lane": i, "label": "Track %d" % (i + 1)}))
 		return
+	if is_laned(t):
+		# Collapsed: one row, the sub tracks' clips merged into spans (merged_spans).
+		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": LANE_H, "lanes": 1,
+				"merged": true}))
+		return
 	_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": LANE_H * lanes, "lanes": lanes}))
 	if not _open(t, expanded.has(t)):
 		return
@@ -324,7 +330,7 @@ func _add(r: Dictionary) -> void:
 
 
 const ROW_DEFAULTS := {"binding": null, "track": null, "channel": &"", "laned": false, "lane": -1,
-		"group": "", "label": "", "single": false, "off": false, "frozen": false, "pin_root": false}
+		"group": "", "label": "", "single": false, "merged": false, "off": false, "frozen": false, "pin_root": false}
 
 
 # --- structure helpers ----------------------------------------------------------------------------
@@ -579,10 +585,27 @@ static func has_channels(t: CineTrack) -> bool:
 	return not channel_names(t).is_empty()
 
 
+## Time spans covered by any section of a track, overlapping / touching ones merged, in order:
+## [[start, end], ...]. What a collapsed laned track row draws.
+static func merged_spans(t: CineTrack) -> Array:
+	var spans: Array = []
+	for s in t.sections:
+		if s != null:
+			spans.append([s.start, s.end])
+	spans.sort_custom(func(a, b): return a[0] < b[0])
+	var out: Array = []
+	for sp in spans:
+		if not out.is_empty() and sp[0] <= out.back()[1] + 1e-6:
+			out.back()[1] = maxf(out.back()[1], sp[1])
+		else:
+			out.append([sp[0], sp[1]])
+	return out
+
+
 ## Sections drawn in a row, in drawing order (a later start is drawn over an earlier one).
 static func row_sections(r: Dictionary) -> Array:
 	var out: Array = []
-	if (r.kind != "track" and r.kind != "subtrack") or r.laned or r.get("off", false):
+	if (r.kind != "track" and r.kind != "subtrack") or r.laned or r.get("merged", false) or r.get("off", false):
 		return out
 	for s in r.track.sections:
 		if s != null and (r.kind == "track" or s.row == r.lane):

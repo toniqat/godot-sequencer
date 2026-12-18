@@ -976,7 +976,14 @@ func test_sub_tracks() -> void:
 	# Collapsed: one row again, with every section.
 	host.rows.collapsed[tr] = true
 	host.rebuild_rows()
-	eq(host.rows.rows[host.rows.index_of_track(tr)].lanes, 2, "collapsed to one row of two lanes")
+	var cr: Dictionary = host.rows.rows[host.rows.index_of_track(tr)]
+	ok(cr.merged and cr.h == Rows.LANE_H, "collapsed: one row of one lane height")
+	eq(Rows.row_sections(cr).size(), 0, "no section of its own to click")
+	var tr2 := cmd.add_track(seq.bindings[0], "Clips")
+	cmd.add_section(tr2, 0.0, 0, 2.0)
+	cmd.add_section(tr2, 1.0, 1, 2.0)
+	cmd.add_section(tr2, 5.0, 0, 1.0)
+	eq(Rows.merged_spans(tr2), [[0.0, 3.0], [5.0, 6.0]], "overlapping clips of the sub tracks merged into spans")
 	tl.queue_redraw()
 	host.outliner.queue_redraw()
 	await tree.process_frame
