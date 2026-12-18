@@ -132,6 +132,7 @@ func setup_editor() -> void:
 	inspector_plugin = InspectorKeys.new()
 	inspector_plugin.panel = self
 	plugin.add_inspector_plugin(inspector_plugin)
+	_toolbar.float_btn.visible = plugin.can_float()
 
 
 func log_line(msg: String) -> void:
@@ -1202,6 +1203,17 @@ func forward_3d_gui_input(_camera: Camera3D, _event: InputEvent) -> int:
 
 func draw_over_viewport(_overlay: Control) -> void:
 	pass
+
+
+## Toolbar "float" button (Godot 4.5): the plugin moves the panel to its own window or back.
+func set_floating(on: bool) -> void:
+	plugin.set_floating(on)
+
+
+## Called by the plugin after the panel moved, so the button shows where it is.
+func floating_changed(on: bool) -> void:
+	if _toolbar != null and _toolbar.float_btn != null:
+		_toolbar.float_btn.set_pressed_no_signal(on)
 
 
 func inspect_sequence() -> void:

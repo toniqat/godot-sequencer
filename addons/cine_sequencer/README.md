@@ -13,7 +13,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 
 | Path | Role |
 |---|---|
-| `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel |
+| `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel, and the toolbar "Float" button moves it to its own window (state kept in project metadata) |
 | `runtime/` | Ships with the game. Every script is `@tool` (the editor preview runs the same code) |
 | `runtime/tracks/` | Built-in tracks |
 | `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track |
@@ -53,7 +53,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline |
-| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools. Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
+| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
 | `outliner.gd` | Rows of bindings, tracks and channels: expand, mute / solo / lock, "+" add track, drag to reorder, rename |
 | `timeline_view.gd` | Ruler, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, zoom / pan |
 | `rows.gd` | Row layout shared by the outliner and the timeline |
@@ -63,6 +63,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
 | `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
+| `float_window.gd` | Godot 4.5: the separate window the panel floats in. Editor style background, passes unused key presses to the main editor window so editor shortcuts keep working |
 | `viewport_lock.gd` | Viewport Pilot and the four Lock candidates (A to D). Only the adopted one will stay (stage 5) |
 
 ## Concepts

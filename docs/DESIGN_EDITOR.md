@@ -33,6 +33,11 @@ editor/
 - 하단 패널 "Sequencer". Godot 4.6 이상은 `EditorDock`(하단 슬롯, 가로 + floating 레이아웃 허용)을 만들어
   `add_dock()`으로 붙인다. 예전 API `add_control_to_bottom_panel`은 가로 레이아웃만 허용하는 dock으로 감싸서
   floating이 안 되기 때문. 4.5에는 `EditorDock`이 없으므로 `add_control_to_bottom_panel`을 쓴다.
+- 4.5의 새 창 분리: 툴바 "Float" 버튼(4.5이고 멀티 윈도우일 때만 보임)이 패널을 하단 패널에서 떼어
+  `editor/float_window.gd`(Window)로 옮기고, 창을 닫거나 버튼을 끄면 하단 패널로 되돌린다. 창은 에디터의
+  WindowWrapper처럼 `PanelForeground` 배경을 쓰고, 패널이 쓰지 않은 키 입력을 에디터 본창으로 넘겨
+  Ctrl+Z, Ctrl+S 같은 에디터 단축키가 창에서도 동작한다. 분리 여부와 창 위치·크기는 프로젝트 메타데이터
+  (`cine_sequencer` / `floating`, `window_rect`)에 저장해 다음 실행 때 복원한다.
 - 플러그인은 시작할 때 프로젝트 등록 스크립트(`cine_sequencer/register_script`)를 부르고 끝날 때 레지스트리를 비운다
   (RUNTIME 6). 그래서 미리보기와 트랙 메뉴가 프로젝트 트랙을 안다.
 - `_handles()`: `CineSequence` 리소스를 열거나(파일 시스템 더블클릭), 씬에서 `CinePlayer` 노드를 선택하면 열린다.

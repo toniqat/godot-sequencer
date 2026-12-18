@@ -27,6 +27,8 @@ var autokey_btn: Button
 var gates_btn: Button
 var pilot_btn: Button
 var lock_opt: OptionButton
+## Godot 4.5 only: move the panel to its own window and back. Hidden on 4.6+ (the dock floats).
+var float_btn: Button
 var status: Label
 
 var _playing := false
@@ -85,6 +87,8 @@ func build() -> void:
 	pm.add_item("Re-apply", 3)
 	pm.id_pressed.connect(func(id): panel.spike(id))
 	add_child(spike)
+	float_btn = _toggle("MakeFloating", "Float", "Open the Sequencer in its own window (off: back to the bottom panel)", func(on): panel.set_floating(on))
+	float_btn.visible = false
 	status = Label.new()
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

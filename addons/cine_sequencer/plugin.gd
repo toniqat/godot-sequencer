@@ -6,12 +6,19 @@ extends EditorPlugin
 
 const SequencerPanel := preload("res://addons/cine_sequencer/editor/panel.gd")
 const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.gd")
+const FloatWindow := preload("res://addons/cine_sequencer/editor/float_window.gd")
+
+## Project metadata section for the floating window state (4.5 only).
+const META_SECTION := "cine_sequencer"
+const DEFAULT_FLOAT_SIZE := Vector2i(1200, 420)
 
 var _panel: Control
 var _button: Button
 ## Godot 4.6+: the EditorDock that holds the panel (bottom slot, can float). Null on 4.5, where the
 ## panel goes to the legacy bottom panel. Typed as Node so the script still parses on 4.5.
 var _dock: Node
+## Godot 4.5: the separate window the panel is in while it floats. Null while it is in the bottom panel.
+var _float_win: Window
 
 
 func _enter_tree() -> void:
@@ -27,6 +34,8 @@ func _enter_tree() -> void:
 	_panel.custom_minimum_size = Vector2(0, 260)
 	_add_panel()
 	_panel.setup_editor()
+	if can_float() and bool(_meta("floating", false)):
+		set_floating.call_deferred(true)
 
 
 func _exit_tree() -> void:
@@ -60,6 +69,8 @@ func _make_visible(visible: bool) -> void:
 		return
 	if _dock != null:
 		_dock.call("make_visible")
+	elif _float_win != null:
+		_float_win.grab_focus()
 	elif _button != null:
 		make_bottom_panel_item_visible(_panel)
 
@@ -87,8 +98,78 @@ func _remove_panel() -> void:
 		_dock.remove_child(_panel)
 		_dock.queue_free()
 		_dock = null
+	elif _float_win != null:
+		# Editor closing or plugin turned off while floating: keep "floating" so it reopens that way.
+		_close_float_window()
 	else:
 		remove_control_from_bottom_panel(_panel)
+		_button = null
+
+
+# --- floating window (Godot 4.5) ---------------------------------------------------------------
+# 4.5 has no EditorDock, so a bottom panel item cannot float. The panel moves into its own Window
+# instead and back again. On 4.6+ the dock's own "Make Floating" does this and these do nothing.
+
+## True when the toolbar's "float" button applies: 4.5 (no EditorDock) and the editor is not in
+## single window mode (the editor's own floating panels need the same).
+func can_float() -> bool:
+	return _dock == null and EditorInterface.is_multi_window_enabled()
+
+
+func is_floating() -> bool:
+	return _float_win != null
+
+
+func set_floating(on: bool) -> void:
+	if _panel == null or on == is_floating() or (on and not can_float()):
+		_panel_floating_changed()
+		return
+	if on:
+		remove_control_from_bottom_panel(_panel)
+		_button = null
+		_float_win = FloatWindow.new()
+		_float_win.close_requested.connect(set_floating.bind(false))
+		EditorInterface.get_base_control().add_child(_float_win)
+		_float_win.hold(_panel)
+		var rect: Rect2i = _meta("window_rect", Rect2i())
+		if rect.size.x > 0 and rect.size.y > 0:
+			_float_win.initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
+			_float_win.position = rect.position
+			_float_win.size = rect.size
+		else:
+			_float_win.initial_position = Window.WINDOW_INITIAL_POSITION_CENTER_MAIN_WINDOW_SCREEN
+			_float_win.size = Vector2i(Vector2(DEFAULT_FLOAT_SIZE) * EditorInterface.get_editor_scale())
+		_float_win.show()
+		_float_win.grab_focus()
+		_set_meta("floating", true)
+	else:
+		_close_float_window()
+		_panel.size_flags_horizontal = Control.SIZE_FILL
+		_panel.size_flags_vertical = Control.SIZE_FILL
+		_button = add_control_to_bottom_panel(_panel, "Sequencer")
+		make_bottom_panel_item_visible(_panel)
+		_set_meta("floating", false)
+	_panel_floating_changed()
+
+
+func _close_float_window() -> void:
+	_set_meta("window_rect", Rect2i(_float_win.position, _float_win.size))
+	_float_win.release(_panel)
+	_float_win.queue_free()
+	_float_win = null
+
+
+func _panel_floating_changed() -> void:
+	if _panel != null:
+		_panel.floating_changed(is_floating())
+
+
+func _meta(key: String, default: Variant) -> Variant:
+	return EditorInterface.get_editor_settings().get_project_metadata(META_SECTION, key, default)
+
+
+func _set_meta(key: String, value: Variant) -> void:
+	EditorInterface.get_editor_settings().set_project_metadata(META_SECTION, key, value)
 
 
 func _forward_3d_gui_input(camera: Camera3D, event: InputEvent) -> int:
