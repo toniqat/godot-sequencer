@@ -80,7 +80,10 @@ func section_label(section: CineSection) -> String:
 	return h.section_label(self, section) if h != null else ""
 
 
-## Editable properties for a selected key / section in the editor inspector proxy.
+## Editable fields shown in the editor inspector: key == null for a selected section (the fields
+## are stored in section.params), an item Dictionary for a selected item key (stored in the item).
+## [{name, type, hint, hint_string}]. Hint strings "$bindings", "$cameras", "$eases" are filled in
+## by the editor.
 func key_properties(section: CineSection, key: Variant) -> Array:
 	var h := handler()
 	return h.key_properties(self, section, key) if h != null else []
@@ -99,6 +102,13 @@ func bake(section: CineSection, ctx: CineContext) -> void:
 	var h := handler()
 	if h != null:
 		h.bake(self, section, ctx)
+
+
+## When true the track receives the binding's adapter object (CineBinding.adapter), when false the
+## bound node itself. Project tracks and the Event track want the adapter; the built-in node tracks
+## (Transform, Property, Visibility, Attach, Spawn, Reference) override this to get the node.
+func wants_adapter() -> bool:
+	return true
 
 
 ## When true the evaluator skips the track if its binding did not resolve. Master tracks and

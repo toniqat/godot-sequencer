@@ -1,284 +1,1197 @@
 @tool
 extends VBoxContainer
-## Bottom panel "Sequencer". Stage 0 skeleton: opens a CineSequence, previews it on the edited
-## scene (scrub slider, play / stop), and hosts the spike tools: Pilot, Lock candidates, stand-in
-## selection, undo history check. The timeline UI replaces the middle part in stage 4.
-## Editor only, no class_name.
+## Bottom panel "Sequencer" (DESIGN_EDITOR 2 to 8): toolbar, outliner, timeline, the key inspector
+## proxy, context menus, shortcuts, keying from the scene, auto key, save and reload from disk.
+## Edits go through commands.gd, the preview through preview.gd. Editor only, no class_name.
 
+const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
+const Outliner := preload("res://addons/cine_sequencer/editor/outliner.gd")
+const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
+const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
+const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
+const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
+const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
+const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.gd")
+const Preview := preload("res://addons/cine_sequencer/editor/preview.gd")
 const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.gd")
+const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
 
 var plugin: EditorPlugin
 
+# Host interface for the outliner and the timeline.
 var sequence: CineSequence
-var player: CinePlayer
-var _own_player := false
-var _dirty: Dictionary = {}          # CineSequence -> true (changed, not saved)
-var _lock: RefCounted
-var _lock_camera: Camera3D
+var rows := Rows.new()
+var sel := Selection.new()
+var cmd: Commands
+var time := 0.0
+var snap_on := true
+var show_frames := true
+var autokey := false
+var timeline: TimelineView
+var outliner: Outliner
 
-var _title: Label
-var _slider: HSlider
-var _time_label: Label
-var _play_btn: Button
-var _pilot_btn: Button
-var _lock_opt: OptionButton
-var _log_box: RichTextLabel
-var _updating := false
+var preview := Preview.new()
+var proxy := KeyInspector.new()
+var inspector_plugin: InspectorKeys
+
+var _toolbar: Toolbar
+var _vscroll: VScrollBar
+var _add_btn: MenuButton
+var _menu: PopupMenu
+var _menu_actions: Dictionary = {}
+var _menu_next_id := 0
+var _rename_dlg: ConfirmationDialog
+var _rename_edit: LineEdit
+var _rename_target: Resource
+var _prop_dlg: ConfirmationDialog
+var _prop_filter: LineEdit
+var _prop_list: ItemList
+var _prop_binding: CineBinding
+var _file_dlg: EditorFileDialog
+var _reload_dlg: ConfirmationDialog
+var _lock: ViewportLock
+var _last_lock := ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA
+var _scene_player: CinePlayer
+var _mtime: Dictionary = {}          # path -> modified time at load / save
+var _eval_xf: Dictionary = {}        # Node3D -> global transform written by the last evaluation
+var _connected_ur := false
 
 
 func _ready() -> void:
+	add_theme_constant_override("separation", 0)
 	_lock = ViewportLock.new()
 	_lock.log_fn = log_line
-	var bar := HBoxContainer.new()
-	add_child(bar)
-	_title = Label.new()
-	_title.text = "No sequence (open a CineSequence or select a CinePlayer)"
-	bar.add_child(_title)
-	_play_btn = _button(bar, "Play", _on_play)
-	_button(bar, "Stop", _on_stop)
-	_slider = HSlider.new()
-	_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_slider.step = 0.0
-	_slider.custom_minimum_size.x = 200
-	_slider.value_changed.connect(_on_scrub)
-	bar.add_child(_slider)
-	_time_label = Label.new()
-	_time_label.custom_minimum_size.x = 120
-	bar.add_child(_time_label)
+	_toolbar = Toolbar.new()
+	_toolbar.panel = self
+	_toolbar.build()
+	add_child(_toolbar)
 
-	var spikes := HBoxContainer.new()
-	add_child(spikes)
-	_pilot_btn = _button(spikes, "Pilot", _on_pilot)
-	_pilot_btn.toggle_mode = true
-	spikes.add_child(_label("Lock:"))
-	_lock_opt = OptionButton.new()
-	for n in ViewportLock.MODE_NAMES:
-		_lock_opt.add_item(n)
-	_lock_opt.item_selected.connect(_on_lock_mode)
-	spikes.add_child(_lock_opt)
-	_button(spikes, "Select stand-in", _on_select_stand_in)
-	_button(spikes, "Undo history check", _on_undo_check)
-	_button(spikes, "Restore now", restore_preview)
-	_button(spikes, "Re-apply", after_save)
+	var split := HSplitContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.split_offset = 260
+	add_child(split)
 
-	_log_box = RichTextLabel.new()
-	_log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_log_box.scroll_following = true
-	_log_box.selection_enabled = true
-	add_child(_log_box)
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 0)
+	left.custom_minimum_size.x = 200
+	split.add_child(left)
+	var head := HBoxContainer.new()
+	head.custom_minimum_size.y = TimelineView.HEAD_H
+	left.add_child(head)
+	_add_btn = MenuButton.new()
+	_add_btn.text = "+ Add"
+	_add_btn.flat = false
+	_add_btn.about_to_popup.connect(_fill_add_menu)
+	_add_btn.get_popup().id_pressed.connect(_on_menu_id)
+	head.add_child(_add_btn)
+	outliner = Outliner.new()
+	outliner.host = self
+	outliner.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_child(outliner)
+
+	var right := HBoxContainer.new()
+	right.add_theme_constant_override("separation", 0)
+	split.add_child(right)
+	timeline = TimelineView.new()
+	timeline.host = self
+	timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_child(timeline)
+	_vscroll = VScrollBar.new()
+	_vscroll.value_changed.connect(func(v):
+		timeline.set_scroll_y(v)
+		outliner.queue_redraw())
+	right.add_child(_vscroll)
+	timeline.resized.connect(_update_scroll)
+
+	_menu = PopupMenu.new()
+	_menu.id_pressed.connect(_on_menu_id)
+	add_child(_menu)
+	_build_dialogs()
+
+	cmd = Commands.new(null, null)
+	cmd.edited.connect(_on_edited)
+	sel.changed.connect(func():
+		timeline.queue_redraw()
+		outliner.queue_redraw())
+	proxy.on_keys_moved = func(ks):
+		sel.keys = ks
+		timeline.queue_redraw()
+	preview.time_changed.connect(_on_time_changed)
 	set_process(true)
 
 
-func _button(parent: Control, text: String, cb: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(cb)
-	parent.add_child(b)
-	return b
-
-
-func _label(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	return l
+func setup_editor() -> void:
+	cmd.ur = plugin.get_undo_redo()
+	if not _connected_ur:
+		_connected_ur = true
+		plugin.get_undo_redo().history_changed.connect(_on_history_changed)
+		EditorInterface.get_inspector().property_edited.connect(_on_inspector_edited)
+		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_check_disk)
+		plugin.scene_changed.connect(_on_scene_changed)
+		plugin.scene_closed.connect(func(_p): _on_scene_changed(EditorInterface.get_edited_scene_root()))
+	inspector_plugin = InspectorKeys.new()
+	inspector_plugin.panel = self
+	plugin.add_inspector_plugin(inspector_plugin)
 
 
 func log_line(msg: String) -> void:
-	if _log_box != null:
-		_log_box.append_text(msg + "\n")
+	print("[Sequencer] ", msg)
+	if _toolbar != null and _toolbar.status != null:
+		_toolbar.status.text = msg
+
+
+# --- opening -----------------------------------------------------------------------------------------
+
+func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
+	if seq == sequence and scene_player == _scene_player and preview.is_ready():
+		return
+	if _lock.is_piloting():
+		_lock.set_pilot(false)
+	_toolbar.pilot_btn.set_pressed_no_signal(false)
+	preview.close()
+	sequence = seq
+	_scene_player = scene_player
+	cmd.sequence = seq
+	sel.clear(false)
+	rows.collapsed.clear()
+	rows.expanded.clear()
+	if seq == null:
+		_toolbar.title.text = "CinePlayer has no sequence"
+		_refresh_view()
+		return
+	seq.migrate()
+	seq.ensure_ids()
+	if seq.resource_path != "":
+		_mtime[seq.resource_path] = FileAccess.get_modified_time(seq.resource_path)
+	_apply_range()
+	_open_preview()
+	_refresh_view()
+	timeline.frame_range(0.0, seq.length)
+	var root := EditorInterface.get_edited_scene_root()
+	if seq.preview_scene != "" and root != null and root.scene_file_path != seq.preview_scene:
+		log_line("This sequence was made to be previewed in %s" % seq.preview_scene)
+
+
+func _open_preview() -> void:
+	var root := EditorInterface.get_edited_scene_root()
+	if sequence == null:
+		return
+	if root == null:
+		log_line("Open a scene to preview the sequence on.")
+		return
+	preview.open(sequence, root, _scene_player)
+	_lock.lock_camera = preview.lock_camera
+	if not preview.player.evaluated.is_connected(_on_evaluated):
+		preview.player.evaluated.connect(_on_evaluated)
+	log_line("Opened %s on %s" % [_seq_title(), root.name])
+
+
+func _seq_title() -> String:
+	if sequence == null:
+		return "No sequence"
+	var n := sequence.resource_path.get_file() if sequence.resource_path != "" else "(unsaved sequence)"
+	return n + (" (*)" if cmd.dirty.has(sequence) else "")
+
+
+func shutdown() -> void:
+	if inspector_plugin != null and plugin != null:
+		plugin.remove_inspector_plugin(inspector_plugin)
+		inspector_plugin = null
+	if _connected_ur and plugin != null:
+		var ur := plugin.get_undo_redo()
+		if ur.history_changed.is_connected(_on_history_changed):
+			ur.history_changed.disconnect(_on_history_changed)
+		var insp := EditorInterface.get_inspector()
+		if insp.property_edited.is_connected(_on_inspector_edited):
+			insp.property_edited.disconnect(_on_inspector_edited)
+		var fs := EditorInterface.get_resource_filesystem()
+		if fs.filesystem_changed.is_connected(_check_disk):
+			fs.filesystem_changed.disconnect(_check_disk)
+	if _lock != null:
+		_lock.shutdown()
+	preview.shutdown()
+
+
+func _on_scene_changed(_root: Node) -> void:
+	if sequence == null:
+		return
+	_scene_player = null
+	preview.close()
+	_open_preview()
+	timeline.queue_redraw()
+
+
+# --- refresh -------------------------------------------------------------------------------------------
+
+func _on_edited() -> void:
+	if cmd.is_open():
+		return   # live drag step: edited_live() handles it
+	sel.prune(sequence)
+	_refresh_view()
+	preview.refresh()
+
+
+func _on_history_changed() -> void:
+	if sequence == null:
+		return
+	_refresh_view()
+	preview.refresh()
+
+
+func edited_live() -> void:
+	preview.refresh()
+	outliner.queue_redraw()
+	_refresh_proxy_values()
+
+
+func rebuild_rows() -> void:
+	rows.build(sequence)
+	_update_scroll()
+	timeline.queue_redraw()
+	outliner.queue_redraw()
+
+
+func _refresh_view() -> void:
+	_apply_range()
+	rows.build(sequence)
+	_update_scroll()
+	_toolbar.title.text = _seq_title()
+	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	timeline.queue_redraw()
+	outliner.queue_redraw()
+	_refresh_proxy_values()
+
+
+func _update_scroll() -> void:
+	if _vscroll == null or timeline == null:
+		return
+	var page := maxf(timeline.size.y - TimelineView.HEAD_H, 1.0)
+	_vscroll.max_value = maxf(rows.height + 20.0, page)
+	_vscroll.page = page
+	_vscroll.set_value_no_signal(timeline.scroll_y)
+
+
+func scroll_changed() -> void:
+	_vscroll.set_value_no_signal(timeline.scroll_y)
+	outliner.queue_redraw()
+	timeline.queue_redraw()
 
 
 func _process(_delta: float) -> void:
 	if _lock != null:
 		_lock.process()
-	if player != null and is_instance_valid(player) and player.is_active():
-		_updating = true
-		_slider.value = player.time
-		_updating = false
-		_time_label.text = "%.2f s  f%d" % [player.time, int(round(player.time * sequence.fps))]
+	preview.process()
+	if preview.is_playing():
+		_toolbar.update_time(time, sequence, show_frames, true)
+	_check_gizmo_edits()
 
 
-# --- opening --------------------------------------------------------------------------------------
+func _on_time_changed(t: float) -> void:
+	time = t
+	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	timeline.queue_redraw()
 
-func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
-	if seq == sequence and scene_player == player:
+
+# --- selection and the inspector proxy ----------------------------------------------------------------
+
+func selection_changed() -> void:
+	timeline.queue_redraw()
+	outliner.queue_redraw()
+	if sel.is_empty():
 		return
-	_close_preview()
-	sequence = seq
-	if sequence == null:
-		_title.text = "CinePlayer has no sequence"
-		return
-	_title.text = sequence.resource_path.get_file() if sequence.resource_path != "" else "(unsaved sequence)"
-	_slider.max_value = sequence.length
-	var root := EditorInterface.get_edited_scene_root()
-	if root == null:
-		log_line("Open a scene to preview the sequence on.")
-		return
-	if scene_player != null:
-		player = scene_player
-		_own_player = false
-	else:
-		player = CinePlayer.new()
-		player.name = "_CinePreview"
-		player.sequence = sequence
-		player.lookup_root = root
-		_own_player = true
-		# No owner: the preview player and everything it spawns is never saved with the scene.
-		root.add_child(player)
-	player.in_editor = true
-	_ensure_lock_camera(root)
-	player.output_camera = _lock_camera
-	player.seek(0.0)
-	log_line("Opened %s on %s" % [_title.text, root.name])
+	proxy.setup(cmd, sel)
+	if not proxy.is_empty():
+		EditorInterface.inspect_object(proxy, "", true)
 
 
-func _ensure_lock_camera(root: Node) -> void:
-	if _lock_camera != null and is_instance_valid(_lock_camera) and _lock_camera.get_parent() == root:
-		return
-	_lock_camera = Camera3D.new()
-	_lock_camera.name = "_CineLockCamera"
-	root.add_child(_lock_camera)   # no owner: not saved
-	_lock.lock_camera = _lock_camera
+func _refresh_proxy_values() -> void:
+	if not proxy.is_empty():
+		proxy.notify_property_list_changed()
 
 
-func _close_preview() -> void:
-	if player != null and is_instance_valid(player):
-		player.restore_all_captured()
-		player.abort()
-		player.in_editor = false
-		if _own_player:
-			player.queue_free()
-	player = null
-	_own_player = false
-
-
-func shutdown() -> void:
-	_close_preview()
-	if _lock != null:
-		_lock.shutdown()
-	if _lock_camera != null and is_instance_valid(_lock_camera):
-		_lock_camera.queue_free()
-
-
-# --- toolbar --------------------------------------------------------------------------------------
-
-func _on_play() -> void:
-	if player == null:
-		return
-	if player.is_playing():
-		if player.is_paused():
-			player.resume()
+func row_clicked(i: int) -> void:
+	var r: Dictionary = rows.rows[i]
+	sel.track = r.track
+	sel.binding = r.binding
+	if r.kind == "binding":
+		sel.track = null
+		var n := preview.node_of(r.binding.id)
+		if n != null and n.is_inside_tree():
+			EditorInterface.edit_node(n)
 		else:
-			player.pause()
+			EditorInterface.inspect_object(r.binding, "", true)
+	timeline.queue_redraw()
+	outliner.queue_redraw()
+
+
+func section_double_clicked(s: CineSection) -> void:
+	# Stage 7: enter a subsequence. For now frame the section.
+	timeline.frame_range(s.start, s.end)
+
+
+func edit_marker(m: CineMarker) -> void:
+	sel.select_marker(m)
+	selection_changed()
+
+
+# --- time and transport -----------------------------------------------------------------------------
+
+func scrub(t: float) -> void:
+	time = clampf(t, 0.0, sequence.length if sequence else 0.0)
+	preview.seek(time)
+	_toolbar.update_time(time, sequence, show_frames, false)
+	timeline.queue_redraw()
+	_refresh_proxy_values()
+
+
+func toggle_play() -> void:
+	if sequence == null:
 		return
-	var from := player.time if player.time < sequence.length else 0.0
-	player.restore_all_captured()
-	player.play(from)
+	preview.toggle_play()
+	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
 
 
-func _on_stop() -> void:
-	if player == null:
+func stop() -> void:
+	preview.stop()
+
+
+func step_frames(n: int) -> void:
+	if sequence == null:
 		return
-	player.restore_all_captured()
-	player.abort()
-	player.seek(0.0)
+	var f: float = roundf(time * sequence.fps) + n
+	scrub(f / float(sequence.fps))
 
 
-func _on_scrub(v: float) -> void:
-	if _updating or player == null:
+func go_start() -> void:
+	scrub(preview.range_a)
+
+
+func go_end() -> void:
+	scrub(preview.range_end())
+
+
+func set_snap(on: bool) -> void:
+	snap_on = on
+
+
+func set_autokey(on: bool) -> void:
+	autokey = on
+	# What the preview wrote is the reference for detecting user edits.
+	preview.reapply()
+
+
+func set_loop(on: bool) -> void:
+	preview.loop = on
+
+
+func set_stop_at_gates(on: bool) -> void:
+	preview.stop_at_gates = on
+
+
+func set_show_frames(on: bool) -> void:
+	show_frames = on
+	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	timeline.queue_redraw()
+
+
+func time_typed(text: String) -> void:
+	if sequence == null or not text.is_valid_float():
 		return
-	if player.is_playing():
-		player.pause()
-	player.seek(v)
+	var v := text.to_float()
+	scrub(v / float(sequence.fps) if show_frames else v)
+	timeline.grab_focus()
 
 
-func _on_pilot() -> void:
-	var sel := EditorInterface.get_selection().get_selected_nodes()
+func _apply_range() -> void:
+	if sequence == null:
+		return
+	preview.range_a = maxf(sequence.play_range.x, 0.0)
+	preview.range_b = sequence.play_range.y
+
+
+# --- shortcuts (DESIGN_EDITOR 13, only while the panel has focus) -----------------------------------
+
+func handle_key(e: InputEventKey) -> bool:
+	if sequence == null:
+		return false
+	var ctrl := e.ctrl_pressed or e.meta_pressed
+	match e.keycode:
+		KEY_SPACE:
+			toggle_play()
+		KEY_LEFT:
+			step_frames(-1)
+		KEY_RIGHT:
+			step_frames(1)
+		KEY_COMMA:
+			_jump_key(-1)
+		KEY_PERIOD:
+			_jump_key(1)
+		KEY_HOME:
+			go_start()
+		KEY_END:
+			go_end()
+		KEY_ENTER, KEY_KP_ENTER:
+			key_selected_track()
+		KEY_S:
+			if ctrl:
+				return false
+			if e.shift_pressed:
+				return false
+			key_selected_binding_transform()
+		KEY_M:
+			cmd.add_marker(time)
+		KEY_F:
+			frame_selection()
+		KEY_A:
+			if ctrl:
+				return false
+			timeline.frame_range(0.0, sequence.length)
+		KEY_D:
+			if not ctrl:
+				return false
+			_copy()
+			_paste(time + 1.0 / sequence.fps)
+		KEY_C:
+			if ctrl:
+				_copy()
+			elif e.shift_pressed:
+				toggle_lock()
+			else:
+				return false
+		KEY_V:
+			if not ctrl:
+				return false
+			_paste(time)
+		KEY_P:
+			if not e.shift_pressed:
+				return false
+			_toolbar.pilot_btn.button_pressed = not _toolbar.pilot_btn.button_pressed
+		KEY_DELETE, KEY_BACKSPACE:
+			delete_selected()
+		KEY_1:
+			cmd.set_interp(sel.keys, CineChannel.Interp.CUBIC)
+		KEY_2:
+			cmd.set_interp(sel.keys, CineChannel.Interp.LINEAR)
+		KEY_3:
+			cmd.set_interp(sel.keys, CineChannel.Interp.CONSTANT)
+		KEY_4:
+			cmd.set_interp(sel.keys, CineChannel.Interp.EASE)
+		_:
+			return false
+	return true
+
+
+func delete_selected() -> void:
+	if sel.is_empty():
+		var r := _selected_row()
+		if r.is_empty():
+			return
+		if r.kind == "track":
+			cmd.remove_track(r.track)
+		elif r.kind == "binding":
+			cmd.remove_binding(r.binding)
+		return
+	cmd.delete_selection(sel)
+	sel.clear()
+
+
+func _selected_row() -> Dictionary:
+	for r in rows.rows:
+		if sel.track != null and r.kind == "track" and r.track == sel.track:
+			return r
+		if sel.track == null and sel.binding != null and r.kind == "binding" and r.binding == sel.binding:
+			return r
+	return {}
+
+
+func _jump_key(dir: int) -> void:
+	var best := INF if dir > 0 else -INF
+	for ri in rows.rows.size():
+		for k in timeline.row_keys(ri):
+			var t: float = k.t
+			if dir > 0 and t > time + 1e-4 and t < best:
+				best = t
+			elif dir < 0 and t < time - 1e-4 and t > best:
+				best = t
+	for m in sequence.markers:
+		if dir > 0 and m.time > time + 1e-4 and m.time < best:
+			best = m.time
+		elif dir < 0 and m.time < time - 1e-4 and m.time > best:
+			best = m.time
+	if not is_inf(best):
+		scrub(best)
+
+
+func frame_selection() -> void:
+	var a := INF
+	var b := -INF
+	for k in sel.keys:
+		var t := KeyOps.to_seq(k.section, float(k.t))
+		a = minf(a, t)
+		b = maxf(b, t)
+	for s in sel.sections:
+		a = minf(a, s.start)
+		b = maxf(b, s.end)
+	for m in sel.markers:
+		a = minf(a, m.time)
+		b = maxf(b, m.time)
+	if is_inf(a):
+		timeline.frame_range(0.0, sequence.length)
+	elif b - a < 0.2:
+		timeline.frame_range(a - 0.5, b + 0.5)
+	else:
+		timeline.frame_range(a, b)
+
+
+func _copy() -> void:
+	sel.clipboard = Commands.copy_keys(sel.keys)
+	log_line("Copied %d key(s)" % sel.clipboard.size())
+
+
+func _paste(at: float) -> void:
+	if sel.clipboard.is_empty():
+		return
+	var pasted := cmd.paste_keys(sel.clipboard, at, sel.track)
+	sel.set_keys(pasted)
+	selection_changed()
+
+
+# --- keying (DESIGN_EDITOR 6) ----------------------------------------------------------------------------
+
+## The binding a scene node is bound to in the preview (or null).
+func binding_for_node(node: Object) -> CineBinding:
+	if sequence == null or not preview.is_ready():
+		return null
+	var id := preview.binding_of_node(node)
+	return sequence.find_binding(id) if id != &"" else null
+
+
+## The node a binding resolved to (Property tracks write to the node, not the adapter).
+func _target_of(b: CineBinding) -> Object:
+	return preview.node_of(b.id)
+
+
+func _local_xf(node: Node3D, tr: CineTransformTrack) -> Transform3D:
+	var ctx := preview.context()
+	if tr != null and not tr.use_origin:
+		return node.transform
+	var origin := ctx.origin if ctx != null else Transform3D.IDENTITY
+	return origin.affine_inverse() * node.global_transform
+
+
+func key_node_transform(node: Object, parts := ["loc", "rot", "scale"], merge := 0) -> void:
+	var b := binding_for_node(node)
+	if b == null or not node is Node3D:
+		return
+	var tr := b.find_track("Transform") as CineTransformTrack
+	cmd.key_transform(b, _local_xf(node, tr), time, parts, merge)
+	_eval_xf[node] = node.global_transform
+
+
+func key_node_property(node: Object, prop: String, merge := 0) -> void:
+	var b := binding_for_node(node)
+	if b == null:
+		return
+	var target := _target_of(b)
+	if target == null:
+		target = node
+	var v: Variant = target.get_indexed(NodePath(prop))
+	if v == null:
+		log_line("%s has no property '%s'" % [b.id, prop])
+		return
+	cmd.key_property(b, prop, v, time, merge)
+
+
+func has_key_now(node: Object, prop: String) -> bool:
+	var b := binding_for_node(node)
+	if b == null:
+		return false
+	var tr: CineTrack
+	if prop in ["position", "rotation", "rotation_degrees", "scale"]:
+		tr = b.find_track("Transform")
+	else:
+		tr = cmd.find_property_track(b, prop)
+	if tr == null:
+		return false
+	for s in tr.sections:
+		if s == null or time < s.start - 1e-6 or time > s.end + 1e-6:
+			continue
+		var lt := s.local_time(time)
+		for n in s.channels:
+			if KeyOps.find_key(s.channels[n], lt) >= 0:
+				return true
+	return false
+
+
+## Enter: key the selected track at the playhead with the current value.
+func key_selected_track() -> void:
+	var tr := sel.track
+	if tr == null:
+		return
+	if tr.locked:
+		log_line("Track is locked")
+		return
+	var b := cmd.binding_of_track(tr)
+	var node: Node = preview.node_of(b.id) if b != null else null
+	if tr is CineTransformTrack:
+		if node is Node3D:
+			key_node_transform(node)
+	elif tr is CinePropertyTrack:
+		if node != null:
+			key_node_property(node, String(tr.property))
+	elif tr is CineVisibilityTrack:
+		if node != null:
+			cmd.key_values(tr, time, {&"visible": node.visible})
+	elif tr is CineSpawnTrack:
+		cmd.key_values(tr, time, {&"spawned": true})
+	elif tr is CineEventTrack:
+		cmd.add_item(tr, time, {"name": &"event"})
+	elif tr is CineCameraCutTrack:
+		cmd.add_section(tr, time)
+	else:
+		var props := tr.key_properties(null, {})
+		# Fields that do not depend on the key belong to the section (one line of dialogue...).
+		var section_props := tr.key_properties(null, null)
+		if not props.is_empty() and str(props.map(func(p): return p.name)) == str(section_props.map(func(p): return p.name)):
+			props = []
+		if props.is_empty() and not tr.channels().is_empty():
+			var vals := {}
+			for c in tr.channels():
+				vals[StringName(c.name)] = c.get("default", 0.0)
+			cmd.key_values(tr, time, vals)
+		elif props.is_empty():
+			cmd.add_section(tr, time)
+		else:
+			var item := {}
+			for p in props:
+				item[p.name] = _default_for(p)
+			cmd.add_item(tr, time, item)
+
+
+static func _default_for(p: Dictionary) -> Variant:
+	var hs := str(p.get("hint_string", ""))
+	if int(p.get("hint", 0)) == PROPERTY_HINT_ENUM and hs != "" and not hs.begins_with("$"):
+		return hs.split(",")[0]
+	match int(p.get("type", TYPE_STRING)):
+		TYPE_FLOAT:
+			return 0.2 if str(p.name) == "blend" else 0.0
+		TYPE_INT:
+			return 0
+		TYPE_BOOL:
+			return false
+		TYPE_STRING:
+			return "smooth" if str(p.name) == "ease" else ""
+	return null
+
+
+## S: key the transform of the selected binding (or of the selected track's binding).
+func key_selected_binding_transform() -> void:
+	var b := sel.binding
+	if b == null and sel.track != null:
+		b = cmd.binding_of_track(sel.track)
+	if b == null:
+		return
+	var node := preview.node_of(b.id)
+	if node is Node3D:
+		key_node_transform(node)
+
+
+func _on_inspector_edited(property: String) -> void:
+	var obj := EditorInterface.get_inspector().get_edited_object()
+	if obj == null or sequence == null:
+		return
+	if _belongs_to_sequence(obj):
+		# A binding, track or the sequence edited directly in the inspector.
+		cmd.dirty[sequence] = true
+		_refresh_view()
+		preview.refresh()
+		return
+	if not autokey or not obj is Node:
+		return
+	var b := binding_for_node(obj)
+	if b == null:
+		return
+	if obj is Node3D and property in ["position", "rotation", "rotation_degrees", "scale", "transform",
+			"quaternion", "global_position", "global_rotation", "global_transform"]:
+		if b.find_track("Transform") != null:
+			key_node_transform(obj, ["loc", "rot", "scale"], UndoRedo.MERGE_ENDS)
+	elif cmd.find_property_track(b, property) != null:
+		key_node_property(obj, property, UndoRedo.MERGE_ENDS)
+
+
+func _belongs_to_sequence(obj: Object) -> bool:
+	if obj == sequence:
+		return true
+	if obj is CineBinding:
+		return sequence.all_bindings().has(obj)
+	if obj is CineTrack:
+		return cmd.owner_of_track(obj) != null
+	if obj is CineMarker:
+		return sequence.markers.has(obj)
+	return false
+
+
+func _on_evaluated(_t: float, ctx: CineContext) -> void:
+	_eval_xf.clear()
+	for b in sequence.all_bindings():
+		if b.find_track("Transform") == null:
+			continue
+		var n := ctx.target(b.id) as Node3D
+		if n != null and is_instance_valid(n) and n.is_inside_tree():
+			_eval_xf[n] = n.global_transform
+
+
+## Auto key of gizmo moves and Pilot: a bound node whose transform differs from what the preview
+## wrote was moved by the user.
+func _check_gizmo_edits() -> void:
+	if not autokey or sequence == null or not preview.is_ready() or preview.is_playing() or cmd.is_open():
+		return
+	var nodes: Array = EditorInterface.get_selection().get_selected_nodes()
+	if _lock.is_piloting() and _lock.pilot_target != null:
+		nodes.append(_lock.pilot_target)
+	for n in nodes:
+		if not n is Node3D or not _eval_xf.has(n) or not is_instance_valid(n):
+			continue
+		var xf: Transform3D = _eval_xf[n]
+		var cur: Transform3D = n.global_transform
+		if cur.origin.distance_to(xf.origin) > 1e-5 or not cur.basis.is_equal_approx(xf.basis):
+			key_node_transform(n, ["loc", "rot", "scale"], UndoRedo.MERGE_ENDS)
+			_eval_xf[n] = n.global_transform
+
+
+# --- menus -------------------------------------------------------------------------------------------
+
+func _menu_reset(m: PopupMenu) -> void:
+	m.clear()
+	for c in m.get_children():
+		if c is PopupMenu:
+			c.queue_free()
+	_menu_actions.clear()
+	_menu_next_id = 0
+
+
+func _menu_add(m: PopupMenu, text: String, cb: Callable, disabled := false) -> void:
+	var id := _menu_next_id
+	_menu_next_id += 1
+	m.add_item(text, id)
+	m.set_item_disabled(m.get_item_index(id), disabled)
+	_menu_actions[id] = cb
+
+
+func _menu_check(m: PopupMenu, text: String, on: bool, cb: Callable) -> void:
+	var id := _menu_next_id
+	_menu_next_id += 1
+	m.add_check_item(text, id)
+	m.set_item_checked(m.get_item_index(id), on)
+	_menu_actions[id] = cb
+
+
+func _menu_sub(m: PopupMenu, text: String) -> PopupMenu:
+	var sub := PopupMenu.new()
+	sub.id_pressed.connect(_on_menu_id)
+	m.add_child(sub)
+	m.add_submenu_node_item(text, sub)
+	return sub
+
+
+func _on_menu_id(id: int) -> void:
+	var cb: Callable = _menu_actions.get(id, Callable())
+	if cb.is_valid():
+		cb.call()
+
+
+func _popup(pos: Vector2) -> void:
+	_menu.position = Vector2i(pos)
+	_menu.reset_size()
+	_menu.popup()
+
+
+func _fill_add_menu() -> void:
+	var m := _add_btn.get_popup()
+	_menu_reset(m)
+	var none := sequence == null
+	_menu_add(m, "Bindings from the scene selection", _add_selected_nodes, none)
+	_menu_add(m, "Spawnable from a scene file...", _ask_spawn_scene, none)
+	_menu_add(m, "Empty binding (bound at runtime)", func(): cmd.add_empty(), none)
+	_menu_add(m, "Camera (at the editor view)", _add_camera, none)
+	m.add_separator()
+	if not none:
+		_fill_track_menu(_menu_sub(m, "Master track"), null)
+	_menu_add(m, "Marker at the playhead (M)", func(): cmd.add_marker(time), none)
+
+
+func _add_selected_nodes() -> void:
+	var root := preview.root()
+	if root == null:
+		log_line("Open a scene first")
+		return
+	var added := 0
+	for n in EditorInterface.get_selection().get_selected_nodes():
+		if n == root or n.owner == null and n != root:
+			continue   # preview nodes (stand-ins, spawnables) are not possessable
+		if binding_for_node(n) != null:
+			continue
+		cmd.add_possess(n.name, root.get_path_to(n))
+		added += 1
+	if added == 0:
+		log_line("Select nodes of the scene in the Scene dock first")
+
+
+func _ask_spawn_scene() -> void:
+	_file_dlg.popup_file_dialog()
+
+
+func _add_camera() -> void:
+	var cam := _lock.editor_camera()
+	var ctx := preview.context()
+	var origin := ctx.origin if ctx != null else Transform3D.IDENTITY
+	var xf := origin.affine_inverse() * cam.global_transform if cam != null else Transform3D(Basis(), Vector3(0, 1.6, 4))
+	cmd.add_camera(time, xf, cam.fov if cam != null else 50.0)
+
+
+## Track types for a binding (master tracks when binding is null), nested by their menu path.
+func _fill_track_menu(m: PopupMenu, binding: CineBinding) -> void:
+	var node: Node = preview.node_of(binding.id) if binding != null else null
+	var names := Array(CineRegistry.track_names())
+	names.sort_custom(func(a, b): return str(CineRegistry.track_info(a).get("menu", a)) < str(CineRegistry.track_info(b).get("menu", b)))
+	var subs := {}
+	for n in names:
+		var info := CineRegistry.track_info(n)
+		var master_only: bool = info.get("master", false)
+		var master_ok: bool = master_only or info.get("master_ok", false)
+		if binding == null and not master_ok:
+			continue
+		if binding != null and master_only:
+			continue
+		if n == "Spawn" and (binding == null or binding.kind != CineBinding.Kind.SPAWN):
+			continue
+		var filt: Callable = info.get("binding_filter", Callable())
+		if binding != null and node != null and filt.is_valid() and not filt.call(node):
+			continue
+		var path: String = info.get("menu", n)
+		var parts := path.split("/")
+		var target := m
+		for i in parts.size() - 1:
+			var key := "/".join(parts.slice(0, i + 1))
+			if not subs.has(key):
+				subs[key] = _menu_sub(target, parts[i])
+			target = subs[key]
+		var type_name: String = n
+		if n == "Property":
+			_menu_add(target, parts[-1] + "...", func(): _ask_property(binding))
+		else:
+			_menu_add(target, parts[-1], func(): cmd.add_track(binding, type_name))
+
+
+func open_add_track_menu(binding: CineBinding, pos: Vector2) -> void:
+	_menu_reset(_menu)
+	_fill_track_menu(_menu, binding)
+	_popup(pos)
+
+
+func open_row_menu(i: int, pos: Vector2) -> void:
+	var r: Dictionary = rows.rows[i]
+	_menu_reset(_menu)
+	match r.kind:
+		"master":
+			_fill_track_menu(_menu_sub(_menu, "Add master track"), null)
+		"binding":
+			var b: CineBinding = r.binding
+			_fill_track_menu(_menu_sub(_menu, "Add track"), b)
+			_menu_add(_menu, "Key transform (S)", func():
+				var n := preview.node_of(b.id)
+				if n is Node3D:
+					key_node_transform(n))
+			_menu.add_separator()
+			_menu_add(_menu, "Rename", func(): rename_row(i))
+			_menu_add(_menu, "Edit binding in the inspector", func(): EditorInterface.inspect_object(b, "", true))
+			_menu_add(_menu, "Select in the scene", func():
+				var n := preview.node_of(b.id)
+				if n != null:
+					EditorInterface.edit_node(n))
+			_menu_add(_menu, "Child binding from the scene selection", func(): _add_child_bindings(b))
+			_menu_add(_menu, "Move up", func(): cmd.move_binding(b, -1))
+			_menu_add(_menu, "Move down", func(): cmd.move_binding(b, 1))
+			_menu.add_separator()
+			_menu_add(_menu, "Delete binding", func(): cmd.remove_binding(b))
+		"track", "channel":
+			var tr: CineTrack = r.track
+			_menu_add(_menu, "Key at the playhead (Enter)", _key_track_at.bind(tr, -1.0), tr.locked)
+			_menu_add(_menu, "Add section at the playhead", func(): cmd.add_section(tr, time), tr.locked)
+			if Rows.has_channels(tr):
+				_menu_check(_menu, "Show channels", rows.expanded.has(tr), func():
+					if rows.expanded.has(tr):
+						rows.expanded.erase(tr)
+					else:
+						rows.expanded[tr] = true
+					rebuild_rows())
+			_menu.add_separator()
+			_menu_check(_menu, "Mute", tr.muted, func(): cmd.set_props(tr, {"muted": not tr.muted}, "Toggle mute"))
+			_menu_check(_menu, "Solo (preview only)", tr.solo, func(): cmd.set_props(tr, {"solo": not tr.solo}, "Toggle solo"))
+			_menu_check(_menu, "Lock", tr.locked, func(): cmd.set_props(tr, {"locked": not tr.locked}, "Toggle lock"))
+			_menu_check(_menu, "Restore when finished", tr.completion == CineTrack.Completion.RESTORE, func():
+				cmd.set_props(tr, {"completion": CineTrack.Completion.KEEP if tr.completion == CineTrack.Completion.RESTORE else CineTrack.Completion.RESTORE}, "Track completion"))
+			_menu.add_separator()
+			_menu_add(_menu, "Rename", func(): _ask_rename(tr, track_title(tr)))
+			_menu_add(_menu, "Edit track in the inspector", func(): EditorInterface.inspect_object(tr, "", true))
+			_menu_add(_menu, "Move up", func(): cmd.move_track(tr, -1))
+			_menu_add(_menu, "Move down", func(): cmd.move_track(tr, 1))
+			_menu.add_separator()
+			_menu_add(_menu, "Delete track", func(): cmd.remove_track(tr))
+	_popup(pos)
+
+
+func open_context_menu(h: Dictionary, pos: Vector2) -> void:
+	_menu_reset(_menu)
+	var t: float = timeline.snap_time(h.t)
+	match h.kind:
+		"key":
+			var ks := sel.keys.duplicate()
+			var im := _menu_sub(_menu, "Interpolation")
+			_menu_add(im, "Cubic (1)", func(): cmd.set_interp(ks, CineChannel.Interp.CUBIC))
+			_menu_add(im, "Linear (2)", func(): cmd.set_interp(ks, CineChannel.Interp.LINEAR))
+			_menu_add(im, "Constant (3)", func(): cmd.set_interp(ks, CineChannel.Interp.CONSTANT))
+			var em := _menu_sub(im, "Ease (4)")
+			var eases := Array(CineRegistry.ease_names())
+			eases.sort()
+			for e in eases:
+				var en: String = e
+				_menu_add(em, en, func(): cmd.set_interp(ks, CineChannel.Interp.EASE, en))
+			_menu_add(_menu, "Copy (Ctrl+C)", _copy)
+			_menu_add(_menu, "Delete (Del)", delete_selected)
+		"section", "edge", "ease":
+			var s: CineSection = h.section
+			var tr: CineTrack = rows.rows[h.row].track
+			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t), tr.locked)
+			_menu_add(_menu, "Add section here (new row)", func(): cmd.add_section(tr, t, s.row + 1), tr.locked)
+			_menu_check(_menu, "Hold until done", s.hold_until_done, func():
+				cmd.set_props(s, {"hold_until_done": not s.hold_until_done}, "Hold until done"))
+			_menu_add(_menu, "Edit in the inspector", func():
+				sel.select_section(s)
+				selection_changed())
+			_menu.add_separator()
+			_menu_add(_menu, "Delete section", func():
+				sel.select_section(s)
+				delete_selected())
+		"marker":
+			var mk: CineMarker = h.marker
+			_menu_add(_menu, "Rename", func(): _ask_rename(mk, String(mk.name)))
+			var km := _menu_sub(_menu, "Kind")
+			_menu_add(km, "Label", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.LABEL}, "Marker kind"))
+			_menu_add(km, "Gate", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.GATE}, "Marker kind"))
+			_menu_add(km, "Loop gate", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.LOOP_GATE}, "Marker kind"))
+			_menu_add(_menu, "Edit in the inspector", func(): edit_marker(mk))
+			_menu.add_separator()
+			_menu_add(_menu, "Delete marker", func():
+				sel.select_marker(mk)
+				delete_selected())
+		"markers":
+			_menu_add(_menu, "Add marker here", func(): cmd.add_marker(t))
+			_menu_add(_menu, "Add gate here", func(): cmd.add_marker(t, CineMarker.Kind.GATE, cmd.unique_marker_name("gate")))
+		"ruler":
+			_menu_add(_menu, "Set playback range start here", func(): _set_range(t, sequence.play_range.y if sequence.play_range.y >= 0.0 else sequence.length))
+			_menu_add(_menu, "Set playback range end here", func(): _set_range(maxf(sequence.play_range.x, 0.0), t))
+			_menu_add(_menu, "Clear playback range", func(): _set_range(-1.0, -1.0))
+			_menu_add(_menu, "Set sequence length here", func(): cmd.set_props(sequence, {"length": maxf(t, 0.1)}, "Sequence length"))
+		"lane":
+			var r: Dictionary = rows.rows[h.row] if h.row >= 0 else {}
+			var tr: CineTrack = r.get("track")
+			if tr != null:
+				_menu_add(_menu, "Key here", _key_track_at.bind(tr, t), tr.locked)
+				_menu_add(_menu, "Add section here", func(): cmd.add_section(tr, t), tr.locked)
+			_menu_add(_menu, "Paste at the playhead (Ctrl+V)", func(): _paste(time), sel.clipboard.is_empty())
+		_:
+			return
+	_popup(pos)
+
+
+## Keys a track at t (t < 0: at the playhead).
+func _key_track_at(tr: CineTrack, t: float) -> void:
+	if t >= 0.0:
+		scrub(t)
+	sel.track = tr
+	key_selected_track()
+
+
+func _set_range(a: float, b: float) -> void:
+	cmd.set_props(sequence, {"play_range": Vector2(a, b)}, "Playback range")
+	_apply_range()
+
+
+func _add_child_bindings(parent: CineBinding) -> void:
+	var pnode := preview.node_of(parent.id)
+	if pnode == null:
+		return
+	for n in EditorInterface.get_selection().get_selected_nodes():
+		if n != pnode and pnode.is_ancestor_of(n):
+			var b := CineBinding.make(cmd.unique_binding_id(n.name), CineBinding.Kind.POSSESS)
+			b.name = n.name
+			b.lookup = {"path": String(pnode.get_path_to(n))}
+			cmd.add_binding(b, parent)
+
+
+static func track_title(tr: CineTrack) -> String:
+	return Outliner.track_label(tr)
+
+
+# --- dialogs ----------------------------------------------------------------------------------------
+
+func _build_dialogs() -> void:
+	_rename_dlg = ConfirmationDialog.new()
+	_rename_dlg.title = "Rename"
+	_rename_edit = LineEdit.new()
+	_rename_edit.custom_minimum_size.x = 260
+	_rename_dlg.add_child(_rename_edit)
+	_rename_dlg.register_text_enter(_rename_edit)
+	_rename_dlg.confirmed.connect(func():
+		if _rename_target != null and _rename_edit.text.strip_edges() != "":
+			cmd.rename(_rename_target, _rename_edit.text.strip_edges()))
+	add_child(_rename_dlg)
+
+	_prop_dlg = ConfirmationDialog.new()
+	_prop_dlg.title = "Add property track"
+	var vb := VBoxContainer.new()
+	vb.custom_minimum_size = Vector2(320, 360)
+	_prop_filter = LineEdit.new()
+	_prop_filter.placeholder_text = "Filter, or type a path (position:x)"
+	_prop_filter.text_changed.connect(func(_t): _fill_props())
+	vb.add_child(_prop_filter)
+	_prop_list = ItemList.new()
+	_prop_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_prop_list.item_activated.connect(func(_i):
+		_prop_dlg.hide()
+		_add_property_track())
+	vb.add_child(_prop_list)
+	_prop_dlg.add_child(vb)
+	_prop_dlg.register_text_enter(_prop_filter)
+	_prop_dlg.confirmed.connect(_add_property_track)
+	add_child(_prop_dlg)
+
+	_file_dlg = EditorFileDialog.new()
+	_file_dlg.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+	_file_dlg.add_filter("*.tscn, *.scn", "Scenes")
+	_file_dlg.file_selected.connect(func(path):
+		var scene := load(path) as PackedScene
+		if scene != null:
+			cmd.add_spawn(scene, path.get_file().get_basename()))
+	add_child(_file_dlg)
+
+	_reload_dlg = ConfirmationDialog.new()
+	_reload_dlg.title = "Sequence changed on disk"
+	_reload_dlg.ok_button_text = "Reload"
+	_reload_dlg.confirmed.connect(_reload_from_disk)
+	_reload_dlg.canceled.connect(func():
+		if sequence != null and sequence.resource_path != "":
+			_mtime[sequence.resource_path] = FileAccess.get_modified_time(sequence.resource_path))
+	add_child(_reload_dlg)
+
+
+func rename_row(i: int) -> void:
+	var r: Dictionary = rows.rows[i]
+	if r.kind == "binding":
+		_ask_rename(r.binding, r.binding.name)
+	elif r.kind == "track":
+		_ask_rename(r.track, track_title(r.track))
+
+
+func _ask_rename(target: Resource, current: String) -> void:
+	_rename_target = target
+	_rename_edit.text = current
+	_rename_dlg.popup_centered()
+	_rename_edit.select_all()
+	_rename_edit.grab_focus()
+
+
+func _ask_property(binding: CineBinding) -> void:
+	_prop_binding = binding
+	_prop_filter.text = ""
+	_fill_props()
+	_prop_dlg.popup_centered()
+	_prop_filter.grab_focus()
+
+
+func _prop_target() -> Object:
+	if _prop_binding == null:
+		return null
+	return _target_of(_prop_binding)
+
+
+func _fill_props() -> void:
+	_prop_list.clear()
+	var target := _prop_target()
+	if target == null:
+		return
+	var f := _prop_filter.text.strip_edges().to_lower()
+	var names: Array = []
+	for p in target.get_property_list():
+		if not (int(p.usage) & PROPERTY_USAGE_EDITOR) or not InspectorKeys.ANIMATABLE.has(int(p.type)):
+			continue
+		var n: String = p.name
+		if n.begins_with("metadata/") or (f != "" and not n.to_lower().contains(f)):
+			continue
+		names.append(n)
+	names.sort()
+	for n in names:
+		_prop_list.add_item(n)
+
+
+func _add_property_track() -> void:
+	var target := _prop_target()
+	if target == null:
+		return
+	var path := ""
+	var picked := _prop_list.get_selected_items()
+	if not picked.is_empty():
+		path = _prop_list.get_item_text(picked[0])
+	else:
+		path = _prop_filter.text.strip_edges()
+	if path == "":
+		return
+	var v: Variant = target.get_indexed(NodePath(path))
+	if v == null:
+		log_line("'%s' is not a property of %s" % [path, _prop_binding.id])
+		return
+	var type := typeof(v)
+	if type == TYPE_STRING_NAME:
+		type = TYPE_STRING
+	cmd.add_track(_prop_binding, "Property", {"property": path, "value_type": type})
+
+
+# --- viewport ------------------------------------------------------------------------------------------
+
+func set_pilot(on: bool) -> void:
 	var target: Node3D = null
-	for n in sel:
+	for n in EditorInterface.get_selection().get_selected_nodes():
 		if n is Node3D:
 			target = n
 			break
-	if target == null and player != null and player.is_active():
-		# First camera binding of the sequence.
-		for b in sequence.all_bindings():
-			var n: Node = player.context().target(b.id)
-			if n is CineCamera:
-				target = n
-				break
+	if target == null and preview.is_ready() and preview.player.is_active():
+		var ctx := preview.context()
+		var cam_id := ctx.camera_binding
+		if cam_id != &"":
+			target = ctx.target(cam_id) as Node3D
+		if target == null:
+			for b in sequence.all_bindings():
+				var n: Node = ctx.target(b.id)
+				if n is CineCamera:
+					target = n
+					break
 	_lock.pilot_target = target
-	_lock.set_pilot(_pilot_btn.button_pressed)
-	_pilot_btn.button_pressed = _lock.is_piloting()
+	_lock.set_pilot(on)
+	_toolbar.pilot_btn.set_pressed_no_signal(_lock.is_piloting())
 
 
-func _on_lock_mode(index: int) -> void:
-	_lock.set_lock(index)
+func set_lock(mode: int) -> void:
+	if mode != ViewportLock.LockMode.OFF:
+		_last_lock = mode
+	_lock.set_lock(mode)
 
 
-func _on_select_stand_in() -> void:
-	if player == null or not player.is_active():
-		log_line("No preview session")
-		return
-	var ctx := player.context()
-	for id in ctx.spawned:
-		var n: Node = ctx.spawned[id]
-		if is_instance_valid(n) and n.is_inside_tree():
-			EditorInterface.edit_node(n)
-			log_line("Selected spawned '%s' (owner=%s). Is a gizmo shown, can it be moved?" % [id, n.owner])
-			return
-	log_line("Nothing spawned in this preview")
+func toggle_lock() -> void:
+	var m := ViewportLock.LockMode.OFF if _lock.lock_mode != ViewportLock.LockMode.OFF else _last_lock
+	_toolbar.lock_opt.select(m)
+	set_lock(m)
 
-
-# Spike (EDITOR 7): which undo history does an action on an external .tres land in?
-func _on_undo_check() -> void:
-	if sequence == null:
-		return
-	var ur := plugin.get_undo_redo()
-	var scene_hist := ur.get_object_history_id(EditorInterface.get_edited_scene_root())
-	var seq_hist := ur.get_object_history_id(sequence)
-	log_line("history id: scene=%d sequence=%d (GLOBAL=%d)" % [scene_hist, seq_hist,
-			EditorUndoRedoManager.GLOBAL_HISTORY])
-	var old := sequence.length
-	ur.create_action("Cine: length +1 s (undo test)", UndoRedo.MERGE_DISABLE, sequence)
-	ur.add_do_property(sequence, "length", old + 1.0)
-	ur.add_undo_property(sequence, "length", old)
-	ur.add_do_method(self, "_mark_dirty", sequence)
-	ur.add_undo_method(self, "_mark_dirty", sequence)
-	ur.commit_action()
-	log_line("length %.2f -> %.2f. Press Ctrl+Z with focus on the 3D view and on this panel: which one undoes it, and does the scene stay unmodified?" % [old, sequence.length])
-
-
-func _mark_dirty(seq: CineSequence) -> void:
-	_dirty[seq] = true
-	_slider.max_value = seq.length
-
-
-# --- save hooks -----------------------------------------------------------------------------------
-
-func before_save() -> void:
-	restore_preview()
-
-
-func restore_preview() -> void:
-	if player != null and is_instance_valid(player) and player.is_active():
-		player.restore_all_captured()
-
-
-func after_save() -> void:
-	if player != null and is_instance_valid(player) and player.is_active():
-		player.seek(player.time)
-
-
-func save_sequences() -> void:
-	for seq in _dirty:
-		if is_instance_valid(seq) and seq.resource_path != "":
-			seq.authored = true
-			var err := ResourceSaver.save(seq)
-			log_line("Saved %s (%s)" % [seq.resource_path, error_string(err)])
-	_dirty.clear()
-
-
-# --- viewport hooks -------------------------------------------------------------------------------
 
 func forward_3d_gui_input(_camera: Camera3D, _event: InputEvent) -> int:
 	return EditorPlugin.AFTER_GUI_INPUT_PASS
@@ -286,3 +1199,109 @@ func forward_3d_gui_input(_camera: Camera3D, _event: InputEvent) -> int:
 
 func draw_over_viewport(_overlay: Control) -> void:
 	pass
+
+
+func inspect_sequence() -> void:
+	if sequence != null:
+		EditorInterface.inspect_object(sequence, "", true)
+
+
+## Stage 0 spike tools (DESIGN_EDITOR 7, 8).
+func spike(id: int) -> void:
+	match id:
+		0:
+			var ctx := preview.context()
+			if ctx == null:
+				log_line("No preview session")
+				return
+			for bid in ctx.spawned:
+				var n: Node = ctx.spawned[bid]
+				if is_instance_valid(n) and n.is_inside_tree():
+					EditorInterface.edit_node(n)
+					log_line("Selected spawned '%s'. Is a gizmo shown, can it be moved?" % bid)
+					return
+			log_line("Nothing spawned in this preview")
+		1:
+			if sequence == null:
+				return
+			var ur := plugin.get_undo_redo()
+			var scene_hist := ur.get_object_history_id(EditorInterface.get_edited_scene_root())
+			var seq_hist := ur.get_object_history_id(sequence)
+			cmd.set_props(sequence, {"length": sequence.length + 1.0}, "Cine: length +1 s (undo test)")
+			log_line("history id: scene=%d sequence=%d. Length +1 s: press Ctrl+Z in the 3D view, then in this panel" % [scene_hist, seq_hist])
+		2:
+			restore_preview()
+		3:
+			after_save()
+
+
+# --- save and disk ----------------------------------------------------------------------------------------
+
+func before_save() -> void:
+	restore_preview()
+	_eval_xf.clear()
+
+
+func restore_preview() -> void:
+	preview.restore()
+
+
+func after_save() -> void:
+	preview.reapply()
+
+
+func save_sequences() -> void:
+	for seq in cmd.dirty.keys():
+		if not is_instance_valid(seq) or seq.resource_path == "":
+			continue
+		seq.authored = true
+		var err := ResourceSaver.save(seq)
+		if err == OK:
+			_mtime[seq.resource_path] = FileAccess.get_modified_time(seq.resource_path)
+			cmd.dirty.erase(seq)
+		log_line("Saved %s (%s)" % [seq.resource_path, error_string(err)])
+	_toolbar.title.text = _seq_title()
+
+
+func unsaved_status() -> String:
+	var names: PackedStringArray = []
+	for seq in cmd.dirty:
+		if is_instance_valid(seq):
+			names.append(seq.resource_path.get_file())
+	if names.is_empty():
+		return ""
+	return "Save changes to the sequence(s) %s before closing?" % ", ".join(names)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_check_disk()
+
+
+func _check_disk() -> void:
+	if sequence == null or sequence.resource_path == "" or _reload_dlg.visible:
+		return
+	var path := sequence.resource_path
+	if not FileAccess.file_exists(path):
+		return
+	var mt := FileAccess.get_modified_time(path)
+	if _mtime.has(path) and mt > int(_mtime[path]):
+		_reload_dlg.dialog_text = "%s was changed outside the sequencer (a builder script, git).\nReload it? Unsaved changes and the sequencer undo steps of it are lost." % path.get_file()
+		_reload_dlg.popup_centered()
+
+
+func _reload_from_disk() -> void:
+	if sequence == null:
+		return
+	var path := sequence.resource_path
+	preview.close()
+	var seq := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as CineSequence
+	_mtime[path] = FileAccess.get_modified_time(path)
+	cmd.dirty.erase(sequence)
+	var ur := plugin.get_undo_redo()
+	var hist := ur.get_object_history_id(sequence)
+	ur.get_history_undo_redo(hist).clear_history()
+	var player := _scene_player
+	sequence = null
+	open_sequence(seq, player)
+	log_line("Reloaded %s" % path.get_file())

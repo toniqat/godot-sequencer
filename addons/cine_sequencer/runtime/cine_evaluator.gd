@@ -53,7 +53,7 @@ func evaluate(t: float, ctx: CineContext) -> void:
 			continue
 		var target: Object = null
 		if e.binding != &"":
-			target = ctx.adapter(e.binding)
+			target = ctx.track_target(track, e.binding)
 			if target == null and track.wants_target():
 				continue
 		var active := track.active_at(t)
@@ -78,7 +78,7 @@ static func not_started_at_hold(active: Array, t: float) -> Array:
 ## Calls seeked() on every track (after a discontinuous jump).
 func notify_seeked(ctx: CineContext) -> void:
 	for e in entries:
-		var target: Object = ctx.adapter(e.binding) if e.binding != &"" else null
+		var target: Object = ctx.track_target(e.track, e.binding)
 		ctx.current_binding = e.binding
 		e.track.seeked(target, ctx)
 	ctx.current_binding = &""

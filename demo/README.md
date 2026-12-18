@@ -11,7 +11,7 @@ plays two cutscenes. The plugin never references this folder.
 | `character/character.tscn` | A jointed character made of primitive shapes (generated) |
 | `character/demo_character.gd` | Game side character script: `play_pose()` with tweens, `walk_to()` (length depends on the distance), `finish_walk()`, `stop_walk()`. Not `@tool` on purpose |
 | `character/character_rig.gd` | Wrapper on the node tree: named poses, `get_pose()` / `set_pose()`, slerp blend, the sampler. Not `@tool`; created with `new()` it works in the editor too |
-| `tracks/pose_track.gd` | Pose: named pose keys with a blend time and ease; a key that starts during the previous blend starts from the half blended pose (like a tween from the current pose), computed from the keys, so evaluation stays pure |
+| `tracks/pose_track.gd` | Pose: named pose keys with a blend time and ease; a key that starts during the previous blend starts from the half blended pose (like a tween from the current pose), computed from the keys, so evaluation stays pure. The editor inspector shows a key's pose, blend and ease (`key_properties`; the section itself has none) |
 | `tracks/dialogue_track.gd` | Dialogue: one line per section on a Label, types on with section time; with `hold_until_done` the line waits for its gate |
 | `tracks/fade_track.gd` | Fade: channel `alpha` written to `color:a` (or another property) of a ColorRect |
 | `cutscenes/staging.gd` | Positions and camera framings shared by the world and both versions of cutscene A |

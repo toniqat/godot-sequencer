@@ -73,7 +73,9 @@ func section_label(_track: CineTrack, section: CineSection) -> String:
 	return " > ".join(names)
 
 
-func key_properties(_track: CineTrack, _section: CineSection, _key: Variant) -> Array:
+func key_properties(_track: CineTrack, _section: CineSection, key: Variant) -> Array:
+	if key == null:
+		return []   # the section itself has no pose parameters
 	return [
 		{"name": "value", "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM,
 				"hint_string": ",".join(Rig.pose_names())},

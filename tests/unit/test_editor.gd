@@ -1,0 +1,524 @@
+extends "res://tests/test_base.gd"
+## Editor data code without the editor: commands (undo / redo with a plain UndoRedo), key helpers,
+## row layout, selection and clipboard.
+
+const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
+const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
+const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
+const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
+
+var ur: UndoRedo
+
+
+func before_each() -> void:
+	ur = UndoRedo.new()
+
+
+func after_each() -> void:
+	ur.free()
+	super.after_each()
+
+
+func _seq() -> CineSequence:
+	var b := CineBuilder.new(4.0, 30)
+	var box := b.possess("box", {path = "Box"})
+	b.transform(box).pos_key(0.0, Vector3.ZERO).pos_key(2.0, Vector3(4, 0, 0))
+	b.property(box, "scale", TYPE_VECTOR3).key(0.0, Vector3.ONE).key(1.0, Vector3(2, 2, 2))
+	b.event(1.5, &"ping")
+	b.marker(&"gate", 3.0, CineMarker.Kind.GATE)
+	return b.build()
+
+
+func _cmd(seq: CineSequence) -> Commands:
+	return Commands.new(ur, seq)
+
+
+func test_snapshot_undo_redo() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var b := seq.bindings[0]
+	cmd.rename(b, "Crate")
+	eq(b.name, "Crate", "renamed")
+	ok(cmd.dirty.has(seq), "dirty after edit")
+	ur.undo()
+	eq(b.name, "box", "undo rename")
+	ur.redo()
+	eq(b.name, "Crate", "redo rename")
+	# No change: no action.
+	var before := ur.get_history_count()
+	cmd.begin("noop")
+	cmd.touch(b)
+	ok(not cmd.commit(), "unchanged commit returns false")
+	eq(ur.get_history_count(), before, "no history entry for a no-op")
+
+
+func test_add_remove_binding_and_track() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var nb := cmd.add_possess("Lamp", NodePath("Lamp"))
+	eq(seq.bindings.size(), 2, "binding added")
+	eq(String(nb.id), "lamp", "id from name")
+	var nb2 := cmd.add_possess("Lamp", NodePath("Other/Lamp"))
+	eq(String(nb2.id), "lamp_2", "unique id")
+	var tr := cmd.add_track(nb, "Property", {property = "light_energy", value_type = TYPE_FLOAT})
+	ok(tr is CinePropertyTrack, "property track")
+	ok(tr.id != &"", "track id assigned")
+	eq(tr.sections.size(), 1, "value track gets a full section")
+	near(tr.sections[0].end, 4.0, 1e-6, "section over the sequence")
+	ur.undo()
+	eq(nb.tracks.size(), 0, "undo add track")
+	ur.undo()
+	ur.undo()
+	eq(seq.bindings.size(), 1, "undo add bindings")
+	ur.redo()
+	eq(seq.bindings.size(), 2, "redo add binding")
+	cmd.remove_binding(seq.bindings[1])
+	eq(seq.bindings.size(), 1, "removed")
+	ur.undo()
+	eq(seq.bindings.size(), 2, "undo remove")
+	# Master track and project track.
+	var ev := cmd.add_track(null, "Event")
+	ok(seq.master_tracks.has(ev), "master event track")
+	cmd.move_binding(seq.bindings[1], -1)
+	eq(String(seq.bindings[0].id), "lamp", "moved up")
+
+
+func test_add_camera_and_cut() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var cam := cmd.add_camera(0.0, Transform3D(Basis(), Vector3(0, 1, 5)), 40.0)
+	var cam2 := cmd.add_camera(2.0, Transform3D.IDENTITY)
+	var cuts := seq.find_master("Camera Cut")
+	ok(cuts != null, "cut track made")
+	eq(cuts.sections.size(), 2, "two cuts")
+	near(cuts.sections[0].end, 2.0, 1e-6, "first cut shortened")
+	eq(cuts.sections[1].params.camera, cam2.id, "second cut camera")
+	var p := make_player(seq)
+	p.seek(1.0)
+	var node: Node = p.context().target(cam.id)
+	ok(node is CineCamera, "camera spawned")
+	near_v3(node.global_position, Vector3(0, 1, 5), 1e-4, "camera keyed transform")
+	near(node.fov, 40.0, 1e-4, "fov keyed")
+	eq(p.context().camera_binding, cam.id, "cut 1 active")
+	p.seek(3.0)
+	eq(p.context().camera_binding, cam2.id, "cut 2 active")
+	ur.undo()
+	eq(cuts.sections.size(), 1, "undo second camera")
+	near(cuts.sections[0].end, 4.0, 1e-6, "first cut restored")
+
+
+func test_key_property_and_transform() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var b := seq.bindings[0]
+	var tr := cmd.key_property(b, "light_energy", 2.5, 1.0)
+	ok(tr != null and String(tr.property) == "light_energy", "track created")
+	eq(tr.value_type, TYPE_FLOAT, "type from value")
+	var c: CineChannel = tr.sections[0].channels[&"value"]
+	eq(c.key_count(), 1, "one key")
+	eq(c.interps[0], CineChannel.Interp.CUBIC, "new keys are cubic")
+	cmd.key_property(b, "light_energy", 3.0, 1.0)
+	eq(c.key_count(), 1, "same time replaces")
+	near(c.values[0], 3.0, 1e-9, "value replaced")
+	cmd.key_property(b, "visible", false, 2.0)
+	var vt := cmd.find_property_track(b, "visible")
+	eq(vt.sections[0].channels[&"value"].value_type, CineChannel.ValueType.BOOL, "bool channel")
+	eq(vt.sections[0].channels[&"value"].interps[0], CineChannel.Interp.CONSTANT, "bool constant")
+	# Transform: rotation stays continuous.
+	var xf := Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(170), 0)), Vector3(1, 2, 3))
+	var tt := cmd.key_transform(b, xf, 3.0)
+	var s: CineSection = tt.sections[0]
+	var lt := s.local_time(3.0)
+	near(s.channels[&"loc.y"].sample(lt), 2.0, 1e-6, "loc keyed")
+	near(s.channels[&"rot.y"].sample(lt), 170.0, 1e-3, "rot keyed")
+	var xf2 := Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(-170), 0)), Vector3(1, 2, 3))
+	cmd.key_transform(b, xf2, 3.5, ["rot"])
+	near(s.channels[&"rot.y"].sample(s.local_time(3.5)), 190.0, 1e-3, "rotation unwrapped (-170 -> 190)")
+	# Key outside every section stretches the nearest one, content stays in place.
+	var pt := cmd.find_property_track(b, "scale")
+	var ps: CineSection = pt.sections[0]
+	cmd.begin("x")
+	cmd.touch(ps)
+	ps.start = 1.0
+	ps.clip_in = 1.0
+	cmd.commit()
+	var before: float = ps.channels[&"x"].sample(ps.local_time(1.0))
+	cmd.key_values(pt, 0.5, {&"x": 5.0})
+	near(ps.start, 0.5, 1e-9, "section stretched")
+	near(ps.channels[&"x"].sample(ps.local_time(1.0)), before, 1e-6, "existing keys in place")
+	near(ps.channels[&"x"].sample(ps.local_time(0.5)), 5.0, 1e-6, "new key value")
+
+
+func test_move_keys_and_items() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var tt := seq.bindings[0].find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	var k := Selection.key(tt, s, 2.0)
+	cmd.begin("Move keys")
+	cmd.move_keys_live([k], 0.25)
+	var moved := cmd.move_keys_live([k], 0.5)
+	cmd.commit()
+	near(moved[0].t, 2.5, 1e-9, "moved key time")
+	eq(KeyOps.find_key(s.channels[&"loc.x"], 2.0), -1, "old time empty")
+	ok(KeyOps.find_key(s.channels[&"loc.x"], 2.5) >= 0, "every channel moved")
+	ok(KeyOps.find_key(s.channels[&"loc.z"], 2.5) >= 0, "every channel moved (z)")
+	ur.undo()
+	ok(KeyOps.find_key(s.channels[&"loc.x"], 2.0) >= 0, "undo move")
+	# Two keys of one channel moved past each other keep both.
+	var k0 := Selection.key(tt, s, 0.0)
+	cmd.begin("Move")
+	cmd.move_keys_live([k0, k], 2.0)
+	cmd.commit()
+	eq(s.channels[&"loc.x"].key_count(), 2, "both keys kept")
+	near(s.channels[&"loc.x"].times[1], 4.0, 1e-9, "second key moved")
+	ur.undo()
+	# Alt drag copies.
+	cmd.begin("Dup")
+	cmd.move_keys_live([k], 1.0, true)
+	cmd.commit()
+	eq(s.channels[&"loc.x"].key_count(), 3, "duplicated key")
+	# Items.
+	var ev := seq.find_master("Event")
+	var es: CineSection = ev.sections[0]
+	var it_t: float = es.items[0].t
+	cmd.begin("Move item")
+	cmd.move_keys_live([Selection.key(ev, es, it_t, &"", true)], -0.5)
+	cmd.commit()
+	near(KeyOps.to_seq(es, es.items[0].t), 1.0, 1e-6, "item moved")
+	eq(es.items[0].name, &"ping", "item data kept")
+	cmd.delete_keys([Selection.key(ev, es, es.items[0].t, &"", true)])
+	eq(es.items.size(), 0, "item deleted")
+	ur.undo()
+	eq(es.items.size(), 1, "undo delete item")
+
+
+func test_interp_and_delete_selection() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var tt := seq.bindings[0].find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	cmd.set_interp([Selection.key(tt, s, 0.0)], CineChannel.Interp.EASE, "out_back")
+	eq(s.channels[&"loc.x"].interps[0], CineChannel.Interp.EASE, "ease set")
+	eq(s.channels[&"loc.x"].eases[0], "out_back", "ease name")
+	var only_x := Selection.key(tt, s, 0.0, &"loc.x")
+	cmd.set_interp([only_x], CineChannel.Interp.CONSTANT)
+	eq(s.channels[&"loc.x"].interps[0], CineChannel.Interp.CONSTANT, "channel key only")
+	eq(s.channels[&"loc.y"].interps[0], CineChannel.Interp.EASE, "other channel untouched")
+	var sel := Selection.new()
+	sel.keys = [Selection.key(tt, s, 2.0)]
+	sel.markers = [seq.markers[0]]
+	sel.sections = [seq.bindings[0].find_track("Property").sections[0]]
+	cmd.delete_selection(sel)
+	eq(seq.markers.size(), 0, "marker deleted")
+	eq(seq.bindings[0].find_track("Property").sections.size(), 0, "section deleted")
+	eq(s.channels[&"loc.x"].key_count(), 1, "key deleted")
+	ur.undo()
+	eq(seq.markers.size(), 1, "undo marker")
+	eq(s.channels[&"loc.x"].key_count(), 2, "undo key")
+	sel.prune(seq)
+	eq(sel.keys.size(), 1, "prune keeps live keys")
+
+
+func test_sections_live_edits() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var pt := seq.bindings[0].find_track("Property")
+	var s: CineSection = pt.sections[0]
+	var v_at_1: float = s.channels[&"x"].sample(s.local_time(1.0))
+	cmd.begin("Resize")
+	cmd.resize_section_live(s, -1, 0.3)
+	cmd.resize_section_live(s, -1, 0.5)
+	cmd.commit()
+	near(s.start, 0.5, 1e-9, "start trimmed")
+	near(s.clip_in, 0.5, 1e-9, "clip_in follows")
+	near(s.channels[&"x"].sample(s.local_time(1.0)), v_at_1, 1e-9, "content in place")
+	cmd.begin("Ease")
+	cmd.ease_section_live(s, -1, 1.0)
+	cmd.commit()
+	cmd.begin("Ease out")
+	cmd.ease_section_live(s, 1, s.end - 0.25)
+	cmd.commit()
+	near(s.ease_in, 0.5, 1e-9, "ease in")
+	near(s.ease_out, 0.25, 1e-9, "ease out")
+	cmd.begin("Move")
+	cmd.move_sections_live([s], 1.0, 1)
+	cmd.commit()
+	near(s.start, 1.5, 1e-9, "moved")
+	eq(s.row, 1, "row")
+	ur.undo()
+	near(s.start, 0.5, 1e-9, "undo move")
+	var ns := cmd.add_section(pt, 3.0, 0)
+	near(ns.end, 4.0, 1e-9, "new section clipped to the sequence")
+	cmd.begin("cancel")
+	cmd.move_sections_live([ns], 5.0)
+	cmd.cancel()
+	near(ns.start, 3.0, 1e-9, "cancel reverts")
+
+
+func test_markers() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var m := cmd.add_marker(1.0)
+	eq(String(m.name), "marker1", "marker name")
+	eq(seq.markers[0], m, "sorted first")
+	cmd.begin("Move marker")
+	cmd.move_markers_live([m], 2.5)
+	cmd.commit()
+	eq(seq.markers[1], m, "re-sorted after move")
+	cmd.rename(m, "intro")
+	eq(seq.find_marker(&"intro"), m, "rename")
+	ur.undo()
+	ur.undo()
+	near(m.time, 1.0, 1e-9, "undo move")
+
+
+func test_copy_paste() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var tt := seq.bindings[0].find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	var clip := Commands.copy_keys([Selection.key(tt, s, 0.0), Selection.key(tt, s, 2.0)])
+	eq(clip.size(), 2, "copied")
+	var pasted := cmd.paste_keys(clip, 1.0)
+	eq(pasted.size(), 2, "pasted")
+	eq(s.channels[&"loc.x"].key_count(), 4, "keys added at 1 and 3")
+	near(s.channels[&"loc.x"].sample(3.0), 4.0, 1e-6, "pasted value")
+	# Paste on another binding's track of the same type when the source is gone.
+	var b2 := cmd.add_possess("Other", NodePath("Other"))
+	var t2 := cmd.add_track(b2, "Transform")
+	cmd.remove_track(tt)
+	var p2 := cmd.paste_keys(clip, 0.0, t2)
+	eq(p2.size(), 2, "pasted on fallback")
+	eq(t2.sections[0].channels[&"loc.x"].key_count(), 2, "fallback keys")
+
+
+func test_rows_layout() -> void:
+	var seq := _seq()
+	var rows := Rows.new()
+	rows.build(seq)
+	eq(rows.rows[0].kind, "master", "master header first")
+	eq(rows.rows[1].track, seq.master_tracks[0], "master track")
+	eq(rows.rows[2].kind, "binding", "binding row")
+	eq(rows.rows.size(), 5, "header, event, binding, 2 tracks")
+	var tt := seq.bindings[0].find_track("Transform")
+	rows.expanded[tt] = true
+	rows.build(seq)
+	eq(rows.rows.size(), 14, "transform channels shown (9)")
+	eq(rows.rows[4].channel, &"loc.x", "first channel row")
+	rows.collapsed[seq.bindings[0]] = true
+	rows.build(seq)
+	eq(rows.rows.size(), 3, "binding collapsed")
+	var i := rows.row_at(rows.rows[2].y + 1.0)
+	eq(i, 2, "row_at")
+	seq.bindings[0].find_track("Property").sections[0].row = 2
+	rows.collapsed.clear()
+	rows.build(seq)
+	var r: Dictionary = rows.rows[rows.index_of_track(seq.bindings[0].find_track("Property"))]
+	eq(r.lanes, 3, "three lanes")
+
+
+func test_editor_saves_authored() -> void:
+	var seq := _seq()
+	var path := "user://test_authored.tres"
+	seq.authored = true
+	ResourceSaver.save(seq, path)
+	var b := CineBuilder.new(1.0, 30)
+	ok(b.save(path) != OK, "builder refuses an authored file")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+# --- timeline and outliner widgets with a stand-in host -------------------------------------------
+
+const FakeHost := preload("res://tests/support/fake_host.gd")
+const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
+const Outliner := preload("res://addons/cine_sequencer/editor/outliner.gd")
+
+
+func _widgets(seq: CineSequence) -> FakeHost:
+	var host := FakeHost.new()
+	tree.root.add_child(host)
+	host.setup(seq, ur)
+	var tl := TimelineView.new()
+	tl.host = host
+	tl.size = Vector2(1000, 400)
+	host.add_child(tl)
+	host.timeline = tl
+	var ol := Outliner.new()
+	ol.host = host
+	ol.size = Vector2(250, 400)
+	host.add_child(ol)
+	host.outliner = ol
+	tl.t0 = 0.0
+	tl.pps = 100.0
+	return host
+
+
+func _mouse(tl: Control, pos: Vector2, pressed: bool, button := MOUSE_BUTTON_LEFT, mods := {}) -> void:
+	var e := InputEventMouseButton.new()
+	e.position = pos
+	e.button_index = button
+	e.pressed = pressed
+	e.shift_pressed = mods.get("shift", false)
+	e.ctrl_pressed = mods.get("ctrl", false)
+	e.alt_pressed = mods.get("alt", false)
+	e.double_click = mods.get("double", false)
+	tl._gui_input(e)
+
+
+func _move(tl: Control, pos: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = pos
+	tl._gui_input(e)
+
+
+func test_timeline_drag_keys() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var tt := seq.bindings[0].find_track("Transform")
+	var ri: int = host.rows.index_of_track(tt)
+	ok(ri >= 0, "transform row")
+	var keys: Array = tl.row_keys(ri)
+	eq(keys.size(), 2, "two aggregated keys on the transform row")
+	var k2: Dictionary = keys[1]
+	near(k2.x, 200.0, 1e-3, "key x at 2 s")
+	var h: Dictionary = tl.hit(Vector2(k2.x, k2.y))
+	eq(h.kind, "key", "hit key")
+	# Drag the key at 2 s by +50 px (0.5 s), snapped to frames.
+	_mouse(tl, Vector2(k2.x, k2.y), true)
+	_move(tl, Vector2(k2.x + 20, k2.y))
+	_move(tl, Vector2(k2.x + 50.4, k2.y))
+	_mouse(tl, Vector2(k2.x + 50.4, k2.y), false)
+	var c: CineChannel = tt.sections[0].channels[&"loc.x"]
+	near(c.times[1], 2.5, 1e-6, "key moved to 2.5 s")
+	eq(host.sel.keys.size(), 1, "moved key selected")
+	near(host.sel.keys[0].t, 2.5, 1e-6, "selection follows")
+	ur.undo()
+	near(c.times[1], 2.0, 1e-6, "undo drag")
+	# Box select both keys, starting left of the section (keys now at x 50 and 250).
+	tl.t0 = -0.5
+	_mouse(tl, Vector2(20, k2.y - 8), true)
+	_move(tl, Vector2(150, k2.y))
+	_move(tl, Vector2(270, k2.y + 8))
+	_mouse(tl, Vector2(270, k2.y + 8), false)
+	eq(host.sel.keys.size(), 2, "box selected two keys")
+	# Starting on an unselected section body box-selects too.
+	host.sel.clear()
+	_mouse(tl, Vector2(240, k2.y - 3), true)
+	_move(tl, Vector2(260, k2.y + 5))
+	_mouse(tl, Vector2(260, k2.y + 5), false)
+	eq(host.sel.keys.size(), 1, "box from a section body")
+	eq(host.sel.sections.size(), 0, "section not selected by a box")
+	tl.t0 = 0.0
+	# Escape cancels a drag.
+	_mouse(tl, Vector2(k2.x, k2.y), true)
+	_move(tl, Vector2(k2.x + 100, k2.y))
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	tl._gui_input(esc)
+	_mouse(tl, Vector2(k2.x + 100, k2.y), false)
+	near(c.times[1], 2.0, 1e-6, "cancelled drag reverted")
+	# Ruler scrub.
+	_mouse(tl, Vector2(150, 5), true)
+	_mouse(tl, Vector2(150, 5), false)
+	near(host.time, 1.5, 1e-6, "scrubbed")
+
+
+func test_timeline_sections_and_markers() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var pt := seq.bindings[0].find_track("Property")
+	var ri: int = host.rows.index_of_track(pt)
+	var s: CineSection = pt.sections[0]
+	var rect: Rect2 = tl._section_rect(ri, s)
+	var y := rect.get_center().y
+	# Right edge resize: 4 s -> 3 s.
+	eq(tl.hit(Vector2(rect.end.x - 1, y)).kind, "edge", "right edge")
+	_mouse(tl, Vector2(rect.end.x - 1, y), true)
+	_move(tl, Vector2(rect.end.x - 50, y))
+	_move(tl, Vector2(300, y))
+	_mouse(tl, Vector2(300, y), false)
+	near(s.end, 3.0, 1e-6, "resized end")
+	# Ease in from the top left corner.
+	rect = tl._section_rect(ri, s)
+	eq(tl.hit(Vector2(rect.position.x + 1, rect.position.y + 1)).kind, "ease", "ease handle")
+	_mouse(tl, Vector2(rect.position.x + 1, rect.position.y + 1), true)
+	_move(tl, Vector2(30, rect.position.y + 1))
+	_move(tl, Vector2(50, rect.position.y + 1))
+	_mouse(tl, Vector2(50, rect.position.y + 1), false)
+	near(s.ease_in, 0.5, 1e-6, "ease in")
+	# Move the section body by +1 s: click selects, then drag.
+	rect = tl._section_rect(ri, s)
+	var body := Vector2(rect.position.x + 120, y)
+	eq(tl.hit(body).kind, "section", "section body")
+	host.sel.clear()
+	_mouse(tl, body, true)
+	_mouse(tl, body, false)
+	eq(host.sel.sections, [s], "click selects the section")
+	_mouse(tl, body, true)
+	_move(tl, body + Vector2(50, 0))
+	_move(tl, body + Vector2(100, 0))
+	_mouse(tl, body + Vector2(100, 0), false)
+	near(s.start, 1.0, 1e-6, "section moved")
+	eq(host.sel.sections, [s], "section selected")
+	# Marker: double click the strip adds one, drag moves it.
+	var my := TimelineView.RULER_H + 5.0
+	_mouse(tl, Vector2(120, my), true, MOUSE_BUTTON_LEFT, {"double": true})
+	_mouse(tl, Vector2(120, my), false)
+	eq(seq.markers.size(), 2, "marker added")
+	var m: CineMarker = seq.markers[0]
+	near(m.time, 1.2, 1e-6, "marker at 1.2 s")
+	_mouse(tl, Vector2(120, my), true)
+	_move(tl, Vector2(140, my))
+	_move(tl, Vector2(170, my))
+	_mouse(tl, Vector2(170, my), false)
+	near(m.time, 1.7, 1e-6, "marker moved")
+	# Right click opens the context menu; keys go to the host.
+	_mouse(tl, Vector2(500, 2), true, MOUSE_BUTTON_RIGHT)
+	ok(host.log.has("menu ruler"), "ruler menu")
+	var k := InputEventKey.new()
+	k.keycode = KEY_SPACE
+	k.pressed = true
+	tl._gui_input(k)
+	ok(host.log.has("key Space"), "keys forwarded")
+	# Drawing does not error.
+	tl.queue_redraw()
+	host.outliner.queue_redraw()
+	await tree.process_frame
+	await tree.process_frame
+
+
+func test_outliner_rows() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	var tt := seq.bindings[0].find_track("Transform")
+	var ri: int = host.rows.index_of_track(tt)
+	var btns: Array = ol.row_buttons(ri)
+	eq(btns.size(), 3, "mute / solo / lock")
+	var mute: Dictionary = btns.filter(func(b): return b.name == "mute")[0]
+	_mouse(ol, mute.rect.get_center(), true)
+	_mouse(ol, mute.rect.get_center(), false)
+	ok(tt.muted, "muted from the outliner")
+	ur.undo()
+	ok(not tt.muted, "undo mute")
+	# Expand arrow shows the channels.
+	var arrow: Rect2 = ol._arrow_rect(ri)
+	_mouse(ol, arrow.get_center(), true)
+	_mouse(ol, arrow.get_center(), false)
+	ok(host.rows.expanded.has(tt), "expanded")
+	eq(host.rows.rows[ri + 1].kind, "channel", "channel rows")
+	# Drag reorder: the Property track above the Transform track.
+	var pt := seq.bindings[0].find_track("Property")
+	var pi: int = host.rows.index_of_track(pt)
+	var y_from: float = ol.row_rect(pi).get_center().y
+	var y_to: float = ol.row_rect(ri).get_center().y
+	_mouse(ol, Vector2(60, y_from), true)
+	_move(ol, Vector2(60, y_from - 10))
+	_move(ol, Vector2(60, y_to))
+	_mouse(ol, Vector2(60, y_to), false)
+	eq(seq.bindings[0].tracks[0], pt, "reordered")
+	eq(Outliner.row_label(host.rows.rows[host.rows.index_of_binding(seq.bindings[0])]), "box", "binding label")

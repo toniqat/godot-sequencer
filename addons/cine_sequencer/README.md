@@ -5,8 +5,9 @@ Unity Timeline. A sequence is a resource (`.tres`) with bindings, tracks, sectio
 `CinePlayer` node evaluates it as a pure function of time, so seeking anywhere gives the same result
 as playing up to that point.
 
-Status: runtime core (stage 1) done, checked end to end by the demo project (`demo/`, stage 3). The editor has a stage 0 skeleton panel (preview scrub, spike
-tools); the timeline UI comes in stage 4. Plan and design notes: `docs/` (Korean).
+Status: runtime core (stage 1) done, checked end to end by the demo project (`demo/`, stage 3).
+Timeline editor (stage 4) done: outliner, timeline, keying, undo, save. Camera tools (viewport
+lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 
 ## Folders
 
@@ -51,8 +52,18 @@ tools); the timeline UI comes in stage 4. Plan and design notes: `docs/` (Korean
 
 | File | What it is |
 |---|---|
-| `panel.gd` | Bottom panel "Sequencer": open a sequence, preview on the edited scene, scrub, stage 0 spike buttons |
-| `viewport_lock.gd` | Viewport Pilot and the four Lock candidates (A to D). Only the adopted one will stay |
+| `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline |
+| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools |
+| `outliner.gd` | Rows of bindings, tracks and channels: expand, mute / solo / lock, "+" add track, drag to reorder, rename |
+| `timeline_view.gd` | Ruler, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, zoom / pan |
+| `rows.gd` | Row layout shared by the outliner and the timeline |
+| `selection.gd` | Selected keys, sections, markers, the focused track / binding, key clipboard |
+| `commands.gd` | Every edit, with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
+| `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
+| `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
+| `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
+| `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes |
+| `viewport_lock.gd` | Viewport Pilot and the four Lock candidates (A to D). Only the adopted one will stay (stage 5) |
 
 ## Concepts
 
@@ -101,6 +112,44 @@ await player.play()                          # finished: end, skip, stop or abor
 | `time_source`, `time_scale_sink` | Custom clock; receiver for world time scale |
 | `reload(sequence)` | Swap the sequence and keep the time (live link, editor) |
 | signals | `started`, `finished`, `event`, `gate_reached`, `cut`, `evaluated(t, ctx)` |
+
+## Editing in the editor
+
+Enable the plugin, open the scene the sequence plays in, then double click a `CineSequence` (`.tres`)
+in the FileSystem dock or select a `CinePlayer` in the scene. The "Sequencer" bottom panel opens and
+previews the sequence on the edited scene. Preview values never reach the scene file: they are put
+back before every save and before running the game, and re-applied after.
+
+- **Outliner** (left): "+ Add" makes bindings from the nodes selected in the Scene dock, spawnables
+  from a scene file, empty bindings (bound at runtime, previewed with a stand-in), a camera at the
+  editor view (with its cut), master tracks and markers. "+" on a binding row adds a track: the menu
+  lists the registered track types (project tracks included, filtered by their `binding_filter`).
+  M / S / L toggle mute, solo (preview only) and lock. Double click renames, drag reorders, the
+  arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
+- **Timeline** (right): click or drag the ruler to scrub. Keys: click, Shift / Ctrl to add / toggle,
+  drag to move, Alt + drag to copy, drag in empty space (or over a section that is not selected)
+  to box select. Sections: click to select, drag a selected one to move it (up / down changes its
+  row), drag an end to trim (content stays in place), drag a top corner for ease in / out.
+  Markers: double click the marker strip to add, drag to move, right click for the kind (label,
+  gate, loop gate). Esc or right click cancels a drag. Ctrl + wheel zooms, Shift + wheel or the
+  middle button pans, the wheel scrolls rows. Right click the ruler for the playback range.
+- **Keying**: select a bound node; the inspector shows "Key transform" and "Key property", and a key
+  button under every animated property. Enter keys the selected track with the node's current
+  value, S keys the transform. With Auto key on, changing an animated property in the inspector or
+  moving the node with the gizmo keys it at the playhead (Pilot moves too).
+- **Inspector**: selecting keys, a section or a marker shows their fields in the inspector (time,
+  values, interpolation, ease; section timing, blend, extrapolation, hold; the track's
+  `key_properties`).
+- **Undo**: every edit is one undo step in the editor's history (the global one for a `.tres`).
+- **Save**: Ctrl+S (or the Save button) writes changed sequences and marks them `authored`, so
+  `CineBuilder.save()` will not overwrite them. A sequence changed on disk (a builder run, git) asks
+  to reload.
+
+Shortcuts (while the panel has focus): Space play / pause, Left / Right one frame, `,` / `.`
+previous / next key or marker, Home / End range start / end, Enter key the selected track, S key
+transform, M marker, F frame the selection, A frame all, Ctrl+C / Ctrl+V copy / paste keys at the
+playhead, Ctrl+D duplicate keys one frame later, Delete delete, 1 / 2 / 3 / 4 interpolation cubic /
+linear / constant / ease, Shift+C viewport lock, Shift+P Pilot.
 
 ## Building sequences from code
 
@@ -181,6 +230,17 @@ Built-in samplers: `transform` (global `pos`, `rot` as a quaternion, `scale` of 
 Optional: `seeked`, `channels`, `section_label`, `key_properties`, `validate`, `bake`,
 `wants_target`, `always_evaluate`. Keep per playback state in `ctx`, not in the handler.
 
+`key_properties(track, section, key)` lists the fields the editor inspector shows: `key == null`
+for a selected section (stored in `section.params`), the item Dictionary for a selected item key
+(stored in the item). Entries are `{name, type, hint, hint_string}`; the hint strings `$bindings`,
+`$cameras` and `$eases` are filled in by the editor. Return the same list for both when the track
+has no item keys (a dialogue line is its section): the editor then keys such a track by adding a
+section.
+
+Project tracks receive the binding's adapter object. The built-in node tracks (Transform, Property,
+Visibility, Attach, Spawn, Reference) always receive the node itself, so they work on bindings that
+have an adapter (`CineTrack.wants_adapter()`).
+
 In the editor, scripts attached to scene nodes run only if they are `@tool` (others are placeholders:
 their `_ready` never ran and calling them fails). An adapter factory can still create a non `@tool`
 `RefCounted` wrapper with `new()` and use it: return the game's own wrapper in the game and build
@@ -198,25 +258,51 @@ Exclude the editor parts only, so the runtime ships with the game:
 exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
 ```
 
-## Stage 0 editor checks (need a person at the editor)
+## Editor checks (need a person at the editor)
+
+### Stage 0
 
 Open the project in Godot 4.7 with the plugin enabled, open `res://tests/scenes/demo.tscn`, then
 double click `res://tests/sequences/standard.tres` in the FileSystem dock. (The demo world
 `res://demo/world/demo_world.tscn` with `res://demo/sequences/duet.tres` shows project tracks: the
 friend's poses move and a stand-in hero appears.) The "Sequencer" bottom
-panel opens. Messages go to the panel log and the Output dock.
+panel opens. Messages go to the toolbar status and the Output dock. The spike tools are in the
+toolbar menu "Stage 0", Pilot and Lock are toolbar buttons.
 
 1. **Panel**: the panel opens on the sequence and the title shows `standard.tres`. Drag the slider:
    the boxes move and the light changes. Selecting the `CinePlayer` node in the scene also opens it.
 2. **Save safety**: scrub to 4 s, press Ctrl+S. `git diff tests/scenes/demo.tscn` shows no change, and
    the boxes stay where the preview put them.
-3. **Pilot**: select `_CinePreview/cam_a` (press "Select stand-in" to select a spawned node), toggle
+3. **Pilot**: select `_CinePreview/cam_a` ("Stage 0 > Select stand-in" selects a spawned node), toggle
    Pilot, fly the editor camera (right mouse + WASD). The camera node should follow. Toggle off.
 4. **Lock**: pick each Lock mode A to D in turn while scrubbing. For each, note: does the viewport show
    the cut camera result? Does it stay there while you scrub and move the mouse? Are gizmos and click
    picking usable? Does "Off" give back the normal editor view?
-5. **Stand-in**: "Select stand-in" selects a spawned camera. Is a move gizmo shown, can it be dragged?
-6. **Undo**: press "Undo history check" (adds 1 s to the length). Press Ctrl+Z with the 3D view
+5. **Stand-in**: "Stage 0 > Select stand-in" selects a spawned camera. Is a move gizmo shown, can it
+   be dragged?
+6. **Undo**: "Stage 0 > Undo history check" adds 1 s to the length. Press Ctrl+Z with the 3D view
    focused, then again with the panel focused. Which one undoes it? Is the scene marked modified?
 
 Report the results; the adopted Lock mode is recorded in `docs/DESIGN_EDITOR.md` 9.2.
+
+### Stage 4
+
+Checked headless (a temporary probe plugin drove the panel in the editor): opening, scrub, stand-in,
+marker + editor undo / redo in the global history, keying, auto key, Enter on a project track, the
+inspector proxy, save (no preview values or nodes in the scene file, `authored`), reload from disk,
+restore on close. What needs eyes and a mouse, on `res://demo/world/demo_world.tscn` with
+`res://demo/sequences/duet.tres` (work on a copy, or `git checkout` it afterwards):
+
+1. The outliner rows line up with the timeline lanes while scrolling; the playhead, markers and
+   key diamonds draw where expected; zoom (Ctrl + wheel) and pan feel right.
+2. Drag keys, box select, Alt + drag copy, drag a selected section, trim its ends, set its ease
+   from the top corners, drag a marker. Each is one Ctrl+Z step, and Ctrl+Z works with the panel
+   focused.
+3. Select the Friend node: the inspector header shows "Key transform" / "Key property". Key a
+   property, change the value, Enter on its track. With Auto key on, move the Friend with the gizmo
+   at another time: a key appears.
+4. Select keys / a section / a marker: the inspector shows their fields and editing them updates the
+   timeline and the preview.
+5. Ctrl+S, then `git diff demo/world/demo_world.tscn`: only edits you made to the scene itself.
+6. Play the edited duet (`godot --path . res://demo/world/demo_world.tscn -- --cutscene=duet`, or
+   F6 on the demo world scene): the change shows.

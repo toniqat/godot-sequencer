@@ -35,6 +35,8 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | D10 | **지원 최소 버전 Godot 4.5.** 개발은 4.7 기준, 단위 시험과 문법 검사는 4.5 에서도 돌린다. 4.6 / 4.7 에서 생긴 API 는 쓰지 않는다 | 2026-12-17 |
 | D11 | **트랙 데이터와 동작 분리.** 시퀀스 파일은 플러그인 스크립트만 참조한다. 프로젝트 트랙은 `CineTrack` 데이터(`type` 이름)로 저장하고 동작은 등록한 `CineTrackHandler`가 맡는다. 핸들러가 없어도 시퀀스가 열리고 데이터가 보존된다 (RUNTIME 3.1, 6) | 2026-12-17 |
 | D12 | **가변 길이 구간은 Gate 정지로 표현.** 길이가 게임에 달린 일(걷기, 상호작용)은 이벤트 + 같은 시각의 게이트로 두고, 게임이 끝나면 게이트를 연다. 골든 비교는 `--align markers` (RUNTIME 4.6) | 2026-12-17 |
+| D13 | **단축키는 EDITOR 13 의 UE 기준 표 그대로**, 패널에 포커스가 있을 때만. `EditorSettings` 등록(재지정)은 8단계 | 2026-12-18 |
+| D14 | **타임라인은 커스텀 `_draw` 한 장**(룰러, 레인, 키, 구간을 한 Control 이 그리고 히트 테스트). 키마다 노드를 두지 않는다 | 2026-12-18 |
 
 ## 저장소 구성
 
@@ -70,17 +72,20 @@ godot-sequencer/
 - `addons/cine_sequencer/editor/`와 `addons/cine_tools/`의 스크립트에는 `class_name`을 쓰지 않는다 (RUNTIME 9).
 - 공개 저장소다. 특정 게임의 고유 내용(이름, 스토리, 소스 경로)을 코드나 문서에 넣지 않는다.
 - 커밋과 push 는 사용자가 요청할 때만.
+- 에디터 동작 확인: 임시 프로브 플러그인(`addons/<임시>/plugin.cfg` + 스크립트, `project.godot`의
+  `editor_plugins/enabled`에 잠시 추가)으로 `--headless --editor`에서 패널을 직접 돌리고 `PROBE` 줄을 출력한 뒤
+  삭제한다. 프로브가 저장하는 씬 / 시퀀스는 복사본으로 한다. 4.5 에디터로 연 뒤에는 4.7 이 쓴 `.tscn` / `.tres`가
+  4.5 형식으로 다시 저장될 수 있으니 `git status`를 보고 되돌린다.
 - 단계마다 "완료 기준"을 실제로 확인한다. 끝난 항목 / 단계는 `ROADMAP.md`에서 지우고 진행 기록에 남긴다. 확인 못
   한 것은 남겨 두고 이유를 진행 기록에 적는다.
 - 데모 자산 재생성: `-s res://demo/build_demo.gd` (`demo/cutscenes/sequences.gd`를 고친 뒤). 골든 회귀(실제 프레임):
   `-s res://tests/run_golden.gd [-- --case=standard|pickup] [--update]`.
 - `-s`로 도는 스크립트에서 프로젝트 등록(`register()`)을 했으면 `quit()` 전에 `CineRegistry.clear()` (RUNTIME 6).
-- 설계를 바꾸면 해당 설계 문서를 고치고, 진행 기록에 "무엇을 왜 바꿨는지" 한 줄 남긴다. 사용자 결정(D1 ~ D12)을
+- 설계를 바꾸면 해당 설계 문서를 고치고, 진행 기록에 "무엇을 왜 바꿨는지" 한 줄 남긴다. 사용자 결정(D1 ~ D14)을
   뒤집어야 하면 먼저 사용자에게 묻는다.
 
 ## 열린 질문 (진행 중 사용자에게 확인)
 
-- 단축키를 UE와 얼마나 맞출지 (EDITOR 13의 표가 초안).
 - 오디오를 시퀀서에서 어디까지 다룰지. 지금 계획은 Audio 트랙을 8단계로 미룸.
 - 배포 형태: 저장소에서 `addons/` 복사, 릴리스 zip, Godot Asset Library 등록 중 무엇을 지원할지.
 
@@ -168,3 +173,33 @@ godot-sequencer/
        jitter fix 0 (TOOLS 3.2).
   - 발견 -> 반영: 셸 책임. 컷씬이 시작한 게임 코드(걷기)는 abort 때 셸이 멈추고 skip 때 끝낸다 (`demo_world.gd`).
   - 알려진 문제 그대로: Godot 4.5 의 종료 시 segfault (139). 위 2 로 4.7 은 해결됐지만 4.5 는 남음. 결과 줄로 판정.
+- 2026-12-18, 4단계: 타임라인 UI (`addons/cine_sequencer/editor/`). 사용자 결정: 4단계 전부 진행(0단계 GUI 확인은
+  남겨 둠), 타임라인은 커스텀 `_draw`(D14), 단축키는 EDITOR 13 표 그대로(D13). 파일: `panel.gd`(재작성), `toolbar.gd`,
+  `outliner.gd`, `timeline_view.gd`, `rows.gd`, `selection.gd`, `commands.gd`, `key_ops.gd`, `key_inspector.gd`,
+  `inspector_keys.gd`, `preview.gd`. 결과:
+  - 됨 (단위 시험, 에디터 없이): 모든 편집 명령의 do / undo / redo (스냅샷 방식, 바뀐 것 없으면 액션 없음), 키 / 아이템
+    이동(같은 채널의 키가 서로 지나가도 보존), Alt 복사, 보간 / 이징, 삭제, 구간 자르기(`clip_in` 보정) / ease / 줄
+    이동, 마커, 복사 / 붙여넣기(원래 트랙이 없으면 같은 종류의 선택 트랙), 속성 / transform 키(회전 연속), 카메라 +
+    컷 추가, 행 배치, 선택 정리. 타임라인 / 아웃라이너 위젯을 대역 host 와 합성 입력으로: 키 드래그 + 스냅 + Undo,
+    박스 선택, Esc 취소, 룰러 스크럽, 구간 끝 / ease / 이동, 마커 추가 / 이동, 우클릭 메뉴, 키 전달, 뮤트 토글, 채널
+    펼치기, 드래그 재정렬. 데모: 명령으로 duet 의 포즈 키를 1 초 옮겨 저장하면 실행 결과(그 시각의 포즈)가 바뀜.
+    단위 시험 78개 / 1641 검사, 4.7 과 4.5 통과. 골든 두 사례 4.7 / 4.5 통과.
+  - 됨 (headless 에디터, 임시 프로브 플러그인, 확인 후 삭제, 4.7 / 4.5): `_edit`로 열기, 스크럽(포즈 변화), 대역
+    스폰(owner 없음), M 마커 + 에디터 Undo / Redo (시퀀스 액션은 GLOBAL 히스토리, 씬 히스토리는 비어 있음),
+    `binding_for_node`, 노드 transform 키(트랙 생성), 오토키(선택 노드 이동 감지), 프로젝트 트랙 행 / 구간 글자, Pose
+    트랙에 Enter(기본값 키), 인스펙터 프록시(`key_properties` 표시, 값 편집, 시간 이동), 씬 저장(미리보기 노드 없음,
+    트랙 생기기 전의 씬 편집은 저장되고 오토키 값은 저장 안 됨, 저장 뒤 재적용), 시퀀스 저장(`authored`, 프로젝트
+    스크립트 참조 없음, 빌더 거부), 디스크 변경 감지와 다시 읽기, 미리보기 닫으면 복구.
+  - 발견 -> 고침 (런타임): 어댑터가 있는 바인딩의 기본 노드 트랙(Transform 등)이 어댑터를 받아 아무것도 하지 않았다.
+    duet 의 주인공 회전이 실제로는 안 돌았고 seek == 재생 시험은 둘 다 무동작이라 통과. 기본 노드 트랙은 노드를
+    받게 함(`CineTrack.wants_adapter()`, `CineContext.track_target()`, RUNTIME 6.2). 회귀 시험 추가 (고치기 전 실패
+    확인). 골든은 그대로 통과 (pickup 에는 주인공 Transform 트랙이 없음).
+  - 설계 변경: `key_properties(track, section, key)`의 key == null 은 구간 필드(`params`), 아이템이면 키 필드로 정함.
+    Event / Camera Cut 트랙에 `key_properties` 추가, Pose 핸들러는 구간 필드 없음. hint `$bindings` / `$cameras` /
+    `$eases` (EDITOR 6, RUNTIME 6.3). `preview_state.gd`는 두지 않음(CinePlayer capture 로 충분). 선택되지 않은 구간
+    몸통 드래그 = 박스 선택 (EDITOR 5). 인스펙터 키 버튼 줄은 트랙이 있는 속성에만, 나머지는 "Key property" 메뉴로.
+  - 알려진 것: headless 에디터에서 씬을 저장하면 그 씬이 참조하는 headless 생성 `.tres`(예: `tests/sequences/
+    standard.tres`, 다른 씬 탭에서 열림)에 에디터가 uid 를 붙여 다시 저장한다 (플러그인과 무관: 패널이 열지 않았고
+    리소스 변경도 없음). 생성 스크립트로 다시 만들거나 되돌리면 된다. headless 씬 저장 때 dummy 렌더러의 썸네일
+    오류(`texture_2d_get`)는 무시해도 된다.
+  - 사용자 확인 대기 (마우스와 화면 필요): ROADMAP "0, 4단계 남은 항목".

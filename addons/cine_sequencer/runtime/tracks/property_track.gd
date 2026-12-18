@@ -5,6 +5,10 @@ extends CineTrack
 ## decides the channels: value (float, int, bool, String), x / y (Vector2), x / y / z (Vector3),
 ## r / g / b / a (Color). bool, int and String use constant interpolation only.
 
+func wants_adapter() -> bool:
+	return false   # the node, not the binding's adapter
+
+
 @export var property: NodePath = NodePath("")
 @export var value_type: Variant.Type = TYPE_FLOAT
 

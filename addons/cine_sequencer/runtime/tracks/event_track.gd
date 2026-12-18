@@ -25,6 +25,25 @@ func section_label(section: CineSection) -> String:
 	return ""
 
 
+## Editor inspector fields: a trigger key's fields, or a repeater section's params (key == null).
+func key_properties(section: CineSection, key: Variant) -> Array:
+	var common := [
+		{"name": "name", "type": TYPE_STRING_NAME},
+		{"name": "method", "type": TYPE_STRING},
+		{"name": "args", "type": TYPE_ARRAY},
+		{"name": "editor", "type": TYPE_BOOL},
+	]
+	if key == null:
+		if section != null and section.params.get("repeater", false):
+			return [{"name": "repeater", "type": TYPE_BOOL}] + common
+		return [{"name": "repeater", "type": TYPE_BOOL}]
+	return common + [
+		{"name": "on_scrub", "type": TYPE_BOOL},
+		{"name": "on_skip", "type": TYPE_BOOL},
+		{"name": "reverse", "type": TYPE_BOOL},
+	]
+
+
 ## Sequence time of an item key (NAN when outside its section).
 static func item_time(s: CineSection, item: Dictionary) -> float:
 	var lt: float = item.get("t", 0.0)

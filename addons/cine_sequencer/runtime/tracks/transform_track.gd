@@ -6,6 +6,10 @@ extends CineTrack
 ## active section keeps the captured value. Section param quat_interp: true slerps rotation
 ## between keys (the rot channels should share key times).
 
+func wants_adapter() -> bool:
+	return false   # the node, not the binding's adapter
+
+
 const LOC := [&"loc.x", &"loc.y", &"loc.z"]
 const ROT := [&"rot.x", &"rot.y", &"rot.z"]
 const SCL := [&"scale.x", &"scale.y", &"scale.z"]

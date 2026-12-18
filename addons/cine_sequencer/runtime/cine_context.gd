@@ -56,6 +56,14 @@ func adapter(binding_id: StringName) -> Object:
 	return targets.get(binding_id)
 
 
+## What a track writes to: the adapter for tracks that want it (project tracks, Event method
+## calls), the node itself for the built-in node tracks (Transform, Property...).
+func track_target(track: CineTrack, binding_id: StringName) -> Object:
+	if binding_id == &"":
+		return null
+	return adapter(binding_id) if track.wants_adapter() else target(binding_id)
+
+
 func is_gate_open(gate_name: StringName) -> bool:
 	return gates_open.has(gate_name)
 

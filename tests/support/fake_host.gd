@@ -1,0 +1,70 @@
+extends Node
+## Stand-in for the sequencer panel (the host of timeline_view.gd and outliner.gd) in headless
+## tests: same members, no editor API.
+
+const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
+const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
+const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
+
+var sequence: CineSequence
+var rows := Rows.new()
+var sel := Selection.new()
+var cmd: Commands
+var time := 0.0
+var snap_on := true
+var show_frames := true
+var timeline: Control
+var outliner: Control
+var log: Array = []
+
+
+func setup(seq: CineSequence, ur: UndoRedo) -> void:
+	sequence = seq
+	cmd = Commands.new(ur, seq)
+	cmd.edited.connect(func():
+		if not cmd.is_open():
+			sel.prune(sequence)
+			rows.build(sequence))
+	rows.build(seq)
+
+
+func scrub(t: float) -> void:
+	time = t
+	log.append("scrub %.3f" % t)
+
+func edited_live() -> void:
+	log.append("live")
+
+func selection_changed() -> void:
+	log.append("selection")
+
+func open_context_menu(h: Dictionary, _pos: Vector2) -> void:
+	log.append("menu " + str(h.kind))
+
+func handle_key(e: InputEventKey) -> bool:
+	log.append("key %s" % OS.get_keycode_string(e.keycode))
+	return true
+
+func scroll_changed() -> void:
+	pass
+
+func edit_marker(_m: CineMarker) -> void:
+	log.append("edit marker")
+
+func section_double_clicked(_s: CineSection) -> void:
+	pass
+
+func row_clicked(i: int) -> void:
+	log.append("row %d" % i)
+
+func open_row_menu(i: int, _pos: Vector2) -> void:
+	log.append("row menu %d" % i)
+
+func open_add_track_menu(_b: CineBinding, _pos: Vector2) -> void:
+	log.append("add track menu")
+
+func rename_row(i: int) -> void:
+	log.append("rename %d" % i)
+
+func rebuild_rows() -> void:
+	rows.build(sequence)

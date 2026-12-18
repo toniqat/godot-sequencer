@@ -1,9 +1,11 @@
 @tool
 extends EditorPlugin
-## Editor entry point. Editor only (excluded from export). Stage 0: the bottom panel skeleton and
-## the spike tools (viewport pilot / lock, preview state restore, undo).
+## Editor entry point. Editor only (excluded from export): the "Sequencer" bottom panel
+## (DESIGN_EDITOR 2), the inspector key buttons, and the save / run hooks that keep preview values
+## out of the scene file (DESIGN_EDITOR 8).
 
 const SequencerPanel := preload("res://addons/cine_sequencer/editor/panel.gd")
+const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.gd")
 
 var _panel: Control
 var _button: Button
@@ -19,8 +21,9 @@ func _enter_tree() -> void:
 	CineRegistry.load_project_registration()
 	_panel = SequencerPanel.new()
 	_panel.plugin = self
-	_panel.custom_minimum_size = Vector2(0, 220)
+	_panel.custom_minimum_size = Vector2(0, 260)
 	_button = add_control_to_bottom_panel(_panel, "Sequencer")
+	_panel.setup_editor()
 
 
 func _exit_tree() -> void:
@@ -35,7 +38,9 @@ func _exit_tree() -> void:
 
 
 func _handles(object: Object) -> bool:
-	return object is CineSequence or object is CinePlayer
+	# The key inspector proxy keeps the panel open while it is inspected.
+	return object is CineSequence or object is CinePlayer \
+			or (object != null and object.get_script() == KeyInspector)
 
 
 func _edit(object: Object) -> void:
@@ -79,4 +84,11 @@ func _save_external_data() -> void:
 func _build() -> bool:
 	if _panel != null:
 		_panel.restore_preview()
+		_panel.after_save.call_deferred()
 	return true
+
+
+func _get_unsaved_status(for_scene: String) -> String:
+	if _panel != null and for_scene == "":
+		return _panel.unsaved_status()
+	return ""

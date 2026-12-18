@@ -7,6 +7,10 @@ extends CineTrack
 ## leave the instance in place when the sequence finishes normally.
 
 
+func wants_adapter() -> bool:
+	return false   # the node, not the binding's adapter
+
+
 func _init() -> void:
 	completion = Completion.RESTORE
 

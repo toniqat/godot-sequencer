@@ -1,0 +1,854 @@
+@tool
+extends RefCounted
+## Every edit of a sequence goes through this file (DESIGN_EDITOR 7). No editor API besides the
+## undo manager it is given, so the same code runs in the editor (EditorUndoRedoManager, history on
+## the sequence resource) and in headless tests (a plain UndoRedo).
+##
+## Undo works with snapshots: an edit "touches" each object it is about to change (the stored
+## properties are copied), changes the objects directly, then commit() registers one action whose
+## do / undo put back the after / before copies. A drag touches once, then on every mouse move
+## reverts to the before copies and applies the whole move again; releasing commits one action.
+## Editor only, no class_name.
+
+const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
+const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
+
+## Emitted after every change (live drag steps, commit, undo, redo).
+signal edited
+
+## EditorUndoRedoManager in the editor, UndoRedo in tests.
+var ur: Object
+var sequence: CineSequence
+## CineSequence -> true while it has changes that are not saved.
+var dirty: Dictionary = {}
+
+var _name := ""
+var _merge := 0
+var _before: Dictionary = {}       # Object -> snapshot
+var _order: Array = []             # touched objects in touch order
+var _open := false
+
+
+func _init(undo_redo: Object = null, seq: CineSequence = null) -> void:
+	ur = undo_redo
+	sequence = seq
+
+
+# --- transactions ---------------------------------------------------------------------------------
+
+func begin(action_name: String, merge := 0) -> void:
+	if _open:
+		cancel()
+	_name = action_name
+	_merge = merge
+	_before.clear()
+	_order.clear()
+	_open = true
+
+
+func is_open() -> bool:
+	return _open
+
+
+## Records the state of obj before it changes. Call before changing it; once per object is enough.
+func touch(obj: Object) -> void:
+	if obj == null or _before.has(obj):
+		return
+	_before[obj] = snapshot(obj)
+	_order.append(obj)
+
+
+## Puts every touched object back to its state at touch time (the transaction stays open).
+func revert() -> void:
+	for i in range(_order.size() - 1, -1, -1):
+		apply_snapshot(_order[i], _before[_order[i]])
+
+
+## Live change inside an open transaction (drag): tell the preview.
+func live() -> void:
+	edited.emit()
+
+
+func cancel() -> void:
+	if not _open:
+		return
+	revert()
+	_open = false
+	_before.clear()
+	_order.clear()
+	edited.emit()
+
+
+## Registers the transaction as one undoable action. Returns false when nothing changed.
+func commit() -> bool:
+	if not _open:
+		return false
+	_open = false
+	var do_list: Array = []
+	var undo_list: Array = []
+	var changed := false
+	for obj in _order:
+		var after := snapshot(obj)
+		if not changed and not _same(after, _before[obj]):
+			changed = true
+		do_list.append([obj, after])
+		undo_list.append([obj, _before[obj]])
+	undo_list.reverse()
+	_before.clear()
+	_order.clear()
+	if not changed:
+		edited.emit()
+		return false
+	if ur == null:
+		_apply_many(do_list)
+		return true
+	if ur is UndoRedo:
+		ur.create_action(_name, _merge)
+		ur.add_do_method(_apply_many.bind(do_list))
+		ur.add_undo_method(_apply_many.bind(undo_list))
+	else:
+		# EditorUndoRedoManager: the history follows the sequence resource (an external .tres goes
+		# to the global history, apart from the scene's).
+		ur.create_action(_name, _merge, sequence)
+		ur.add_do_method(self, "_apply_many", do_list)
+		ur.add_undo_method(self, "_apply_many", undo_list)
+	ur.commit_action()
+	return true
+
+
+func _apply_many(list: Array) -> void:
+	for pair in list:
+		if is_instance_valid(pair[0]):
+			apply_snapshot(pair[0], pair[1])
+	if sequence != null:
+		dirty[sequence] = true
+	edited.emit()
+
+
+## Stored properties of a resource, arrays / dictionaries / packed arrays copied (resources inside
+## them are shared, they are snapshotted separately when touched).
+static func snapshot(obj: Object) -> Dictionary:
+	var out := {}
+	for p in obj.get_property_list():
+		if not (int(p.usage) & PROPERTY_USAGE_STORAGE):
+			continue
+		var n: String = p.name
+		if n == "script" or n.begins_with("resource_") or n.begins_with("metadata/"):
+			continue
+		out[n] = _copy(obj.get(n))
+	return out
+
+
+static func apply_snapshot(obj: Object, snap: Dictionary) -> void:
+	for n in snap:
+		obj.set(n, _copy(snap[n]))
+	if obj is Resource:
+		obj.emit_changed()
+
+
+static func _copy(v: Variant) -> Variant:
+	if v is Array or v is Dictionary:
+		return v.duplicate(true)
+	if typeof(v) >= TYPE_PACKED_BYTE_ARRAY:
+		return v.duplicate()
+	return v
+
+
+static func _same(a: Variant, b: Variant) -> bool:
+	return var_to_str(a) == var_to_str(b)
+
+
+# --- ids --------------------------------------------------------------------------------------------
+
+func unique_binding_id(base: String) -> StringName:
+	var b := base.to_snake_case().replace(" ", "_")
+	if b == "":
+		b = "binding"
+	var used := {}
+	for x in sequence.all_bindings():
+		used[String(x.id)] = true
+	if not used.has(b):
+		return StringName(b)
+	var n := 2
+	while used.has("%s_%d" % [b, n]):
+		n += 1
+	return StringName("%s_%d" % [b, n])
+
+
+func unique_marker_name(base := "marker") -> StringName:
+	var n := 1
+	while sequence.find_marker(StringName("%s%d" % [base, n])) != null:
+		n += 1
+	return StringName("%s%d" % [base, n])
+
+
+# --- bindings ------------------------------------------------------------------------------------
+
+## Possess binding for an existing node (path from the lookup root).
+func add_possess(node_name: String, path: NodePath) -> CineBinding:
+	var b := CineBinding.make(unique_binding_id(node_name), CineBinding.Kind.POSSESS)
+	b.name = node_name
+	b.lookup = {"path": String(path)}
+	return add_binding(b)
+
+
+func add_spawn(scene: PackedScene, base_name: String) -> CineBinding:
+	var b := CineBinding.make(unique_binding_id(base_name), CineBinding.Kind.SPAWN)
+	b.name = base_name
+	b.template = scene
+	return add_binding(b)
+
+
+## A binding with no lookup: filled at runtime with CinePlayer.bind(), previewed with a stand-in.
+func add_empty(base_name := "actor") -> CineBinding:
+	var b := CineBinding.make(unique_binding_id(base_name), CineBinding.Kind.POSSESS)
+	return add_binding(b)
+
+
+func add_binding(b: CineBinding, parent: CineBinding = null) -> CineBinding:
+	begin("Add binding '%s'" % b.name)
+	if parent != null:
+		touch(parent)
+		parent.children.append(b)
+	else:
+		touch(sequence)
+		sequence.bindings.append(b)
+	commit()
+	return b
+
+
+## A spawned CineCamera at xf (relative to the origin) with a cut from t (DESIGN_EDITOR 4).
+func add_camera(t: float, xf: Transform3D, fov := 50.0) -> CineBinding:
+	begin("Add camera")
+	touch(sequence)
+	var b := CineBinding.make(unique_binding_id("cam"), CineBinding.Kind.SPAWN)
+	b.spawn_class = &"CineCamera"
+	sequence.bindings.append(b)
+	var tr := CineRegistry.create_track("Transform") as CineTransformTrack
+	b.tracks.append(tr)
+	var sec := CineSection.make(0.0, sequence.length)
+	tr.sections.append(sec)
+	_key_transform_in(sec, 0.0, xf, ["loc", "rot"], CineChannel.Interp.CUBIC)
+	var fov_tr := CineRegistry.create_track("Property") as CinePropertyTrack
+	fov_tr.property = NodePath("fov")
+	fov_tr.value_type = TYPE_FLOAT
+	var fs := CineSection.make(0.0, sequence.length)
+	fs.ensure_channel(&"value").add_key(0.0, fov, CineChannel.Interp.CUBIC)
+	fov_tr.sections.append(fs)
+	b.tracks.append(fov_tr)
+	var cuts := sequence.find_master("Camera Cut")
+	if cuts == null:
+		cuts = CineRegistry.create_track("Camera Cut")
+		sequence.master_tracks.append(cuts)
+	touch(cuts)
+	for s in cuts.sections:
+		if s != null and s.start < t and s.end > t:
+			touch(s)
+			s.end = t
+	var cut := CineSection.make(t, sequence.length)
+	cut.params = {"camera": b.id}
+	for s in cuts.sections:
+		if s != null and s.start > t:
+			cut.end = minf(cut.end, s.start)
+	cuts.sections.append(cut)
+	sequence.ensure_ids()
+	commit()
+	return b
+
+
+func remove_binding(b: CineBinding) -> void:
+	begin("Delete binding '%s'" % b.name)
+	var list := _binding_list_of(b)
+	if list != null:
+		touch(list.owner)
+		list.array.erase(b)
+	commit()
+
+
+## Moves a binding up (-1) or down (+1) among its siblings.
+func move_binding(b: CineBinding, delta: int) -> void:
+	var list := _binding_list_of(b)
+	if list == null:
+		return
+	var arr: Array = list.array
+	var i := arr.find(b)
+	var j := clampi(i + delta, 0, arr.size() - 1)
+	if i == j:
+		return
+	begin("Move binding")
+	touch(list.owner)
+	arr.remove_at(i)
+	arr.insert(j, b)
+	commit()
+
+
+## {owner: Resource holding the array, array: Array} for a binding.
+func _binding_list_of(b: CineBinding) -> Dictionary:
+	if sequence.bindings.has(b):
+		return {"owner": sequence, "array": sequence.bindings}
+	for p in sequence.all_bindings():
+		if p.children.has(b):
+			return {"owner": p, "array": p.children}
+	return {}
+
+
+## Renames a binding (name), a track (display_name) or a marker (name).
+func rename(obj: Resource, new_name: String) -> void:
+	begin("Rename")
+	touch(obj)
+	if obj is CineBinding:
+		obj.name = new_name
+	elif obj is CineTrack:
+		obj.display_name = new_name
+	elif obj is CineMarker:
+		obj.name = StringName(new_name)
+	commit()
+
+
+func set_props(obj: Object, props: Dictionary, action_name := "Edit", merge := 0) -> void:
+	begin(action_name, merge)
+	touch(obj)
+	for k in props:
+		obj.set(k, props[k])
+	commit()
+
+
+# --- tracks ----------------------------------------------------------------------------------------
+
+## Adds a track of a registered type to a binding (or a master track when binding is null).
+## Tracks with numeric channels and event tracks get a section over the whole sequence.
+## opts: property (NodePath), value_type (Variant.Type) for Property tracks.
+func add_track(binding: CineBinding, type_name: String, opts := {}) -> CineTrack:
+	var tr := CineRegistry.create_track(type_name)
+	if tr == null:
+		return null
+	if tr is CinePropertyTrack:
+		tr.property = NodePath(str(opts.get("property", "")))
+		tr.value_type = int(opts.get("value_type", TYPE_FLOAT))
+	begin("Add %s track" % type_name)
+	if binding != null:
+		touch(binding)
+		binding.tracks.append(tr)
+	else:
+		touch(sequence)
+		sequence.master_tracks.append(tr)
+	if not tr.channels().is_empty() or tr is CineEventTrack:
+		tr.sections.append(CineSection.make(0.0, sequence.length))
+	sequence.ensure_ids()
+	commit()
+	return tr
+
+
+func remove_track(tr: CineTrack) -> void:
+	var owner := owner_of_track(tr)
+	if owner == null:
+		return
+	begin("Delete track")
+	touch(owner)
+	if owner is CineBinding:
+		owner.tracks.erase(tr)
+	else:
+		sequence.master_tracks.erase(tr)
+	commit()
+
+
+func move_track(tr: CineTrack, delta: int) -> void:
+	var owner := owner_of_track(tr)
+	if owner == null:
+		return
+	var arr: Array = owner.tracks if owner is CineBinding else sequence.master_tracks
+	var i := arr.find(tr)
+	var j := clampi(i + delta, 0, arr.size() - 1)
+	if i == j:
+		return
+	begin("Move track")
+	touch(owner)
+	arr.remove_at(i)
+	arr.insert(j, tr)
+	commit()
+
+
+## The binding holding a track, the sequence for master tracks, null when not in the sequence.
+func owner_of_track(tr: CineTrack) -> Resource:
+	if sequence.master_tracks.has(tr):
+		return sequence
+	for b in sequence.all_bindings():
+		if b.tracks.has(tr):
+			return b
+	return null
+
+
+func binding_of_track(tr: CineTrack) -> CineBinding:
+	var o := owner_of_track(tr)
+	return o as CineBinding
+
+
+func track_of_section(s: CineSection) -> CineTrack:
+	for b in sequence.all_bindings():
+		for t in b.tracks:
+			if t != null and t.sections.has(s):
+				return t
+	for t in sequence.master_tracks:
+		if t != null and t.sections.has(s):
+			return t
+	return null
+
+
+# --- sections --------------------------------------------------------------------------------------
+
+## A new section from t: until the next section on the same row or 2 s, within the sequence.
+func add_section(tr: CineTrack, t: float, row := 0, length := 2.0) -> CineSection:
+	var end := minf(t + length, sequence.length)
+	for s in tr.sections:
+		if s != null and s.row == row and s.start > t + 1e-6:
+			end = minf(end, s.start)
+	if end <= t + 1e-6:
+		end = minf(t + length, sequence.length) if t < sequence.length else t + length
+	var sec := CineSection.make(t, end)
+	sec.row = row
+	if tr is CineCameraCutTrack:
+		var cams := camera_bindings()
+		if not cams.is_empty():
+			sec.params = {"camera": cams[0].id}
+	begin("Add section")
+	touch(tr)
+	tr.sections.append(sec)
+	commit()
+	return sec
+
+
+func camera_bindings() -> Array:
+	var out: Array = []
+	for b in sequence.all_bindings():
+		if b.spawn_class == &"CineCamera" or (b.template != null and b.template.can_instantiate()
+				and b.template.get_state().get_node_type(0) in [&"Camera3D", &"CineCamera"]):
+			out.append(b)
+	return out
+
+
+## Moves sections by dt seconds and drow rows (live inside an open transaction).
+func move_sections_live(secs: Array, dt: float, drow := 0) -> void:
+	for s in secs:
+		touch(s)
+		var tr := track_of_section(s)
+		if tr != null:
+			touch(tr)
+	revert()
+	for s in secs:
+		s.start += dt
+		s.end += dt
+		s.row = maxi(0, s.row + drow)
+	live()
+
+
+## Changes the start of a section keeping its content in place (clip_in follows), or its end.
+func resize_section_live(s: CineSection, edge: int, new_t: float) -> void:
+	touch(s)
+	revert()
+	if edge < 0:
+		new_t = minf(new_t, s.end - 1e-3)
+		s.clip_in += (new_t - s.start) * s.rate
+		s.start = new_t
+	else:
+		s.end = maxf(new_t, s.start + 1e-3)
+	s.ease_in = minf(s.ease_in, s.length())
+	s.ease_out = minf(s.ease_out, s.length())
+	live()
+
+
+## Sets ease_in (edge < 0) or ease_out (edge > 0) of a section from a time (live).
+func ease_section_live(s: CineSection, edge: int, at_t: float) -> void:
+	touch(s)
+	revert()
+	if edge < 0:
+		s.ease_in = clampf(at_t - s.start, 0.0, s.length())
+	else:
+		s.ease_out = clampf(s.end - at_t, 0.0, s.length())
+	live()
+
+
+## Section to put a key in at sequence time t: the active one on the lowest row, else the closest
+## section stretched to reach t, else a new one over the whole sequence. Touches what it changes.
+func section_for_key(tr: CineTrack, t: float) -> CineSection:
+	var best: CineSection = null
+	for s in tr.sections:
+		if s != null and t >= s.start - 1e-6 and t <= s.end + 1e-6:
+			if best == null or s.row < best.row:
+				best = s
+	if best != null:
+		return best
+	var dist := INF
+	for s in tr.sections:
+		if s == null:
+			continue
+		var d := minf(absf(t - s.start), absf(t - s.end))
+		if d < dist:
+			dist = d
+			best = s
+	if best != null:
+		touch(best)
+		if t < best.start:
+			best.clip_in -= (best.start - t) * best.rate
+			best.start = t
+		else:
+			best.end = t
+		return best
+	touch(tr)
+	best = CineSection.make(0.0, maxf(sequence.length, t))
+	tr.sections.append(best)
+	return best
+
+
+# --- keys ------------------------------------------------------------------------------------------
+
+## Sets channel values at sequence time t on a track (creating the section and channels as
+## needed). values: channel name -> float / bool / int / String.
+func key_values(tr: CineTrack, t: float, values: Dictionary, interp := -1, merge := 0) -> CineSection:
+	begin("Set key", merge)
+	var s := _key_values_in(tr, t, values, interp)
+	commit()
+	return s
+
+
+func _key_values_in(tr: CineTrack, t: float, values: Dictionary, interp := -1) -> CineSection:
+	touch(tr)
+	var s := section_for_key(tr, t)
+	touch(s)
+	var lt := s.local_time(t)
+	var decl := {}
+	for c in tr.channels():
+		decl[StringName(c.name)] = c
+	for n in values:
+		var name := StringName(n)
+		var info: Dictionary = decl.get(name, {})
+		var c: CineChannel = s.channels.get(name)
+		if c == null:
+			c = CineChannel.make(info.get("type", CineChannel.ValueType.FLOAT), float(info.get("default", 0.0)))
+			s.channels[name] = c
+		touch(c)
+		var mode := interp
+		var existing := KeyOps.find_key(c, lt)
+		if mode < 0:
+			mode = c.interps[existing] if existing >= 0 else CineChannel.Interp.CUBIC
+		var e := c.eases[existing] if existing >= 0 else ""
+		c.add_key(lt, values[n], mode, e)
+	return s
+
+
+## Keys a property of a bound object on its Property track (created when missing).
+## merge: UndoRedo.MERGE_ENDS for continuous keying (auto key while dragging).
+func key_property(binding: CineBinding, path: String, value: Variant, t: float, merge := 0) -> CinePropertyTrack:
+	var tr := find_property_track(binding, path)
+	begin("Key %s" % path, merge)
+	if tr == null:
+		tr = CineRegistry.create_track("Property") as CinePropertyTrack
+		tr.property = NodePath(path)
+		tr.value_type = typeof(value) if typeof(value) != TYPE_STRING_NAME else TYPE_STRING
+		touch(binding)
+		binding.tracks.append(tr)
+		sequence.ensure_ids()
+	_key_values_in(tr, t, components(value, tr.value_type))
+	commit()
+	return tr
+
+
+func find_property_track(binding: CineBinding, path: String) -> CinePropertyTrack:
+	for tr in binding.tracks:
+		if tr is CinePropertyTrack and String(tr.property) == path:
+			return tr
+	return null
+
+
+## Channel values of a property value (CinePropertyTrack channel names).
+static func components(value: Variant, type: int) -> Dictionary:
+	match type:
+		TYPE_VECTOR2:
+			return {&"x": value.x, &"y": value.y}
+		TYPE_VECTOR3:
+			return {&"x": value.x, &"y": value.y, &"z": value.z}
+		TYPE_VECTOR4, TYPE_QUATERNION:
+			return {&"x": value.x, &"y": value.y, &"z": value.z, &"w": value.w}
+		TYPE_COLOR:
+			return {&"r": value.r, &"g": value.g, &"b": value.b, &"a": value.a}
+		TYPE_STRING_NAME:
+			return {&"value": String(value)}
+	return {&"value": value}
+
+
+## Keys a transform (relative to the origin) on the binding's Transform track. parts: any of
+## "loc", "rot", "scale". Rotation keys stay continuous with the curve (no 360 degree flips).
+func key_transform(binding: CineBinding, xf: Transform3D, t: float, parts := ["loc", "rot", "scale"],
+		merge := 0) -> CineTransformTrack:
+	var tr := binding.find_track("Transform") as CineTransformTrack
+	begin("Key transform", merge)
+	if tr == null:
+		tr = CineRegistry.create_track("Transform") as CineTransformTrack
+		touch(binding)
+		binding.tracks.append(tr)
+		sequence.ensure_ids()
+	touch(tr)
+	var s := section_for_key(tr, t)
+	touch(s)
+	_key_transform_in(s, s.local_time(t), xf, parts, -1)
+	commit()
+	return tr
+
+
+func _key_transform_in(s: CineSection, lt: float, xf: Transform3D, parts: Array, interp: int) -> void:
+	var vals := {}
+	if parts.has("loc"):
+		vals[&"loc.x"] = xf.origin.x
+		vals[&"loc.y"] = xf.origin.y
+		vals[&"loc.z"] = xf.origin.z
+	if parts.has("rot"):
+		var e := CineTransformTrack.euler_deg(xf)
+		var names := [&"rot.x", &"rot.y", &"rot.z"]
+		for k in 3:
+			var c: CineChannel = s.channels.get(names[k])
+			var v: float = e[k]
+			if c != null and c.key_count() > 0:
+				var near := c.sample(lt)
+				v += 360.0 * round((near - v) / 360.0)
+			vals[names[k]] = v
+	if parts.has("scale"):
+		var sc := xf.basis.get_scale()
+		vals[&"scale.x"] = sc.x
+		vals[&"scale.y"] = sc.y
+		vals[&"scale.z"] = sc.z
+	for n in vals:
+		var c: CineChannel = s.channels.get(n)
+		if c == null:
+			c = CineChannel.make(CineChannel.ValueType.FLOAT, 1.0 if String(n).begins_with("scale") else 0.0)
+			s.channels[n] = c
+		touch(c)
+		var mode := interp
+		var existing := KeyOps.find_key(c, lt)
+		if mode < 0:
+			mode = c.interps[existing] if existing >= 0 else CineChannel.Interp.CUBIC
+		c.add_key(lt, vals[n], mode, c.eases[existing] if existing >= 0 else "")
+
+
+## Adds an item key (events, poses) at sequence time t.
+func add_item(tr: CineTrack, t: float, item: Dictionary) -> Dictionary:
+	begin("Add key")
+	touch(tr)
+	var s := section_for_key(tr, t)
+	touch(s)
+	var it := item.duplicate(true)
+	it["t"] = s.local_time(t)
+	s.add_item(it)
+	commit()
+	return it
+
+
+## The channels a selected key stands for.
+static func key_channels(k: Dictionary) -> Array:
+	var s: CineSection = k.section
+	if k.channel != &"":
+		var c: CineChannel = s.channels.get(k.channel)
+		return [c] if c != null else []
+	var out: Array = []
+	for n in s.channels:
+		var c: CineChannel = s.channels[n]
+		if KeyOps.find_key(c, float(k.t)) >= 0:
+			out.append(c)
+	return out
+
+
+## Moves keys by dt seconds of sequence time (live). keep_original: copy instead (Alt + drag).
+## Keys of one channel move together, so a key may pass over another selected key.
+## Returns the moved keys (selection entries at their new times).
+func move_keys_live(keys: Array, dt: float, keep_original := false) -> Array:
+	var chan_times := {}    # CineChannel -> [local times]
+	var chan_rate := {}     # CineChannel -> section rate
+	var item_times := {}    # CineSection -> [local times]
+	# Back to the state at drag start first: the channels holding a key are found at its old time.
+	revert()
+	for k in keys:
+		var s: CineSection = k.section
+		touch(s)
+		if k.item:
+			if not item_times.has(s):
+				item_times[s] = []
+			item_times[s].append(float(k.t))
+			continue
+		for c in key_channels(k):
+			touch(c)
+			if not chan_times.has(c):
+				chan_times[c] = []
+				chan_rate[c] = s.rate
+			if not KeyOps.has_time(chan_times[c], float(k.t)):
+				chan_times[c].append(float(k.t))
+	for c in chan_times:
+		var dl: float = dt * chan_rate[c]
+		if keep_original:
+			var recs: Array = []
+			for t in chan_times[c]:
+				var i := KeyOps.find_key(c, t)
+				if i >= 0:
+					recs.append(KeyOps.key_record(c, i))
+			for r in recs:
+				r.t = float(r.t) + dl
+				KeyOps.insert_record(c, r)
+		else:
+			KeyOps.move_keys(c, chan_times[c], dl)
+	for s in item_times:
+		var dl: float = dt * s.rate
+		if keep_original:
+			var copies: Array = []
+			for t in item_times[s]:
+				var i := KeyOps.find_item(s, t)
+				if i >= 0:
+					copies.append(s.items[i].duplicate(true))
+			for it in copies:
+				it["t"] = float(it.get("t", 0.0)) + dl
+				s.add_item(it)
+		else:
+			KeyOps.move_items(s, item_times[s], dl)
+	var out: Array = []
+	for k in keys:
+		var nk: Dictionary = k.duplicate()
+		nk.t = float(k.t) + dt * (k.section as CineSection).rate
+		out.append(nk)
+	live()
+	return out
+
+
+func delete_keys(keys: Array) -> void:
+	begin("Delete keys")
+	for k in keys:
+		var s: CineSection = k.section
+		touch(s)
+		if k.item:
+			KeyOps.remove_items(s, [k.t])
+		else:
+			for c in key_channels(k):
+				touch(c)
+				KeyOps.remove_keys(c, [k.t])
+	commit()
+
+
+## Interpolation of the selected keys (from that key to the next). ease_name for Interp.EASE.
+func set_interp(keys: Array, interp: int, ease_name := "") -> void:
+	begin("Set interpolation")
+	for k in keys:
+		if k.item:
+			continue
+		for c in key_channels(k):
+			touch(c)
+			KeyOps.set_interp(c, [k.t], interp, ease_name)
+	commit()
+
+
+## Deletes keys, sections and markers of a selection in one action.
+func delete_selection(sel) -> void:
+	begin("Delete")
+	for k in sel.keys:
+		var s: CineSection = k.section
+		touch(s)
+		if k.item:
+			KeyOps.remove_items(s, [k.t])
+		else:
+			for c in key_channels(k):
+				touch(c)
+				KeyOps.remove_keys(c, [k.t])
+	for s in sel.sections:
+		var tr := track_of_section(s)
+		if tr != null:
+			touch(tr)
+			tr.sections.erase(s)
+	if not sel.markers.is_empty():
+		touch(sequence)
+		for m in sel.markers:
+			sequence.markers.erase(m)
+	commit()
+
+
+# --- clipboard -------------------------------------------------------------------------------------
+
+## Copies keys: entries keep their track, channel and time offset from the first copied key.
+static func copy_keys(keys: Array) -> Array:
+	if keys.is_empty():
+		return []
+	var t0 := INF
+	for k in keys:
+		t0 = minf(t0, KeyOps.to_seq(k.section, float(k.t)))
+	var out: Array = []
+	for k in keys:
+		var s: CineSection = k.section
+		var e := {"track": k.track, "channel": k.channel, "item": k.item,
+				"dt": KeyOps.to_seq(s, float(k.t)) - t0, "data": {}}
+		if k.item:
+			var i := KeyOps.find_item(s, float(k.t))
+			if i >= 0:
+				e.data = s.items[i].duplicate(true)
+		else:
+			for n in s.channels:
+				var c: CineChannel = s.channels[n]
+				if k.channel != &"" and n != k.channel:
+					continue
+				var i := KeyOps.find_key(c, float(k.t))
+				if i >= 0:
+					e.data[n] = KeyOps.key_record(c, i)
+		out.append(e)
+	return out
+
+
+## Pastes copied keys at sequence time t. Keys go back to their own track when it is still in the
+## sequence, else to `fallback` when it has the same type. Returns the pasted keys.
+func paste_keys(clip: Array, t: float, fallback: CineTrack = null) -> Array:
+	var pasted: Array = []
+	begin("Paste keys")
+	for e in clip:
+		var tr: CineTrack = e.track
+		if owner_of_track(tr) == null:
+			tr = fallback
+			if tr == null or e.track.type_name() != tr.type_name():
+				continue
+		touch(tr)
+		var at: float = t + float(e.dt)
+		var s := section_for_key(tr, at)
+		touch(s)
+		var lt := s.local_time(at)
+		if e.item:
+			var it: Dictionary = e.data.duplicate(true)
+			it["t"] = lt
+			s.add_item(it)
+		else:
+			for n in e.data:
+				var c: CineChannel = s.channels.get(n)
+				if c == null:
+					var src: Dictionary = e.data[n]
+					c = CineChannel.make(CineChannel.ValueType.FLOAT, 0.0)
+					if src.has("s") and src.s != "":
+						c.value_type = CineChannel.ValueType.STRING
+					s.channels[n] = c
+				touch(c)
+				var rec: Dictionary = e.data[n].duplicate()
+				rec.t = lt
+				KeyOps.insert_record(c, rec)
+		pasted.append(Selection.key(tr, s, lt, e.channel, e.item))
+	commit()
+	return pasted
+
+
+# --- markers ----------------------------------------------------------------------------------------
+
+func add_marker(t: float, kind := CineMarker.Kind.LABEL, marker_name := &"") -> CineMarker:
+	var m := CineMarker.make(marker_name if marker_name != &"" else unique_marker_name(), t, kind)
+	begin("Add marker")
+	touch(sequence)
+	sequence.add_marker(m)
+	commit()
+	return m
+
+
+func move_markers_live(ms: Array, dt: float) -> void:
+	for m in ms:
+		touch(m)
+	touch(sequence)
+	revert()
+	for m in ms:
+		m.time = clampf(m.time + dt, 0.0, sequence.length)
+	sequence.markers.sort_custom(func(a, b): return a.time < b.time)
+	live()

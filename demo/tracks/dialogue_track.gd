@@ -62,6 +62,7 @@ func section_label(_track: CineTrack, section: CineSection) -> String:
 	return line_text(section)
 
 
+## The line is the section: its fields are section params (key is always null, there are no item keys).
 func key_properties(_track: CineTrack, _section: CineSection, _key: Variant) -> Array:
 	return [
 		{"name": "speaker", "type": TYPE_STRING},

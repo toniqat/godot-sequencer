@@ -33,6 +33,37 @@ func test_project_track_and_adapter() -> void:
 	ok(made[0].released, "cine_release on end")
 
 
+## Built-in node tracks write to the node even when the binding has an adapter; project tracks and
+## Event method calls get the adapter.
+func test_node_tracks_on_adapter_binding() -> void:
+	CineRegistry.register_track(CounterTrack, {name = "Counter", order = 10})
+	var made: Array = []
+	CineRegistry.register_adapter(&"fake", func(node, _ctx):
+		var a := FakeAdapter.new()
+		a.node = node
+		made.append(a)
+		return a)
+	var n: Node3D = add_node(Node3D.new(), "Hero")
+	n.position = Vector3(5, 0, 0)
+	var b := CineBuilder.new(2.0, 30)
+	var hero := b.possess("hero", {path = "Hero", adapter = &"fake"})
+	b.transform(hero).pos_key(0.0, Vector3.ZERO).pos_key(2.0, Vector3(2, 0, 0))
+	b.property(hero, "visible", TYPE_BOOL).key(0.0, true).key(1.5, false)
+	b.track(hero, "Counter").section(0.0, 2.0).key(0.0, "idle")
+	var seq := b.build()
+	seq.find_binding(&"hero").find_track("Transform").completion = CineTrack.Completion.RESTORE
+	var p := make_player(seq)
+	p.seek(1.0)
+	near_v3(n.position, Vector3(1, 0, 0), 1e-4, "transform track moved the node")
+	eq(made[0].pose, "idle", "project track still sees the adapter")
+	p.seek(1.8)
+	ok(not n.visible, "property track on the node")
+	p.restore_all_captured()
+	near_v3(n.position, Vector3(5, 0, 0), 1e-4, "restored on the node")
+	ok(n.visible, "property restored")
+	p.abort()
+
+
 func test_missing_track_type_survives() -> void:
 	var path := "user://cine_test/missing_type.tres"
 	CineRegistry.register_track(CounterTrack, {name = "Counter"})

@@ -7,6 +7,10 @@ extends CineTrack
 ## transform this frame (evaluated after Transform tracks).
 
 
+func wants_adapter() -> bool:
+	return false   # the node, not the binding's adapter
+
+
 func section_label(section: CineSection) -> String:
 	var sock: String = str(section.params.get("socket", ""))
 	return String(section.params.get("parent", "")) + ("/" + sock if sock != "" else "")

@@ -1,0 +1,292 @@
+@tool
+extends RefCounted
+## Editor preview (DESIGN_EDITOR 8): runs a CinePlayer on the edited scene, scrubs and plays it, and
+## keeps preview values out of the scene file. The player captures every animated value when its
+## session starts (CineTrack.capture), so restoring is CinePlayer.restore_all_captured(); this file
+## decides when.
+##
+## The player is the scene's own CinePlayer when the sequence was opened from one (its origin and
+## binding overrides apply), else a temporary "_CinePreview" child of the scene root without an
+## owner: it and everything it spawns is never saved. Editor only, no class_name.
+
+signal time_changed(t: float)
+signal gate_reached(gate_name: StringName)
+
+var player: CinePlayer
+var sequence: CineSequence
+var own_player := false
+var lock_camera: Camera3D
+## Stop playback at gates (off: gates open as soon as they are reached).
+var stop_at_gates := false
+var loop := false
+## Editor playback range [a, b] in seconds; b < 0 = sequence end.
+var range_a := 0.0
+var range_b := -1.0
+
+var _root: Node
+var _signature := ""
+var _time := 0.0
+var _suspended := false
+
+
+func is_ready() -> bool:
+	return player != null and is_instance_valid(player) and sequence != null
+
+
+func time() -> float:
+	return _time
+
+
+## Opens a preview of seq on root. scene_player: the CinePlayer it was opened from, or null.
+func open(seq: CineSequence, root: Node, scene_player: CinePlayer) -> void:
+	close()
+	sequence = seq
+	_root = root
+	if seq == null or root == null:
+		return
+	if scene_player != null and is_instance_valid(scene_player) and scene_player.sequence == seq:
+		player = scene_player
+		own_player = false
+	else:
+		player = CinePlayer.new()
+		player.name = "_CinePreview"
+		player.sequence = seq
+		player.lookup_root = root
+		own_player = true
+		root.add_child(player)   # no owner: never saved
+	player.in_editor = true
+	if lock_camera == null or not is_instance_valid(lock_camera) or lock_camera.get_parent() != root:
+		if lock_camera != null and is_instance_valid(lock_camera):
+			lock_camera.queue_free()
+		lock_camera = Camera3D.new()
+		lock_camera.name = "_CineLockCamera"
+		root.add_child(lock_camera)   # no owner: never saved
+	player.output_camera = lock_camera
+	if not player.gate_reached.is_connected(_on_gate):
+		player.gate_reached.connect(_on_gate)
+	if not player.finished.is_connected(_on_finished):
+		player.finished.connect(_on_finished)
+	_signature = signature(seq)
+	_time = 0.0
+	seek(0.0)
+
+
+func close() -> void:
+	if player != null and is_instance_valid(player):
+		if player.gate_reached.is_connected(_on_gate):
+			player.gate_reached.disconnect(_on_gate)
+		if player.finished.is_connected(_on_finished):
+			player.finished.disconnect(_on_finished)
+		player.restore_all_captured()
+		player.abort()
+		player.in_editor = false
+		if own_player:
+			player.queue_free()
+	player = null
+	own_player = false
+
+
+func shutdown() -> void:
+	close()
+	if lock_camera != null and is_instance_valid(lock_camera):
+		lock_camera.queue_free()
+	lock_camera = null
+	sequence = null
+
+
+func root() -> Node:
+	return _root
+
+
+# --- time ----------------------------------------------------------------------------------------
+
+func seek(t: float) -> void:
+	if not is_ready() or _suspended:
+		return
+	_time = clampf(t, 0.0, sequence.length)
+	if player.is_playing() and not player.is_paused():
+		player.pause()
+	player.seek(_time)
+	time_changed.emit(_time)
+
+
+func is_playing() -> bool:
+	return is_ready() and player.is_playing() and not player.is_paused()
+
+
+func play() -> void:
+	if not is_ready():
+		return
+	var a := range_a
+	var b := range_end()
+	var from := _time if _time < b - 1e-6 and _time >= a else a
+	if player.is_playing() and player.is_paused():
+		player.resume()
+		return
+	# A fresh session so the pre-animated values are the scene's own.
+	player.restore_all_captured()
+	player.abort()
+	player.play(from)
+	_time = from
+
+
+func pause() -> void:
+	if is_ready() and player.is_playing():
+		player.pause()
+
+
+func toggle_play() -> void:
+	if is_playing():
+		pause()
+	else:
+		play()
+
+
+func stop() -> void:
+	if not is_ready():
+		return
+	player.restore_all_captured()
+	player.abort()
+	seek(range_a)
+
+
+func range_end() -> float:
+	if sequence == null:
+		return 0.0
+	return sequence.length if range_b < 0.0 else minf(range_b, sequence.length)
+
+
+## Called every editor frame by the panel.
+func process() -> void:
+	if not is_ready():
+		return
+	if player.is_playing():
+		if player.time >= range_end() - 1e-6 and range_b >= 0.0:
+			if loop:
+				player.seek(range_a)
+				player.resume()
+			else:
+				player.pause()
+		_time = player.time
+		time_changed.emit(_time)
+
+
+func _on_gate(gate_name: StringName) -> void:
+	gate_reached.emit(gate_name)
+	if not stop_at_gates and player != null:
+		player.open_gate(gate_name)
+
+
+func _on_finished() -> void:
+	# Playback reached the end (or was stopped): the session ended and restored. Show the end frame
+	# again, or loop.
+	if player == null or not is_instance_valid(player):
+		return
+	var end_t := _time
+	if loop and not player.was_aborted:
+		_replay.call_deferred()
+		return
+	_reseek.call_deferred(end_t)
+
+
+func _replay() -> void:
+	if is_ready() and not player.is_active():
+		player.play(range_a)
+
+
+func _reseek(t: float) -> void:
+	if is_ready() and not player.is_active():
+		seek(t)
+
+
+# --- edits and saving ------------------------------------------------------------------------------
+
+## After an edit: re-evaluate, or start a new session when the structure changed (bindings, tracks,
+## property paths: what the session resolved and captured at its start).
+func refresh() -> void:
+	if not is_ready() or _suspended:
+		return
+	var sig := signature(sequence)
+	if sig != _signature:
+		_signature = sig
+		var was_playing := is_playing()
+		player.restore_all_captured()
+		player.abort()
+		player.seek(_time)
+		if was_playing:
+			player.play(_time)
+		return
+	player.seek(_time)
+
+
+## Puts back the values the preview changed (before a save, a game run, closing).
+func restore() -> void:
+	if is_ready() and player.is_active():
+		player.restore_all_captured()
+
+
+## Re-applies the preview after restore().
+func reapply() -> void:
+	if is_ready() and player.is_active() and not _suspended:
+		player.seek(_time)
+
+
+## Restores and stops evaluating until resume() (the scene tab changed, a dialog is open).
+func suspend() -> void:
+	restore()
+	_suspended = true
+
+
+func resume() -> void:
+	_suspended = false
+	reapply()
+
+
+## What a playback session depends on at its start.
+static func signature(seq: CineSequence) -> String:
+	if seq == null:
+		return ""
+	var parts: PackedStringArray = []
+	for b in seq.all_bindings():
+		parts.append("%s|%d|%s|%s|%s|%s|%s|%d" % [b.id, b.kind, var_to_str(b.lookup),
+				b.template.resource_path if b.template else "", b.spawn_class, b.adapter,
+				b.preview_template.resource_path if b.preview_template else "", b.children.size()])
+		for t in b.tracks:
+			if t != null:
+				parts.append(_track_sig(t))
+	for t in seq.master_tracks:
+		if t != null:
+			parts.append(_track_sig(t))
+	return "\n".join(parts)
+
+
+static func _track_sig(t: CineTrack) -> String:
+	var extra := ""
+	if t is CinePropertyTrack:
+		extra = "%s:%d" % [t.property, t.value_type]
+	elif t is CineTransformTrack:
+		extra = str(t.use_origin)
+	return "  %s|%s|%s|%s|%s" % [t.id, t.type_name(), extra, t.eval_in_editor, t.completion]
+
+
+## The node (or stand-in) a binding resolved to in the preview.
+func node_of(binding_id: StringName) -> Node:
+	if not is_ready() or not player.is_active():
+		return null
+	var n := player.context().target(binding_id)
+	return n if n != null and is_instance_valid(n) else null
+
+
+## The binding id a node is bound to in the preview (&"" when none).
+func binding_of_node(node: Object) -> StringName:
+	if not is_ready() or not player.is_active() or node == null:
+		return &""
+	var ctx := player.context()
+	for id in ctx.targets:
+		if ctx.targets[id] == node:
+			return id
+	return &""
+
+
+func context() -> CineContext:
+	return player.context() if is_ready() else null

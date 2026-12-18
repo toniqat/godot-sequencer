@@ -15,6 +15,21 @@ func section_label(section: CineSection) -> String:
 	return String(section.params.get("camera", ""))
 
 
+## Editor inspector fields of a cut section (stored in params). "$cameras" / "$eases" are filled by
+## the editor with the camera bindings / ease presets.
+func key_properties(_section: CineSection, key: Variant) -> Array:
+	if key != null:
+		return []
+	return [
+		{"name": "camera", "type": TYPE_STRING_NAME, "hint": PROPERTY_HINT_ENUM_SUGGESTION, "hint_string": "$cameras"},
+		{"name": "blend_in", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,10,0.01,or_greater,suffix:s"},
+		{"name": "blend_curve", "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "$eases"},
+		{"name": "from_game", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,10,0.01,or_greater,suffix:s"},
+		{"name": "blend_out", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,10,0.01,or_greater,suffix:s"},
+		{"name": "blend_out_curve", "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "$eases"},
+	]
+
+
 func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> void:
 	ctx.camera_out = null
 	ctx.camera_binding = &""

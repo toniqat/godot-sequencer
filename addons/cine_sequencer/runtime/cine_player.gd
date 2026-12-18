@@ -236,7 +236,7 @@ func skip() -> void:
 	var pending: Array = []
 	for e in _evaluator.entries:
 		if e.track is CineEventTrack and not e.track.muted:
-			var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+			var target: Object = _ctx.track_target(e.track, e.binding)
 			for p in e.track.skip_items(time, end_t):
 				pending.append([p[0], p[1], target])
 	pending.sort_custom(func(a, b): return a[0] < b[0])
@@ -287,7 +287,7 @@ func restore_all_captured() -> void:
 		var track: CineTrack = e.track
 		if not _ctx.pre.has(track.id):
 			continue
-		var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+		var target: Object = _ctx.track_target(e.track, e.binding)
 		if target == null or (target is Node and not is_instance_valid(target)):
 			continue
 		track.restore(target, _ctx.pre[track.id], _ctx)
@@ -419,7 +419,7 @@ func _begin() -> bool:
 	# Pre-animated state, used by restore and as the blend base.
 	for e in _evaluator.entries:
 		var track: CineTrack = e.track
-		var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+		var target: Object = _ctx.track_target(e.track, e.binding)
 		_ctx.current_binding = e.binding
 		var st: Variant = track.capture(target, _ctx)
 		if st != null:
@@ -562,7 +562,7 @@ func _restore_tracks() -> void:
 		var track: CineTrack = e.track
 		if track.completion != CineTrack.Completion.RESTORE or not _ctx.pre.has(track.id):
 			continue
-		var target: Object = _ctx.adapter(e.binding) if e.binding != &"" else null
+		var target: Object = _ctx.track_target(e.track, e.binding)
 		if target == null or (target is Node and not is_instance_valid(target)):
 			continue
 		track.restore(target, _ctx.pre[track.id], _ctx)

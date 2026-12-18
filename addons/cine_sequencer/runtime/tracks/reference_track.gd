@@ -5,6 +5,10 @@ extends CineTransformTrack
 ## holds data (ghosts and diff tools read it with sample_all); apply = true also drives the bound
 ## node's transform from the loc / rot / scale channels.
 
+func wants_adapter() -> bool:
+	return false   # the node, not the binding's adapter
+
+
 @export var apply := false
 ## Sampler that produced the data ("transform", "camera", a project sampler...).
 @export var sampler: StringName = &""

@@ -10,10 +10,11 @@ Headless tests and test assets for the plugin. Not part of the add-on.
 | `unit/test_channel.gd` | Key interpolation |
 | `unit/test_section.gd` | Section time, extrapolation, ease weights, mixer blend types |
 | `unit/test_player.gd` | Seek == playback, events, gates, skip, restore, camera blends, origin, bind, play_range |
-| `unit/test_extension.gd` | Project track handler and adapter, missing track type, from_current, Attach / Visibility / Spawn, Time world scope, Reference track, save / load, builder overwrite guard, built-in samplers |
-| `unit/test_demo.gd` | The demo project (`demo/`): Pose blending and overlap, validation, the character adapter in game and editor, the register script setting, `CineBuilder.timer_seconds`, saved sequences free of project scripts, and the demo cutscenes: seek == play, dialogue holds and restore, the walk gate and skip, abort and scene change |
+| `unit/test_extension.gd` | Project track handler and adapter, built-in node tracks on an adapter binding (they get the node), missing track type, from_current, Attach / Visibility / Spawn, Time world scope, Reference track, save / load, builder overwrite guard, built-in samplers |
+| `unit/test_demo.gd` | The demo project (`demo/`): Pose blending and overlap, validation, the character adapter in game and editor, the register script setting, `CineBuilder.timer_seconds`, saved sequences free of project scripts, and the demo cutscenes: seek == play, dialogue holds and restore, the walk gate and skip, abort and scene change; a key moved with the editor commands, saved and played (the run changes), and the duet's hero turn |
+| `unit/test_editor.gd` | Editor data code without the editor: commands with undo / redo (bindings, tracks, cameras and cuts, keying properties and transforms, key / item moves, interpolation, deletes, section trims / ease / moves, markers, copy / paste), row layout, selection pruning, the builder's authored guard; and the timeline / outliner widgets driven with synthetic mouse and key events through a stand-in host |
 | `unit/test_tools.gd` | `cine_tools`: recording JSON and Reference sequence, recorder, diff (tolerances, events, ignore, marker alignment), and the golden check of the standard sequence (in-process fixed step dump vs `golden/standard.golden.json`) |
-| `support/` | Helpers used by the tests (a test track handler, a fake adapter) |
+| `support/` | Helpers used by the tests (a test track handler, a fake adapter, `fake_host.gd`: a stand-in for the sequencer panel) |
 | `build_test_sequences.gd` | Regenerates `sequences/standard.tres` and `scenes/demo.tscn` from `fixtures.gd` |
 | `sequences/standard.tres` | The standard sequence (generated) |
 | `scenes/demo.tscn`, `scenes/demo.gd` | Main scene: plays the standard sequence (`--mode=play|skip|seek`, `--dump=<file>`, `--quit`). Loads the `cine_tools` recorder when present (`--cine-record=standard`, `--cine-out=<dir>`) |

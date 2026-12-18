@@ -349,6 +349,10 @@ CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
 - 트랙은 `ctx.adapter(binding_id)`로 꺼낸다. 런타임에서는 이미 있는 객체를 찾아 돌려주고(게임이 이미 만든 래퍼),
   에디터에서는 대역 노드로 새로 만든다. 이 차이는 프로젝트의 factory 안에 가둔다.
 - 재생이 끝나면 `ctx`가 어댑터의 `cine_release()`(있으면)를 부른다.
+- 어댑터를 받는 것은 프로젝트 트랙과 Event 트랙(메서드 호출)뿐이다. 기본 노드 트랙(Transform, Property,
+  Visibility, Attach, Spawn, Reference)은 어댑터가 있는 바인딩에서도 노드를 받는다 (`CineTrack.wants_adapter()`,
+  `ctx.track_target()`). 4단계에서 발견: 전에는 모든 트랙이 어댑터를 받아서, 캐릭터 어댑터를 쓰는 바인딩의
+  Transform 트랙(duet 의 주인공 회전)이 아무것도 하지 않았다. seek == 재생 시험은 둘 다 아무것도 안 해서 통과했었다.
 - **`@tool`이 아닌 프로젝트 스크립트** (0단계 시험): 에디터에서 `@tool` 코드가 `load(path).new()`로 만든
   `RefCounted` 객체는 메서드가 정상 동작한다. 반면 편집 중인 씬의 노드에 붙은 `@tool`이 아닌 스크립트는
   placeholder 라서 메서드 호출이 실패한다 (`Attempt to call a method on a placeholder instance`). 그래서 factory 는
@@ -371,7 +375,7 @@ CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
 | `seeked(track, target, ctx)` | 아니오 | 4.8 |
 | `channels(track)` | 수치 키가 있으면 | 채널 이름, 형, 기본값, 범위. 커브 에디터와 키 버튼이 읽는다 |
 | `section_label(track, section)` | 아니오 | 타임라인 막대에 쓸 글자 |
-| `key_properties(track, section, key)` | 아니오 | 키 / 구간 선택 시 인스펙터에 보일 편집 속성 (enum 목록 포함) |
+| `key_properties(track, section, key)` | 아니오 | 인스펙터에 보일 편집 속성 (enum 목록 포함). key == null 이면 구간 필드(`params`), 아이템이면 키 필드. EDITOR 6 |
 | `validate(track, section, ctx)` | 아니오 | 검증 패널용 경고 목록 반환 (EDITOR 10) |
 | `bake(track, section, ctx)` | 아니오 | 에디터 명령 "Bake": 런타임 의존 데이터를 미리 계산 (nav 경로 등) |
 | `wants_target()`, `always_evaluate()` | 아니오 | 대상 없이도 평가 / 활성 구간이 없어도 평가 |

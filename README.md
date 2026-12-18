@@ -7,8 +7,9 @@ editor, subsequences, and a runtime player that evaluates a sequence as a pure f
 Status: runtime core done (stage 1): data model, evaluator, built-in tracks, camera cuts, player,
 code builder, headless tests. Tools stage 1 done (stage 2): take recorder and golden tests.
 Vertical slice done (stage 3): a demo project with its own tracks and two cutscenes, one ported
-from await / tween code and checked frame by frame against it. The editor timeline UI is next.
-See `docs/ROADMAP.md`.
+from await / tween code and checked frame by frame against it. Timeline editor done (stage 4):
+outliner, timeline with keys, sections and markers, keying from the inspector and auto key,
+undo / redo, save. Camera tools (viewport lock, rigs, noise) are next. See `docs/ROADMAP.md`.
 
 Requires Godot 4.5 or later (developed on 4.7). MIT license.
 

@@ -288,3 +288,48 @@ func test_abort_keeps_game_state() -> void:
 	ok(p.was_aborted and not p.was_skipped, "aborted")
 	near(w.fade.color.a, 0.0, 1e-6, "fade restored (RESTORE)")
 	ok(not w.dialogue.visible, "dialogue restored (RESTORE)")
+
+
+## ROADMAP stage 4: a key time changed through the editor commands is saved and changes the run.
+## Also checks the hero turn of the duet acts on the node (Transform track on an adapter binding).
+func test_editor_edit_reaches_the_run() -> void:
+	const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
+	const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
+	var w := _world()
+	var yaw0: float = w.hero.global_rotation_degrees.y
+	var path := "user://cine_test/duet_edited.tres"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://cine_test"))
+	var seq: CineSequence = ResourceLoader.load("res://demo/sequences/duet.tres", "", ResourceLoader.CACHE_MODE_IGNORE)
+	var pose_tr: CineTrack = seq.find_binding(&"friend").find_track("Pose")
+	var s: CineSection = pose_tr.sections[0]
+	var key_t: float = s.items[1].t
+	var seq_t := s.start + (key_t - s.clip_in) / s.rate
+	# Pose just after the key, before the edit.
+	var p := _player(w, seq)
+	p.seek(seq_t + 0.3)
+	var before: Dictionary = w.friend.rig.get_pose() if w.friend.get("rig") else Rig.new(w.friend).get_pose()
+	p.abort()
+	# Move that key 1 s later through the editor commands, save like the editor (authored).
+	var ur := UndoRedo.new()
+	var cmd := Commands.new(ur, seq)
+	cmd.begin("Move key")
+	cmd.move_keys_live([Selection.key(pose_tr, s, key_t, &"", true)], 1.0)
+	cmd.commit()
+	seq.authored = true
+	eq(ResourceSaver.save(seq, path), OK, "saved")
+	ur.free()
+	var again: CineSequence = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	var p2 := _player(w, again)
+	p2.seek(seq_t + 0.3)
+	var after: Dictionary = w.friend.rig.get_pose() if w.friend.get("rig") else Rig.new(w.friend).get_pose()
+	var worst := 0.0
+	for j in Rig.JOINTS:
+		worst = maxf(worst, _angle_deg(before[j], after[j]))
+	ok(worst > 1.0, "moving the key changes the pose at that time (%.2f deg)" % worst)
+	near(float(again.find_binding(&"friend").find_track("Pose").sections[0].items[1].t), key_t + 1.0, 1e-6, "saved key time")
+	p2.abort()
+	# The duet turns the hero (its binding has the character adapter; completion KEEP).
+	var want := Staging.yaw_to(Staging.ITEM_SPOT, Staging.FRIEND_POS)
+	ok(absf(yaw0 - want) > 30.0, "hero starts facing elsewhere")
+	near(wrapf(w.hero.global_rotation_degrees.y - want, -180.0, 180.0), 0.0, 1e-3, "hero turned to the friend by its Transform track")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

@@ -4,6 +4,10 @@ extends CineTrack
 ## bool channel "visible" on a Node3D or CanvasItem.
 
 
+func wants_adapter() -> bool:
+	return false   # the node, not the binding's adapter
+
+
 func channels() -> Array:
 	return [{"name": &"visible", "type": CineChannel.ValueType.BOOL, "default": 1.0}]
 
