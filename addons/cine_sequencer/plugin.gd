@@ -184,9 +184,12 @@ func _forward_3d_draw_over_viewport(overlay: Control) -> void:
 
 
 # Preview state must never reach the scene file: restore before saving, re-apply after.
+# _apply_changes runs before the scene is packed (_save_external_data runs after it), so this is
+# where the preview nodes lose their owner. It also runs without a save: always re-apply.
 func _apply_changes() -> void:
 	if _panel != null:
 		_panel.before_save()
+		_panel.after_save.call_deferred()
 
 
 func _save_external_data() -> void:
@@ -207,6 +210,3 @@ func _get_unsaved_status(for_scene: String) -> String:
 	if _panel != null and for_scene == "":
 		return _panel.unsaved_status()
 	return ""
-# _apply_changes runs before the scene is packed (_save_external_data runs after it), so this is
-# where the preview nodes lose their owner. It also runs without a save: always re-apply.
-		_panel.after_save.call_deferred()
