@@ -61,9 +61,9 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 
 | File | What it is |
 |---|---|
-| `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline |
+| `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways) |
 | `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
-| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows), pinned block at the top, "+" add track / sub track, drag to reorder, rename. A binding row shows the name of the scene node it resolved to and the icon of its class, a Property track its inspector name |
+| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows), pinned block at the top, "+" add track / sub track, drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label): Property track names and the "Inspector property" menu |
 | `timeline_view.gd` | Ruler (negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased Ctrl + wheel zoom / pan |
 | `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a subtree or of everything; key times of a track. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
@@ -153,10 +153,13 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   Cut row a camera button instead: the 3D view looks through that camera (the Camera Cut row: the
   cut result), one at a time, click again to stop. Home / End expand / collapse the selected row
   and everything under it, Ctrl+Home / Ctrl+End every row (also in the row menu). A tall row (Camera Cut, a track with several
-  section rows) centers its name. Double click renames, drag reorders, the arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
-- **Names and icons**: a binding row shows the name of the scene node it resolved to, with the
-  icon of the node's class (the stored binding name shows only for spawnables, runtime bindings
-  and nodes that were not found). Renaming a node in the Scene dock shows at once, and the
+  section rows) centers its name. Double click (or Rename in the row menu) edits the name in place: Enter or a click elsewhere applies, Escape cancels. Drag reorders, the arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
+- **Names and icons**: a binding row shows the name of the node it resolved to, with the icon of
+  the node's class. The preview's temporary nodes (a spawnable, the stand-in of a runtime binding)
+  are named after the binding in the editor (the runtime names them `<id>` / `<id>_preview`), so
+  the row, the Scene dock and the binding name agree: renaming the row renames the binding and its
+  temporary node, renaming the temporary node in the Scene dock renames the binding (an undo step).
+  The stored binding name shows only while no node is there (not spawned yet, not found). Renaming a node in the Scene dock shows at once, and the
   binding's lookup path follows the rename or a move (the sequence is then marked changed).
   Renaming the row renames the scene node (one undo step of the scene; other NodePaths that point
   to the node are not rewritten, unlike a rename in the Scene dock). A Property track reads as in

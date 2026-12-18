@@ -58,6 +58,7 @@ var _menu_next_id := 0
 var _rename_dlg: ConfirmationDialog
 var _rename_edit: LineEdit
 var _rename_target: Resource
+var _preview_names: Dictionary = {}  # see _sync_preview_names()
 var _prop_dlg: ConfirmationDialog
 var _prop_filter: LineEdit
 var _prop_list: ItemList
@@ -412,6 +413,8 @@ func row_icon(r: Dictionary) -> Texture2D:
 func _sync_scene_nodes() -> void:
 	if sequence == null or not preview.is_ready() or not preview.player.is_active() or cmd.is_open():
 		return
+	if _sync_preview_names():
+		_refresh_view()
 	var sig: Array = []
 	_collect_node_sig(sequence.bindings, sig)
 	var h := hash(sig)
@@ -422,6 +425,49 @@ func _sync_scene_nodes() -> void:
 		cmd.dirty[sequence] = true
 		preview.refresh()
 	_refresh_view()
+
+
+## The name a preview node of a binding carries: the binding's name as a node name, else its id.
+static func preview_node_name(b: CineBinding) -> String:
+	var n := b.name.validate_node_name()
+	return n if n != "" else String(b.id).validate_node_name()
+
+
+## The preview's temporary nodes (spawnables, stand-ins; the runtime names them after the id) carry
+## their binding's name, so the outliner, the Scene dock and the binding agree. Renamed in the
+## outliner: the node follows. Renamed in the Scene dock: the binding follows (an undo step).
+## _preview_names: node instance id -> [name asked for, name the node got] (a sibling of the same
+## name makes Godot pick another). True when a name changed.
+func _sync_preview_names() -> bool:
+	var ctx := preview.player.context()
+	if ctx == null:
+		return false
+	var changed := false
+	var seen: Dictionary = {}
+	for id in ctx.spawned:
+		var n: Node = ctx.spawned[id]
+		var b := sequence.find_binding(id)
+		if b == null or not is_instance_valid(n):
+			continue
+		var key := n.get_instance_id()
+		var want := preview_node_name(b)
+		var had: Array = _preview_names.get(key, [])
+		if had.size() == 2 and had[0] == want and String(n.name) != had[1]:
+			var renamed := String(n.name)
+			if renamed.begins_with("@"):  # an automatic name, not one a user typed
+				n.name = had[1]
+				seen[key] = had
+				continue
+			cmd.rename(b, renamed)
+			want = preview_node_name(b)
+			changed = true
+		elif had.size() != 2 or had[0] != want:
+			if String(n.name) != want:
+				n.name = want
+				changed = true
+		seen[key] = [want, String(n.name)]
+	_preview_names = seen
+	return changed
 
 
 func _collect_node_sig(list: Array, sig: Array) -> void:
@@ -1221,7 +1267,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_check(_menu, "Restore when finished", tr.completion == CineTrack.Completion.RESTORE, func():
 				cmd.set_props(tr, {"completion": CineTrack.Completion.KEEP if tr.completion == CineTrack.Completion.RESTORE else CineTrack.Completion.RESTORE}, "Track completion"))
 			_menu.add_separator()
-			_menu_add(_menu, "Rename", func(): _ask_rename(tr, track_title(tr)))
+			_menu_add(_menu, "Rename", func(): _rename_track(tr))
 			_menu_add(_menu, "Edit track in the inspector", func(): EditorInterface.inspect_object(tr, "", true))
 			_menu_add(_menu, "Move up", func(): cmd.move_track(tr, -1))
 			_menu_add(_menu, "Move down", func(): cmd.move_track(tr, 1))
@@ -1533,24 +1579,46 @@ func _build_dialogs() -> void:
 	add_child(_reload_dlg)
 
 
+## Renames a binding / track row in place, in the outliner (double click, the row menu).
 func rename_row(i: int) -> void:
 	var r: Dictionary = rows.rows[i]
-	if r.kind == "binding":
-		var n := node_of_binding(r.binding, true)
-		_ask_rename(r.binding, String(n.name) if n != null else r.binding.name)
-	elif r.kind == "track":
-		_ask_rename(r.track, track_title(r.track))
+	if r.kind == "binding" or r.kind == "track":
+		outliner.edit_name(i)
+
+
+## The row menu of a channel / group / sub track row: renames its track's row.
+func _rename_track(tr: CineTrack) -> void:
+	var i := rows.index_of_track(tr)
+	if i >= 0:
+		outliner.edit_name(i)
+	else:
+		_ask_rename(tr, track_title(tr))
+
+
+## Called by the outliner's in-place rename.
+func apply_rename(target: Resource, new_name: String) -> void:
+	_apply_rename(target, new_name)
 
 
 ## A binding of a scene node: the node itself is renamed (an undo step of the scene), the outliner
-## shows its name and _sync_scene_nodes() rewrites the lookup. Anything else: the stored name.
+## shows its name and _sync_scene_nodes() rewrites the lookup. A binding without one (a spawnable,
+## a stand-in, not resolved): the stored name, kept a valid node name; the preview's node follows
+## (_sync_preview_names()). A track: its display name.
 func _apply_rename(target: Resource, new_name: String) -> void:
+	if target is CineBinding:
+		new_name = new_name.validate_node_name()
+		if new_name == "":
+			return
 	var n: Node = node_of_binding(target, true) if target is CineBinding else null
 	if n == null:
+		if target is CineBinding and new_name == target.name:
+			return
 		cmd.rename(target, new_name)
+		if target is CineBinding and preview.is_ready():
+			_sync_preview_names()
+			_refresh_view()
 		return
-	new_name = new_name.validate_node_name()
-	if new_name == "" or new_name == String(n.name):
+	if new_name == String(n.name):
 		return
 	var ur := plugin.get_undo_redo()
 	ur.create_action("Rename node '%s'" % n.name, UndoRedo.MERGE_DISABLE, n)

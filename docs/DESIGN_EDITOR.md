@@ -78,9 +78,13 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
 - Home / End: expand / collapse the selected row and everything under it; Ctrl+Home / Ctrl+End every
   row. Also at the end of the row context menu.
 - **씬과 같은 이름**: 바인딩 행은 저장된 `binding.name`이 아니라 실제로 연결된 씬 노드의 이름과 그 클래스
-  아이콘을 보여 준다 (스포너블, 런타임 바인딩, 못 찾은 노드만 `binding.name`). 씬 독에서 노드 이름을 바꾸거나
+  아이콘을 보여 준다. 미리보기의 임시 노드(스포너블, 런타임 바인딩의 stand-in)는 에디터에서 바인딩 이름으로
+  붙는다 (런타임은 `<id>` / `<id>_preview`, `panel.gd`의 `_sync_preview_names`): 행 이름을 바꾸면 바인딩과 임시
+  노드가 함께 바뀌고, 씬 독에서 임시 노드 이름을 바꾸면 바인딩 이름이 따라간다 (Undo 한 단계). 노드가 아직
+  없을 때(스폰 전, 못 찾음)만 `binding.name`. 씬 독에서 노드 이름을 바꾸거나
   옮기면 바로 반영되고, 바인딩의 lookup 경로도 따라 바뀐다 (`panel.gd`의 `_sync_scene_nodes`, 시퀀스는 변경됨으로
-  표시). 행의 이름을 바꾸면 씬 노드의 이름이 바뀐다 (씬의 Undo 한 단계).
+  표시). 행의 이름을 바꾸면 씬 노드의 이름이 바뀐다 (씬의 Undo 한 단계). 이름 변경은 행 위에서 바로 한다
+  (더블 클릭 / 행 메뉴 Rename, Enter 또는 바깥 클릭 = 적용, Escape = 취소).
 - **인스펙터와 같은 이름**: Property 트랙은 인스펙터에 보이는 이름으로 표시한다 (`light_energy` -> "Light > Energy",
   `node_info.gd`). 사용자가 이름을 바꾼 트랙은 그 이름을 유지한다. 트랙 행에는 값 타입 / 트랙 종류 아이콘.
 - **Add track 메뉴**: 등록된 트랙 종류 아래에 "Inspector property"(노드의 키 가능한 속성을 클래스 > 그룹 > 속성

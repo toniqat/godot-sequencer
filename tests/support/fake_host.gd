@@ -67,6 +67,11 @@ func open_add_track_menu(_b: CineBinding, _pos: Vector2) -> void:
 
 func rename_row(i: int) -> void:
 	log.append("rename %d" % i)
+	outliner.edit_name(i)
+
+func apply_rename(target: Resource, new_name: String) -> void:
+	log.append("apply rename " + new_name)
+	cmd.rename(target, new_name)
 
 func rebuild_rows() -> void:
 	rows.build(sequence)

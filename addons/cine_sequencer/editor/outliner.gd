@@ -3,9 +3,11 @@ extends Control
 ## The outliner (DESIGN_EDITOR 4): one line per row of rows.gd, aligned with the timeline lanes.
 ## Bindings, tracks, channel groups and channels (Transform > Position > X), the sub tracks of a
 ## laned track; expand arrows; "+" to add a track (on a laned track: a sub track); drag to reorder
-## among siblings (pinned rows: among the pinned ones); double click to rename; right click for the
-## row menu. A binding row shows the name of the scene node it resolved to (not the stored binding
-## name) and the icon of its class; a Property track reads as in the inspector ("Light > Energy").
+## among siblings (pinned rows: among the pinned ones); double click (or the row menu's Rename) edits
+## the name in place (Enter / focus out applies, Escape cancels); right click for the row menu. A
+## binding row shows the name of the node it resolved to (a scene node, or the preview's spawnable /
+## stand-in, which carries the binding's name) and the icon of its class; a Property track reads as
+## in the inspector ("Light > Energy").
 ##
 ## Each binding / track row has two button blocks, set apart by vertical lines:
 ## - left: pin, lock, enable toggles (dim when off, brighter under the mouse, lit when on).
@@ -17,7 +19,7 @@ extends Control
 ## host: the panel (sequence, rows, sel, cmd, timeline, row_clicked(i), open_row_menu(i, pos),
 ## open_add_track_menu(binding, pos), rename_row(i), handle_key(event) -> bool, scroll_changed()).
 ## Optional: node_of_binding(binding, scene_only) -> Node (scene_only: null for a stand-in or a
-## spawned node), row_icon(row) -> Texture2D, is_camera_binding(binding) -> bool,
+## spawned node), apply_rename(binding or track, new name) (called by edit_name()), row_icon(row) -> Texture2D, is_camera_binding(binding) -> bool,
 ## camera_locked(row) -> bool, toggle_camera_lock(row), row_key_action(row index, "prev" | "key" |
 ## "next").
 ## Editor only, no class_name.
@@ -54,6 +56,9 @@ var _press_y := 0.0
 var _drop_row := -1
 var _labels: Dictionary = {}       # "<node id>|<property>" -> inspector label
 var _hover_btn := ""               # "<row>|<button name>" under the mouse, "" for none
+var _edit: LineEdit                # the in-place name editor, null when closed
+var _edit_target: Resource         # the binding / track being renamed
+var _edit_from := ""               # its name when the edit opened
 
 
 func _init() -> void:
@@ -158,13 +163,14 @@ func _expanded(r: Dictionary) -> bool:
 	return false
 
 
-## Text of a row: the scene node's name for a binding that resolved to one, the inspector's name
+## Text of a row: the node's name for a binding that resolved to one (a scene node, or a preview
+## spawnable / stand-in, named after the binding by the panel), the inspector's name
 ## for a Property track of a resolved binding, row_label() for the rest.
 func label_of(r: Dictionary) -> String:
 	if host == null or not host.has_method("node_of_binding") or r.binding == null:
 		return row_label(r)
 	if r.kind == "binding":
-		var n: Node = host.node_of_binding(r.binding, true)
+		var n: Node = host.node_of_binding(r.binding, false)
 		return String(n.name) if n != null else row_label(r)
 	if r.kind == "track" and r.track is CinePropertyTrack and r.track.display_name == "":
 		var n: Node = host.node_of_binding(r.binding, false)
@@ -224,6 +230,7 @@ func _gui_input(event: InputEvent) -> void:
 		var e := event as InputEventMouseButton
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
+				finish_edit(true)
 				host.timeline.set_scroll_y(host.timeline.scroll_y + (-40.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 40.0))
 				host.scroll_changed()
 				_update_hover(e.position)
@@ -231,6 +238,7 @@ func _gui_input(event: InputEvent) -> void:
 			return
 		var i: int = _row_at(e.position.y)
 		if e.pressed:
+			finish_edit(true)
 			grab_focus()
 		if e.button_index == MOUSE_BUTTON_LEFT and e.pressed:
 			_press(i, e)
@@ -421,19 +429,17 @@ func _draw_rows(pinned: bool) -> void:
 			draw_rect(rect, C_SELECTED)
 		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), Color(0, 0, 0, 0.3))
 		var line_h := rect.size.y
-		var x: float = LEFT_W + 4.0 + r.depth * INDENT
 		if _has_arrow(r):
 			var a := _arrow_rect(i)
 			var c := a.get_center()
 			var pts := PackedVector2Array([c + Vector2(-3, -4), c + Vector2(4, 0), c + Vector2(-3, 4)]) \
 					if not _expanded(r) else PackedVector2Array([c + Vector2(-4, -3), c + Vector2(4, -3), c + Vector2(0, 4)])
 			draw_colored_polygon(pts, C_DIM_TEXT)
-		x += 16.0
 		var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
+		var x := _label_x(r, icon != null)
 		if icon != null:
-			draw_texture_rect(icon, Rect2(x, rect.position.y + (line_h - ROW_ICON) * 0.5, ROW_ICON, ROW_ICON), false,
+			draw_texture_rect(icon, Rect2(x - ROW_ICON - 4.0, rect.position.y + (line_h - ROW_ICON) * 0.5, ROW_ICON, ROW_ICON), false,
 					Color(1, 1, 1, 0.45) if r.off else Color.WHITE)
-			x += ROW_ICON + 4.0
 		var tcol := C_TEXT
 		if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack":
 			tcol = C_DIM_TEXT
@@ -445,8 +451,11 @@ func _draw_rows(pinned: bool) -> void:
 			if b.name == "add":
 				max_w = b.rect.position.x - x - 4.0
 		var fsz := small if r.kind == "channel" or r.kind == "group" else fs
-		draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), label_of(r),
-				HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
+		# The line edit of an in-place rename covers the name.
+		var editing: bool = _edit != null and (r.kind == "binding" or r.kind == "track") and row_object(r) == _edit_target
+		if not editing:
+			draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), label_of(r),
+					HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
 		for b in buttons:
 			if b.name == "add":
 				draw_rect(b.rect, Color(1, 1, 1, 0.06 if b.enabled else 0.02))
@@ -470,6 +479,69 @@ func _draw_rows(pinned: bool) -> void:
 			if not b.enabled and not b.on:
 				col = C_ACTION_OFF
 			draw_button_icon(self, b.name, b.on, b.rect.get_center(), col)
+
+
+## Where the name of a row starts (after the indent, the expand arrow and the icon).
+func _label_x(r: Dictionary, has_icon: bool) -> float:
+	return LEFT_W + 4.0 + r.depth * INDENT + 16.0 + (ROW_ICON + 4.0 if has_icon else 0.0)
+
+
+# --- in-place rename ----------------------------------------------------------------------------------
+
+## Opens a line edit over the name of row i (a binding or track row). Enter or focus out applies
+## through host.apply_rename(target, text), Escape cancels. An unchanged name does nothing.
+func edit_name(i: int) -> void:
+	finish_edit(false)
+	if host == null or i < 0 or i >= host.rows.rows.size():
+		return
+	var r: Dictionary = host.rows.rows[i]
+	if r.kind != "binding" and r.kind != "track":
+		return
+	var rect := row_rect(i)
+	var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
+	var x := _label_x(r, icon != null) - 3.0
+	var right := size.x - RIGHT_W - 4.0
+	for b in row_buttons(i):
+		if b.name == "add":
+			right = b.rect.position.x - 2.0
+	_edit_target = row_object(r)
+	_edit_from = label_of(r)
+	_edit = LineEdit.new()
+	_edit.text = _edit_from
+	_edit.position = Vector2(x, rect.position.y + 1.0)
+	_edit.size = Vector2(maxf(right - x, 60.0), rect.size.y - 2.0)
+	_edit.add_theme_constant_override("minimum_character_width", 0)
+	_edit.text_submitted.connect(func(_t): finish_edit(true))
+	_edit.focus_exited.connect(func(): finish_edit(true))
+	_edit.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE:
+			finish_edit(false)
+			grab_focus()
+			get_viewport().set_input_as_handled())
+	add_child(_edit)
+	_edit.grab_focus()
+	_edit.select_all()
+	queue_redraw()
+
+
+func is_editing() -> bool:
+	return _edit != null
+
+
+## Closes the line edit; apply: hand a changed, non empty name to the host.
+func finish_edit(apply: bool) -> void:
+	if _edit == null:
+		return
+	var ed := _edit
+	var target := _edit_target
+	var text := ed.text.strip_edges()
+	_edit = null
+	_edit_target = null
+	ed.hide()
+	ed.queue_free()
+	queue_redraw()
+	if apply and target != null and text != "" and text != _edit_from and host.has_method("apply_rename"):
+		host.apply_rename(target, text)
 
 
 ## Draws a row button's icon around c on ci.

@@ -1041,3 +1041,50 @@ func test_outliner_shows_scene_names() -> void:
 	eq(seq.bindings[0].name, "lamp", "the stored binding name is not touched")
 	seq.bindings[0].tracks[0].display_name = "Glow"
 	eq(ol.label_of(host.rows.rows[ti]), "Glow", "a track renamed by the user keeps its name")
+
+
+func test_outliner_renames_in_place() -> void:
+	var b := CineBuilder.new(4.0, 30)
+	var lamp := b.possess("lamp", {path = "Lamp"})
+	b.property(lamp, "light_energy", TYPE_FLOAT).key(0.0, 1.0)
+	var seq := b.build()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	var bi: int = host.rows.index_of_binding(seq.bindings[0])
+	var ti: int = host.rows.index_of_track(seq.bindings[0].tracks[0])
+	var y: float = ol.row_rect(bi).get_center().y
+	_mouse(ol, Vector2(120, y), true)
+	_mouse(ol, Vector2(120, y), false)
+	var dbl := InputEventMouseButton.new()
+	dbl.button_index = MOUSE_BUTTON_LEFT
+	dbl.pressed = true
+	dbl.double_click = true
+	dbl.position = Vector2(120, y)
+	ol._gui_input(dbl)
+	ok(ol.is_editing(), "double click opens the line edit")
+	var ed: LineEdit = ol._edit
+	eq(ed.text, "lamp", "it holds the shown name")
+	ok(ed.position.x >= Outliner.LEFT_W and ed.get_rect().end.x <= ol.size.x - Outliner.RIGHT_W, "over the name only")
+	ed.text = "Lamp Main"
+	ol.finish_edit(true)
+	ok(not ol.is_editing(), "closed")
+	eq(seq.bindings[0].name, "Lamp Main", "applied through the host")
+	ur.undo()
+	eq(seq.bindings[0].name, "lamp", "one undo step")
+	ol.edit_name(bi)
+	ol._edit.text = "other"
+	ol.finish_edit(false)
+	eq(seq.bindings[0].name, "lamp", "cancel keeps the name")
+	ol.edit_name(bi)
+	ol.finish_edit(true)
+	ok(not host.log.has("apply rename lamp"), "an unchanged name does nothing")
+	ol.edit_name(ti)
+	eq(ol._edit.text, "Light Energy", "a track row: its shown name")
+	ol._edit.text = "Glow"
+	ol.finish_edit(true)
+	eq(seq.bindings[0].tracks[0].display_name, "Glow", "track renamed")
+	var node := OmniLight3D.new()
+	node.name = "Lamp_preview"
+	host.add_child(node)
+	host.nodes[seq.bindings[0].id] = node
+	eq(ol.label_of(host.rows.rows[bi]), "Lamp_preview", "a resolved node (scene or preview): its name")
