@@ -132,8 +132,9 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   then "Inspector property" (the node's animatable properties as the inspector lists them: class >
   group > property, each adds a Property track) and "Child node" (the node's children in the
   scene, each adds a child binding). The same menu is under right click > "Add track".
-  M / S / L toggle mute, solo (preview only) and lock. Double click renames, drag reorders, the
-  arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
+  The speaker / headphones / padlock icons toggle mute, solo (preview only) and lock: dim when
+  off, brighter under the mouse, lit amber when on. A tall row (Camera Cut, a track with several
+  section rows) centers its name. Double click renames, drag reorders, the arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
 - **Names and icons**: a binding row shows the name of the scene node it resolved to, with the
   icon of the node's class (the stored binding name shows only for spawnables, runtime bindings
   and nodes that were not found). Renaming a node in the Scene dock shows at once, and the

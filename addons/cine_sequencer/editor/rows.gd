@@ -16,12 +16,12 @@ extends RefCounted
 ## group or channel row. single: the Camera Cut track, one row of THUMB_H at the very top (outside
 ## the master header) with no sub rows: every cut on it, drawn as camera thumbnails.
 
-const BINDING_H := 30.0
-const LANE_H := 28.0
-const CHANNEL_H := 24.0
-const HEADER_H := 26.0
+const BINDING_H := 36.0
+const LANE_H := 34.0
+const CHANNEL_H := 29.0
+const HEADER_H := 31.0
 ## Height of the Camera Cut row (its thumbnails).
-const THUMB_H := 64.0
+const THUMB_H := 77.0
 
 var rows: Array = []
 var height := 0.0

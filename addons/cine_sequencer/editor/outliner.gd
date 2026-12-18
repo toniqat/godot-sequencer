@@ -2,8 +2,8 @@
 extends Control
 ## The outliner (DESIGN_EDITOR 4): one line per row of rows.gd, aligned with the timeline lanes.
 ## Bindings, tracks, channel groups and channels (Transform > Position > X), the sub tracks of a
-## laned track; expand arrows; mute / solo / lock toggles; "+" to add a track (on a laned track: a
-## sub track); drag to reorder among siblings; double click to rename; right click for the row menu.
+## laned track; expand arrows; mute / solo / lock icon toggles (dim, brighter under the mouse, lit
+## when on); "+" to add a track (on a laned track: a sub track); drag to reorder among siblings; double click to rename; right click for the row menu.
 ## A binding row shows the name of the scene node it resolved to (not the stored binding name) and
 ## the icon of its class; a Property track reads as in the inspector ("Light > Energy").
 ##
@@ -25,6 +25,8 @@ const C_ROW := Color(0.17, 0.18, 0.21)
 const C_TEXT := Color(0.86, 0.88, 0.92)
 const C_DIM_TEXT := Color(0.6, 0.62, 0.66)
 const C_ON := Color(1.0, 0.75, 0.3)
+const C_ICON_OFF := Color(1, 1, 1, 0.16)    # mute / solo / lock off: close to the row color
+const C_ICON_HOVER := Color(1, 1, 1, 0.62)  # off, under the mouse
 const C_SELECTED := Color(0.3, 0.42, 0.62, 0.55)
 const C_DROP := Color(1.0, 0.8, 0.3)
 
@@ -34,6 +36,7 @@ var _drag_on := false
 var _press_y := 0.0
 var _drop_row := -1
 var _labels: Dictionary = {}       # "<node id>|<property>" -> inspector label
+var _hover_btn := ""               # "<row>|<button name>" under the mouse, "" for none
 
 
 func _init() -> void:
@@ -56,7 +59,7 @@ func row_buttons(i: int) -> Array:
 	var rect := row_rect(i)
 	var out: Array = []
 	var x := size.x - ICON_W - 4.0
-	var y := rect.position.y + (minf(rect.size.y, Rows.LANE_H) - 16.0) * 0.5
+	var y := rect.position.y + (rect.size.y - 16.0) * 0.5
 	match r.kind:
 		"track":
 			var tr: CineTrack = r.track
@@ -73,7 +76,7 @@ func row_buttons(i: int) -> Array:
 func _arrow_rect(i: int) -> Rect2:
 	var r: Dictionary = host.rows.rows[i]
 	var rect := row_rect(i)
-	return Rect2(4.0 + r.depth * INDENT, rect.position.y + (minf(rect.size.y, Rows.LANE_H) - 12.0) * 0.5, 12, 12)
+	return Rect2(4.0 + r.depth * INDENT, rect.position.y + (rect.size.y - 12.0) * 0.5, 12, 12)
 
 
 func _has_arrow(r: Dictionary) -> bool:
@@ -172,6 +175,7 @@ func _gui_input(event: InputEvent) -> void:
 			if e.pressed:
 				host.timeline.set_scroll_y(host.timeline.scroll_y + (-40.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 40.0))
 				host.scroll_changed()
+				_update_hover(e.position)
 			accept_event()
 			return
 		var i: int = host.rows.row_at(e.position.y + _scroll())
@@ -187,13 +191,36 @@ func _gui_input(event: InputEvent) -> void:
 			host.row_clicked(i)
 			host.open_row_menu(i, get_screen_transform() * e.position)
 			accept_event()
-	elif event is InputEventMouseMotion and _drag_row >= 0:
+	elif event is InputEventMouseMotion:
 		var e := event as InputEventMouseMotion
+		if _drag_row < 0:
+			_update_hover(e.position)
+			return
 		if not _drag_on and absf(e.position.y - _press_y) > 6.0:
 			_drag_on = true
 		if _drag_on:
 			_drop_row = host.rows.row_at(e.position.y + _scroll())
 			queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and _hover_btn != "":
+		_hover_btn = ""
+		queue_redraw()
+
+
+## Remembers which row button is under the mouse, for the hover look of the toggles.
+func _update_hover(pos: Vector2) -> void:
+	var key := ""
+	var i: int = host.rows.row_at(pos.y + _scroll())
+	if i >= 0:
+		for b in row_buttons(i):
+			if b.rect.has_point(pos):
+				key = "%d|%s" % [i, b.name]
+				break
+	if key != _hover_btn:
+		_hover_btn = key
+		queue_redraw()
 
 
 func _press(i: int, e: InputEventMouseButton) -> void:
@@ -303,7 +330,7 @@ func _draw() -> void:
 		if selected:
 			draw_rect(rect, C_SELECTED)
 		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), Color(0, 0, 0, 0.3))
-		var line_h := minf(rect.size.y, Rows.LANE_H)
+		var line_h := rect.size.y
 		var x: float = 4.0 + r.depth * INDENT
 		if _has_arrow(r):
 			var a := _arrow_rect(i)
@@ -328,11 +355,39 @@ func _draw() -> void:
 		draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), label_of(r),
 				HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
 		for b in buttons:
-			var letter: String = {"mute": "M", "solo": "S", "lock": "L", "add": "+"}[b.name]
-			var on: bool = b.on
-			draw_rect(b.rect, Color(C_ON, 0.85) if on else Color(1, 1, 1, 0.06))
-			draw_string(font, b.rect.position + Vector2(4, 12), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, small,
-					Color.BLACK if on else C_DIM_TEXT)
+			if b.name == "add":
+				draw_rect(b.rect, Color(1, 1, 1, 0.06))
+				draw_string(font, b.rect.position + Vector2(4, 12), "+", HORIZONTAL_ALIGNMENT_LEFT, -1, small, C_DIM_TEXT)
+				continue
+			var hover := _hover_btn == "%d|%s" % [i, b.name]
+			var col := C_ICON_OFF
+			if b.on:
+				col = C_ON.lightened(0.25) if hover else C_ON
+				draw_rect(b.rect, Color(C_ON, 0.16))
+			elif hover:
+				col = C_ICON_HOVER
+				draw_rect(b.rect, Color(1, 1, 1, 0.05))
+			_draw_toggle_icon(b.name, b.rect.get_center(), col)
 	if _drag_on and _drop_row >= 0:
 		var rr := row_rect(_drop_row)
 		draw_line(Vector2(0, rr.position.y), Vector2(size.x, rr.position.y), C_DROP, 2.0)
+
+
+## Draws the mute (speaker with a cross), solo (headphones) or lock (padlock) icon around c.
+func _draw_toggle_icon(name: String, c: Vector2, col: Color) -> void:
+	match name:
+		"mute":
+			draw_rect(Rect2(c + Vector2(-6.5, -2.0), Vector2(3.0, 4.0)), col)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-3.5, -2.0), c + Vector2(0.5, -5.5),
+					c + Vector2(0.5, 5.5), c + Vector2(-3.5, 2.0)]), col)
+			draw_line(c + Vector2(2.5, -2.5), c + Vector2(6.5, 2.5), col, 1.5, true)
+			draw_line(c + Vector2(2.5, 2.5), c + Vector2(6.5, -2.5), col, 1.5, true)
+		"solo":
+			draw_arc(c + Vector2(0, 1.0), 5.0, PI, TAU, 16, col, 1.5, true)
+			draw_rect(Rect2(c + Vector2(-6.5, 0.5), Vector2(3.0, 5.0)), col)
+			draw_rect(Rect2(c + Vector2(3.5, 0.5), Vector2(3.0, 5.0)), col)
+		"lock":
+			draw_arc(c + Vector2(0, -2.0), 3.0, PI, TAU, 12, col, 1.5, true)
+			draw_line(c + Vector2(-3.0, -2.0), c + Vector2(-3.0, -0.5), col, 1.5, true)
+			draw_line(c + Vector2(3.0, -2.0), c + Vector2(3.0, -0.5), col, 1.5, true)
+			draw_rect(Rect2(c + Vector2(-4.5, -0.5), Vector2(9.0, 6.5)), col)
