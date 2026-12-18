@@ -144,6 +144,9 @@ func log_line(msg: String) -> void:
 
 func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	if seq == sequence and scene_player == _scene_player and preview.is_ready():
+	# The temporary preview player shows in the Scene dock: selecting it is not "open from a player".
+	if scene_player != null and preview.is_preview_node(scene_player):
+		return
 		return
 	if _lock.is_piloting():
 		_lock.set_pilot(false)
@@ -827,7 +830,7 @@ func _add_selected_nodes() -> void:
 		return
 	var added := 0
 	for n in EditorInterface.get_selection().get_selected_nodes():
-		if n == root or n.owner == null and n != root:
+		if n == root or n.owner == null or preview.is_preview_node(n):
 			continue   # preview nodes (stand-ins, spawnables) are not possessable
 		if binding_for_node(n) != null:
 			continue
@@ -1251,6 +1254,7 @@ func after_save() -> void:
 
 
 func save_sequences() -> void:
+	preview.set_scene_owned(false)
 	for seq in cmd.dirty.keys():
 		if not is_instance_valid(seq) or seq.resource_path == "":
 			continue
@@ -1259,6 +1263,7 @@ func save_sequences() -> void:
 		if err == OK:
 			_mtime[seq.resource_path] = FileAccess.get_modified_time(seq.resource_path)
 			cmd.dirty.erase(seq)
+	preview.set_scene_owned(true)
 		log_line("Saved %s (%s)" % [seq.resource_path, error_string(err)])
 	_toolbar.title.text = _seq_title()
 

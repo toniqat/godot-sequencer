@@ -328,6 +328,73 @@ func test_editor_saves_authored() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 
+# --- preview nodes in the scene ---------------------------------------------------------------------
+
+const Preview := preload("res://addons/cine_sequencer/editor/preview.gd")
+
+
+func _packed_names(root: Node) -> Array:
+	var ps := PackedScene.new()
+	ps.pack(root)
+	var st := ps.get_state()
+	var names := []
+	for i in st.get_node_count():
+		names.append(String(st.get_node_name(i)))
+	return names
+
+
+func test_preview_nodes_owned_between_saves() -> void:
+	var root := add_node(Node3D.new(), "World")
+	var box := Node3D.new()
+	box.name = "Box"
+	root.add_child(box)
+	box.owner = root
+	var stand_in := PackedScene.new()
+	var body := Node3D.new()
+	body.name = "Body"
+	stand_in.pack(body)
+	body.free()
+	var b := CineBuilder.new(4.0, 30)
+	var cam := b.spawn_camera("cam_a")
+	b.transform(cam).pos_key(0.0, Vector3(0, 1, 5))
+	b.track(cam, "Spawn").section(1.0, 3.0).channel_key(&"spawned", 1.0, 1.0, "constant")
+	var hero := b.possess("hero", {preview = stand_in})
+	b.transform(hero).pos_key(0.0, Vector3.ZERO)
+	var seq := b.build()
+
+	var pv := Preview.new()
+	pv.open(seq, root, null)
+	pv.seek(2.0)
+	var cam_node := pv.node_of(cam.id)
+	var hero_node := pv.node_of(hero.id)
+	ok(cam_node != null and hero_node != null, "spawnable and stand-in resolved")
+	eq(pv.player.owner, root, "preview player owned by the scene root")
+	eq(cam_node.owner, root, "spawned camera owned by the scene root")
+	eq(hero_node.owner, root, "stand-in owned by the scene root")
+	ok(pv.is_preview_node(cam_node) and pv.is_preview_node(pv.player), "preview nodes are known")
+	ok(not pv.is_preview_node(box), "a scene node is not a preview node")
+
+	# A Spawn track takes the node out of the tree (it loses its owner) and puts it back.
+	pv.seek(0.5)
+	ok(not cam_node.is_inside_tree(), "camera despawned")
+	pv.seek(2.0)
+	eq(cam_node.owner, root, "owner given back after a respawn")
+
+	# Around a save: nothing of the preview is packed, then everything is owned again.
+	pv.restore()
+	pv.set_scene_owned(false)
+	eq(_packed_names(root), ["World", "Box"], "only the scene's own nodes are packed")
+	pv.set_scene_owned(true)
+	pv.reapply()
+	eq(cam_node.owner, root, "owned again after the save")
+	eq(pv.player.owner, root, "player owned again after the save")
+
+	var player := pv.player
+	pv.shutdown()
+	ok(player.get_parent() == null, "player out of the scene at once on close")
+	eq(_packed_names(root), ["World", "Box"], "nothing left behind after close")
+
+
 # --- timeline and outliner widgets with a stand-in host -------------------------------------------
 
 const FakeHost := preload("res://tests/support/fake_host.gd")

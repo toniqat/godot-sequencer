@@ -126,3 +126,6 @@ func _get_unsaved_status(for_scene: String) -> String:
 	if _panel != null and for_scene == "":
 		return _panel.unsaved_status()
 	return ""
+# _apply_changes runs before the scene is packed (_save_external_data runs after it), so this is
+# where the preview nodes lose their owner. It also runs without a save: always re-apply.
+		_panel.after_save.call_deferred()

@@ -7,7 +7,8 @@ extends RefCounted
 ##
 ## The player is the scene's own CinePlayer when the sequence was opened from one (its origin and
 ## binding overrides apply), else a temporary "_CinePreview" child of the scene root without an
-## owner: it and everything it spawns is never saved. Editor only, no class_name.
+## owner in the scene file: it and everything it spawns is owned by the root only between saves (see
+## "scene ownership" below), so it is never saved. Editor only, no class_name.
 
 signal time_changed(t: float)
 signal gate_reached(gate_name: StringName)
@@ -27,6 +28,9 @@ var _root: Node
 var _signature := ""
 var _time := 0.0
 var _suspended := false
+## Preview nodes owned by the scene root for now (see set_scene_owned).
+var _marked: Array[Node] = []
+var _scene_owned := true
 
 
 func is_ready() -> bool:
@@ -53,7 +57,7 @@ func open(seq: CineSequence, root: Node, scene_player: CinePlayer) -> void:
 		player.sequence = seq
 		player.lookup_root = root
 		own_player = true
-		root.add_child(player)   # no owner: never saved
+		root.add_child(player)   # owned by the root only between saves (set_scene_owned)
 	player.in_editor = true
 	if lock_camera == null or not is_instance_valid(lock_camera) or lock_camera.get_parent() != root:
 		if lock_camera != null and is_instance_valid(lock_camera):
@@ -66,6 +70,8 @@ func open(seq: CineSequence, root: Node, scene_player: CinePlayer) -> void:
 		player.gate_reached.connect(_on_gate)
 	if not player.finished.is_connected(_on_finished):
 		player.finished.connect(_on_finished)
+	if not player.evaluated.is_connected(_on_player_evaluated):
+		player.evaluated.connect(_on_player_evaluated)
 	_signature = signature(seq)
 	_time = 0.0
 	seek(0.0)
@@ -77,11 +83,17 @@ func close() -> void:
 			player.gate_reached.disconnect(_on_gate)
 		if player.finished.is_connected(_on_finished):
 			player.finished.disconnect(_on_finished)
+		if player.evaluated.is_connected(_on_player_evaluated):
+			player.evaluated.disconnect(_on_player_evaluated)
 		player.restore_all_captured()
 		player.abort()
 		player.in_editor = false
-		if own_player:
-			player.queue_free()
+	_release_marked()
+	if player != null and is_instance_valid(player) and own_player:
+		# Out of the scene now, not at the end of the frame: nothing may pack it meanwhile.
+		if player.get_parent() != null:
+			player.get_parent().remove_child(player)
+		player.queue_free()
 	player = null
 	own_player = false
 
@@ -240,6 +252,68 @@ func suspend() -> void:
 func resume() -> void:
 	_suspended = false
 	reapply()
+
+
+# --- scene ownership -------------------------------------------------------------------------------
+# The Scene dock lists a node, and the 3D view picks it, only when the edited scene root owns it.
+# So the temporary player, the spawnables and the stand-ins are owned by the root while the preview
+# runs. An owned node is written to the scene file, so the owner is taken away before the scene is
+# packed (set_scene_owned(false) from EditorPlugin._apply_changes) and given back after.
+
+func set_scene_owned(on: bool) -> void:
+	_scene_owned = on
+	if on:
+		_mark_owned()
+		return
+	for n in _marked:
+		if is_instance_valid(n) and n.owner != null:
+			n.owner = null
+
+
+## True for the temporary player, a spawnable, a stand-in, the lock camera and their children.
+func is_preview_node(node: Node) -> bool:
+	if node == null:
+		return false
+	if node == lock_camera:
+		return true
+	for n in _marked:
+		if is_instance_valid(n) and (n == node or n.is_ancestor_of(node)):
+			return true
+	return false
+
+
+func _on_player_evaluated(_t: float, _ctx: CineContext) -> void:
+	# Every evaluation: a Spawn track takes its node out of the tree and puts it back, and a node
+	# that leaves the tree loses its owner.
+	_mark_owned()
+
+
+func _mark_owned() -> void:
+	if not _scene_owned or not is_ready() or _root == null or not is_instance_valid(_root):
+		return
+	if own_player:
+		_own(player)
+	var ctx := player.context()
+	if ctx == null:
+		return
+	for id in ctx.spawned:
+		_own(ctx.spawned[id])
+
+
+func _own(n: Node) -> void:
+	if n == null or not is_instance_valid(n) or not n.is_inside_tree() or not _root.is_ancestor_of(n):
+		return
+	if not _marked.has(n):
+		_marked.append(n)
+	if n.owner != _root:
+		n.owner = _root
+
+
+func _release_marked() -> void:
+	for n in _marked:
+		if is_instance_valid(n) and n.owner != null:
+			n.owner = null
+	_marked.clear()
 
 
 ## What a playback session depends on at its start.

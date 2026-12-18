@@ -62,7 +62,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
 | `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
-| `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes |
+| `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
 | `viewport_lock.gd` | Viewport Pilot and the four Lock candidates (A to D). Only the adopted one will stay (stage 5) |
 
 ## Concepts
@@ -118,7 +118,9 @@ await player.play()                          # finished: end, skip, stop or abor
 Enable the plugin, open the scene the sequence plays in, then double click a `CineSequence` (`.tres`)
 in the FileSystem dock or select a `CinePlayer` in the scene. The "Sequencer" bottom panel opens and
 previews the sequence on the edited scene. Preview values never reach the scene file: they are put
-back before every save and before running the game, and re-applied after.
+back before every save and before running the game, and re-applied after. Spawned cameras and
+stand-ins appear in the Scene dock under `_CinePreview` while the preview runs (select them there,
+in the 3D view or from an outliner row); they are not saved with the scene either.
 
 - **Outliner** (left): "+ Add" makes bindings from the nodes selected in the Scene dock, spawnables
   from a scene file, empty bindings (bound at runtime, previewed with a stand-in), a camera at the
