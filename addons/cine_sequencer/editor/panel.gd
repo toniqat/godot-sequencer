@@ -977,6 +977,8 @@ func delete_selected() -> void:
 			return
 		if r.kind == "track":
 			cmd.remove_track(r.track)
+		elif r.kind == "subtrack":
+			cmd.remove_lane(r.track, r.lane)
 		elif (r.kind == "channel" or r.kind == "group") and not cmd.frozen(r.track):
 			cmd.set_channels_removed(r.track, [r.channel] if r.kind == "channel" else r.channels, true)
 		elif r.kind == "binding":
@@ -1581,7 +1583,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_add(m, "Move up", func(): cmd.move_binding(b, -1), false, "MoveUp")
 			_menu_add(m, "Move down", func(): cmd.move_binding(b, 1), false, "MoveDown")
 			m.add_separator()
-			_add_flag_toggles(m, b)
+			_add_flag_toggles(m, b, Rows.can_pin(r))
 			m.add_separator()
 			_menu_add(m, "Delete binding", func(): cmd.remove_binding(b), false, "Remove", KEY_DELETE)
 		"track", "channel", "group", "subtrack":
@@ -1594,9 +1596,11 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			if Rows.is_laned(tr):
 				_menu_add(m, "Add sub track", func(): cmd.add_lane(tr), frozen, "Add")
 			if r.kind == "subtrack":
-				_menu_add(m, "Delete sub track", func(): cmd.remove_lane(tr, lane), frozen or Rows.lane_count(tr) <= 1, "Remove")
+				# The last sub track stays: its clips are cleared.
+				var del_label := "Delete sub track" if Rows.lane_count(tr) > 1 else "Clear sub track"
+				_menu_add(m, del_label, func(): cmd.remove_lane(tr, lane), frozen, "Remove", KEY_DELETE)
 			m.add_separator()
-			_add_flag_toggles(m, tr)
+			_add_flag_toggles(m, tr, r.kind == "track" and Rows.can_pin(r))
 			m.add_separator()
 			if not sub_row:
 				_menu_add(m, "Rename", func(): _rename_track(tr), false, "Rename")
@@ -1642,8 +1646,8 @@ func open_channel_menu(r: Dictionary, pos: Vector2) -> void:
 
 
 ## Pin / Lock / Enable of a binding or track (the outliner's left toggles): check items that toggle
-## and keep the menu open.
-func _add_flag_toggles(m: PopupMenu, obj: Resource) -> void:
+## and keep the menu open. pin false: no Pin item (rows under a binding, Rows.can_pin).
+func _add_flag_toggles(m: PopupMenu, obj: Resource, pin := true) -> void:
 	var flags := [
 		["Pin", "Pin", func(): return sequence.pins.has(obj),
 			func(): cmd.set_pinned(obj, not sequence.pins.has(obj))],
@@ -1652,6 +1656,8 @@ func _add_flag_toggles(m: PopupMenu, obj: Resource) -> void:
 		["Enable", "GuiVisibilityVisible", func(): return obj.enabled,
 			func(): cmd.set_props(obj, {"enabled": not obj.enabled}, "Enable" if not obj.enabled else "Disable")],
 	]
+	if not pin:
+		flags.remove_at(0)
 	for f in flags:
 		var get_on: Callable = f[2]
 		var toggle: Callable = f[3]

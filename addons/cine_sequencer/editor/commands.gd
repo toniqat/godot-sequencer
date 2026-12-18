@@ -448,19 +448,20 @@ func add_lane(tr: CineTrack) -> void:
 	commit()
 
 
-## Removes a sub track with its clips; the ones below move up.
+## Removes a sub track with its clips; the ones below move up. The last one stays, its clips cleared.
 func remove_lane(tr: CineTrack, lane: int) -> void:
 	if frozen(tr):
 		return
 	var count := Rows.lane_count(tr)
-	begin("Delete sub track")
+	# The last sub track stays: only its clips go.
+	begin("Delete sub track" if count > 1 else "Clear sub track")
 	touch(tr)
 	for s in tr.sections.duplicate():
 		if s == null:
 			continue
 		if s.row == lane:
 			tr.sections.erase(s)
-		elif s.row > lane:
+		elif s.row > lane and count > 1:
 			touch(s)
 			s.row -= 1
 	tr.settings["lanes"] = maxi(1, count - 1)

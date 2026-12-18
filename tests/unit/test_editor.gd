@@ -576,13 +576,15 @@ func test_outliner_rows() -> void:
 	var tt := seq.bindings[0].find_track("Transform")
 	var ri: int = host.rows.index_of_track(tt)
 	var btns: Array = ol.row_buttons(ri)
-	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next", "channels"], "Transform: toggles, keys, channels +")
-	ok(btns[6].rect.end.x <= ol.size.x - Outliner.RIGHT_W, "channels + left of the right block")
+	eq(btns.map(func(b): return b.name), ["lock", "enable", "prev", "key", "next", "channels"], "Transform: toggles (no pin under a binding), keys, channels +")
+	ok(btns[5].rect.end.x <= ol.size.x - Outliner.RIGHT_W, "channels + left of the right block")
+	near(btns[0].rect.position.x, 2.0 + Outliner.BTN_STEP, 1e-6, "lock keeps its column without the pin")
+	eq(Rows.tier(host.rows.rows[ri]), 1, "a track of a top level binding: second tier")
 	ok(btns[0].rect.end.x <= Outliner.LEFT_W, "toggles in the left block")
 	var pbtns: Array = ol.row_buttons(host.rows.index_of_track(seq.bindings[0].find_track("Property")))
-	eq(pbtns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next", "channels"], "left toggles, right keys, channels + beside them")
-	ok(pbtns[6].rect.end.x <= ol.size.x - Outliner.RIGHT_W, "channels + left of the right block")
-	ok(pbtns[3].rect.position.x >= ol.size.x - Outliner.RIGHT_W, "keys in the right block")
+	eq(pbtns.map(func(b): return b.name), ["lock", "enable", "prev", "key", "next", "channels"], "left toggles, right keys, channels + beside them")
+	ok(pbtns[5].rect.end.x <= ol.size.x - Outliner.RIGHT_W, "channels + left of the right block")
+	ok(pbtns[2].rect.position.x >= ol.size.x - Outliner.RIGHT_W, "keys in the right block")
 	var pri: int = host.rows.index_of_track(seq.bindings[0].find_track("Property"))
 	var en: Dictionary = btns.filter(func(b): return b.name == "enable")[0]
 	ok(not en.on, "enabled: the toggle is not lit")
@@ -606,6 +608,7 @@ func test_outliner_rows() -> void:
 	# A binding row has the toggles, the keys and "+".
 	var bb: Array = ol.row_buttons(host.rows.index_of_binding(seq.bindings[0]))
 	eq(bb.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next", "add"], "binding row buttons")
+	eq(Rows.tier(host.rows.rows[host.rows.index_of_binding(seq.bindings[0])]), 0, "a top level binding: first tier")
 	# Expand arrow shows the channels.
 	var arrow: Rect2 = ol._arrow_rect(ri)
 	_mouse(ol, arrow.get_center(), true)
@@ -961,6 +964,15 @@ func test_sub_tracks() -> void:
 	eq(tr.sections[0].row, 0, "the sub track below moved up")
 	ur.undo()
 	eq(tr.sections.size(), 3, "undo")
+	# The last sub track stays: Delete clears its clips.
+	cmd.remove_lane(tr, 1)
+	eq(Rows.lane_count(tr), 1, "one sub track left")
+	cmd.remove_lane(tr, 0)
+	eq(Rows.lane_count(tr), 1, "the last sub track stays")
+	eq(tr.sections.size(), 0, "its clips cleared")
+	ur.undo()
+	ur.undo()
+	eq(tr.sections.size(), 3, "undo clear and delete")
 	# Collapsed: one row again, with every section.
 	host.rows.collapsed[tr] = true
 	host.rebuild_rows()

@@ -591,6 +591,21 @@ static func row_sections(r: Dictionary) -> Array:
 	return out
 
 
+## Background tier of a row: 0 for a top level row (depth 0: bindings, the Master header, pinned
+## roots, the Camera Cut row), 1 for the rows right below one (depth 1), 2 for everything deeper.
+## The outliner and the timeline shade them bright, less bright, dark.
+static func tier(r: Dictionary) -> int:
+	return mini(int(r.depth), 2)
+
+
+## True when the row can be pinned: a top level row (depth 0) or a master track. Rows under a
+## binding (its tracks, child bindings) have no pin.
+static func can_pin(r: Dictionary) -> bool:
+	if r.kind != "binding" and r.kind != "track":
+		return false
+	return int(r.depth) == 0 or (r.kind == "track" and r.binding == null)
+
+
 func row_at(y: float) -> int:
 	for i in rows.size():
 		var r: Dictionary = rows[i]

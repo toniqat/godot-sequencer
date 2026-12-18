@@ -41,6 +41,7 @@ const C_BG := Color(0.13, 0.14, 0.16)
 const C_LANE := Color(0.16, 0.17, 0.2)
 const C_LANE_ALT := Color(0.18, 0.19, 0.22)
 const C_BINDING := Color(0.21, 0.23, 0.27)
+const C_SUB := Color(0.19, 0.205, 0.24)
 const C_RULER := Color(0.1, 0.1, 0.12)
 const C_TICK := Color(0.55, 0.57, 0.62)
 const C_TEXT := Color(0.85, 0.87, 0.9)
@@ -838,7 +839,13 @@ func _draw_rows(pinned: bool, font: Font, small: int, step: float) -> void:
 		if r.pinned != pinned or _row_hidden(ri):
 			continue
 		var top := row_top(ri)
-		var col := C_BINDING if r.kind == "binding" or r.kind == "master" else (C_LANE if ri % 2 == 0 else C_LANE_ALT)
+		# Same tiers as the outliner: top level, the rows right below it, deeper rows (striped).
+		var col := C_LANE if ri % 2 == 0 else C_LANE_ALT
+		match Rows.tier(r):
+			0:
+				col = C_BINDING
+			1:
+				col = C_SUB
 		if r.kind != "binding" and host.sel.row_selected(r):
 			col = col.lightened(0.06)
 		if r.off:

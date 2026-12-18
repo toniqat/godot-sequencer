@@ -81,9 +81,15 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
   행들(필터가 있는 동안만 펼침, 사용자의 펼침 상태는 그대로), 일치한 행 아래의 행들을 남긴다. 필터 중에 접은 행은
   검색어가 바뀔 때까지 접힌 채로 둔다. 선택은 행이 아니라 객체에 붙어 있어 필터를 지워도 남는다. Escape 로 지운다.
 - **행 선택**: 채널 그룹 / 채널 / 하위 트랙 행도 클릭하면 그 행이 선택된다 (`selection.gd`의 `sub`).
+  하위 트랙 행에서 Delete 는 그 하위 트랙을 지우고, 마지막 하나면 남겨 두고 클립만 비운다 (`remove_lane`).
 - Row buttons (binding and track rows), in two blocks set apart by vertical lines:
   left block Pin / Lock / Enable toggles (dim when off, lit when on). Pin keeps the row in a block at the
-  top that does not scroll (pinned rows reorder by drag among themselves, `CineSequence.pins`). Lock
+  top that does not scroll (pinned rows reorder by drag among themselves, `CineSequence.pins`). Pin is
+  only on top level rows and master tracks (`Rows.can_pin`): the rows under a binding (its tracks,
+  child bindings) have Lock / Enable only, the Pin slot left empty, and no Pin in their row menu.
+  Toggle and key buttons are 18 x 18 (`BTN_W`, `BTN_H`), one every 20 px. Row backgrounds by depth
+  (`Rows.tier`): top level bright, the rows right below less bright, deeper rows dark (the timeline
+  the same, deeper rows striped). Lock
   stops key / section edits (timeline drags, keying, inspector, paste, delete). Enable off (a ban
   sign) skips the track in the game and the preview, hides its sections and keys and freezes it
   (replaces the former mute; Solo was removed). Lock and Enable on a binding reach every track below it.

@@ -13,6 +13,9 @@ extends Control
 ## - left: pin, lock, enable toggles (dim when off, brighter under the mouse, lit when on).
 ##   Pin keeps the row at the top (no scroll), lock stops key / section edits, the enable toggle
 ##   switches the track off (a ban sign when off). Lock and enable reach every track below a binding.
+##   Pin only on top level rows and master tracks (Rows.can_pin), not on the rows under a binding.
+## Row backgrounds by depth (Rows.tier): top level bright, the rows right below less bright, the
+## deeper ones dark.
 ## - "+" (no background, just left of the right block) on a binding (add a track), a laned track
 ##   (add a sub track), a track with channels (Transform: Position / Rotation / Scale) and a channel
 ##   group (Position: X / Y / Z): adds or removes channels (host.open_channel_menu(row, pos)).
@@ -37,7 +40,9 @@ const INDENT := 14.0
 const ICON_W := 18.0
 const ROW_ICON := 16.0
 const C_BG := Color(0.15, 0.16, 0.18)
+## Row backgrounds by Rows.tier(): top level, the rows right below it, deeper rows.
 const C_BINDING := Color(0.21, 0.23, 0.27)
+const C_SUB := Color(0.19, 0.205, 0.24)
 const C_ROW := Color(0.17, 0.18, 0.21)
 const C_TEXT := Color(0.86, 0.88, 0.92)
 const C_DIM_TEXT := Color(0.6, 0.62, 0.66)
@@ -54,9 +59,13 @@ const ADD_R := 5.0
 const ADD_W := 1.6
 const C_SEPARATOR := Color(0, 0, 0, 0.45)
 const C_PIN_LINE := Color(1.0, 0.75, 0.3, 0.45)
+## Toggle and key buttons: BTN_W x BTN_H, one every BTN_STEP (a 2 px gap between them).
+const BTN_W := 18.0
+const BTN_H := 18.0
+const BTN_STEP := BTN_W + 2.0
 ## Widths of the left (toggles) and right (keys / camera) button blocks.
-const LEFT_W := ICON_W * 3 + 6.0
-const RIGHT_W := ICON_W * 3 + 8.0
+const LEFT_W := BTN_STEP * 3 + 6.0
+const RIGHT_W := BTN_STEP * 3 + 8.0
 const C_SELECTED := Color(0.3, 0.42, 0.62, 0.55)
 const C_DROP := Color(1.0, 0.8, 0.3)
 
@@ -112,11 +121,12 @@ func is_camera_row(r: Dictionary) -> bool:
 
 ## Left edge of the right block's first button: the three buttons centred in the block.
 func _right_x() -> float:
-	return size.x - RIGHT_W + (RIGHT_W - (ICON_W * 3 - 2.0)) * 0.5
+	return size.x - RIGHT_W + (RIGHT_W - (BTN_STEP * 3 - 2.0)) * 0.5
 
 
 ## Buttons of a row: [{name, rect, on, enabled}]. name: pin, lock, enable (left block, on = the
-## toggle is lit: pinned, locked, switched off), prev, key, next, camera (right block), add ("+":
+## toggle is lit: pinned, locked, switched off; pin only on rows Rows.can_pin() allows, its slot
+## left empty on the others), prev, key, next, camera (right block), add ("+":
 ## a track / sub track), channels ("+": add / remove channels, on a track with channels and on a
 ## channel group). The "+" buttons sit just left of the right block. enabled false: drawn faint, a
 ## click does nothing.
@@ -125,23 +135,25 @@ func row_buttons(i: int) -> Array:
 	var rect := row_rect(i)
 	var out: Array = []
 	var y := rect.position.y + (rect.size.y - 16.0) * 0.5
+	var by := rect.position.y + (rect.size.y - BTN_H) * 0.5
 	var obj := row_object(r)
 	if obj != null:
-		var x := 3.0
+		var x := 2.0
 		for b in [["pin", host.sequence.pins.has(obj)], ["lock", obj.locked], ["enable", not obj.enabled]]:
-			out.append({"name": b[0], "rect": Rect2(x, y, ICON_W - 2, 16), "on": b[1], "enabled": true})
-			x += ICON_W
+			if b[0] != "pin" or Rows.can_pin(r):
+				out.append({"name": b[0], "rect": Rect2(x, by, BTN_W, BTN_H), "on": b[1], "enabled": true})
+			x += BTN_STEP
 	if r.kind != "master":
 		var x := _right_x()
 		if obj != null and is_camera_row(r):
 			var locked: bool = host.camera_locked(r) if host.has_method("camera_locked") else false
-			out.append({"name": "camera", "rect": Rect2(x + ICON_W, y, ICON_W - 2, 16), "on": locked,
+			out.append({"name": "camera", "rect": Rect2(x + BTN_STEP, by, BTN_W, BTN_H), "on": locked,
 					"enabled": not r.off})
 		else:
 			for n in ["prev", "key", "next"]:
 				var can: bool = not r.off if n != "key" else not r.frozen
-				out.append({"name": n, "rect": Rect2(x, y, ICON_W - 2, 16), "on": false, "enabled": can})
-				x += ICON_W
+				out.append({"name": n, "rect": Rect2(x, by, BTN_W, BTN_H), "on": false, "enabled": can})
+				x += BTN_STEP
 	var add_rect := Rect2(size.x - RIGHT_W - ICON_W - 2.0, y, ICON_W - 2, 16)
 	if (r.kind == "track" and r.laned) or r.kind == "binding" or r.kind == "master":
 		out.append({"name": "add", "rect": add_rect, "on": false,
@@ -433,8 +445,7 @@ func _draw_rows(pinned: bool) -> void:
 		var rect := row_rect(i)
 		if rect.end.y <= top_limit or rect.position.y > size.y:
 			continue
-		var bg := C_BINDING if r.kind == "binding" or r.kind == "master" else C_ROW
-		draw_rect(rect, bg)
+		draw_rect(rect, [C_BINDING, C_SUB, C_ROW][Rows.tier(r)])
 		if host.sel.row_selected(r):
 			draw_rect(rect, C_SELECTED)
 		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), Color(0, 0, 0, 0.3))
@@ -460,7 +471,7 @@ func _draw_rows(pinned: bool) -> void:
 		for b in buttons:
 			if b.name == "add" or b.name == "channels":
 				max_w = b.rect.position.x - x - 4.0
-		var fsz := small if r.kind == "channel" or r.kind == "group" else fs
+		var fsz := small if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack" else fs
 		# The line edit of an in-place rename covers the name.
 		var editing: bool = _edit != null and (r.kind == "binding" or r.kind == "track") and row_object(r) == _edit_target
 		if not editing:
@@ -594,17 +605,17 @@ static func draw_button_icon(ci: CanvasItem, name: String, on: bool, c: Vector2,
 				ci.draw_polyline(PackedVector2Array([c + Vector2(-5.0, 0.0), c + Vector2(-1.5, 3.5),
 						c + Vector2(5.0, -3.5)]), col, 1.8, true)
 		"key":
-			_diamond(ci, c, 4.5, col)
-			ci.draw_line(c + Vector2(-2.0, 0), c + Vector2(2.0, 0), Color(0, 0, 0, 0.7), 1.2)
-			ci.draw_line(c + Vector2(0, -2.0), c + Vector2(0, 2.0), Color(0, 0, 0, 0.7), 1.2)
+			_diamond(ci, c, 5.5, col)
+			ci.draw_line(c + Vector2(-2.5, 0), c + Vector2(2.5, 0), Color(0, 0, 0, 0.7), 1.2)
+			ci.draw_line(c + Vector2(0, -2.5), c + Vector2(0, 2.5), Color(0, 0, 0, 0.7), 1.2)
 		"prev":
-			_diamond(ci, c + Vector2(2.5, 0), 3.5, col)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-6.0, 0), c + Vector2(-2.0, -3.5),
-					c + Vector2(-2.0, 3.5)]), col)
+			_diamond(ci, c + Vector2(2.5, 0), 4.5, col)
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-7.0, 0), c + Vector2(-2.5, -4.5),
+					c + Vector2(-2.5, 4.5)]), col)
 		"next":
-			_diamond(ci, c + Vector2(-2.5, 0), 3.5, col)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(6.0, 0), c + Vector2(2.0, -3.5),
-					c + Vector2(2.0, 3.5)]), col)
+			_diamond(ci, c + Vector2(-2.5, 0), 4.5, col)
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(7.0, 0), c + Vector2(2.5, -4.5),
+					c + Vector2(2.5, 4.5)]), col)
 		"camera":
 			ci.draw_rect(Rect2(c + Vector2(-6.5, -3.5), Vector2(8.5, 7.0)), col)
 			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(2.5, -1.0), c + Vector2(6.5, -3.5),
