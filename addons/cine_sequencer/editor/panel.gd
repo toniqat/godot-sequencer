@@ -15,6 +15,7 @@ const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.
 const Preview := preload("res://addons/cine_sequencer/editor/preview.gd")
 const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.gd")
 const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
+const Thumbnails := preload("res://addons/cine_sequencer/editor/thumbnails.gd")
 
 var plugin: EditorPlugin
 
@@ -29,6 +30,7 @@ var show_frames := true
 var autokey := false
 var timeline: TimelineView
 var outliner: Outliner
+var thumbs: Thumbnails
 
 var preview := Preview.new()
 var proxy := KeyInspector.new()
@@ -103,6 +105,14 @@ func _ready() -> void:
 	right.add_child(_vscroll)
 	timeline.resized.connect(_update_scroll)
 
+	thumbs = Thumbnails.new()
+	thumbs.preview = preview
+	thumbs.pixel_h = int((Rows.THUMB_H - 6.0) * EditorInterface.get_editor_scale())
+	thumbs.can_render = func() -> bool:
+		return timeline._drag == "" and not cmd.is_open() and not _lock.is_piloting()
+	thumbs.updated.connect(timeline.queue_redraw)
+	add_child(thumbs)
+
 	_menu = PopupMenu.new()
 	_menu.id_pressed.connect(_on_menu_id)
 	add_child(_menu)
@@ -153,6 +163,7 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 		_lock.set_pilot(false)
 	_toolbar.pilot_btn.set_pressed_no_signal(false)
 	preview.close()
+	thumbs.clear()
 	sequence = seq
 	_scene_player = scene_player
 	cmd.sequence = seq
@@ -232,7 +243,9 @@ func _on_scene_changed(_root: Node) -> void:
 		return
 	_scene_player = null
 	preview.close()
+	thumbs.clear()
 	_open_preview()
+	thumbs.invalidate()
 	timeline.queue_redraw()
 
 
@@ -244,6 +257,7 @@ func _on_edited() -> void:
 	sel.prune(sequence)
 	_refresh_view()
 	preview.refresh()
+	thumbs.invalidate()
 
 
 func _on_history_changed() -> void:
@@ -251,10 +265,12 @@ func _on_history_changed() -> void:
 		return
 	_refresh_view()
 	preview.refresh()
+	thumbs.invalidate()
 
 
 func edited_live() -> void:
 	preview.refresh()
+	thumbs.invalidate()
 	# A clip dragged below the last sub track needs its row while the drag goes on.
 	rows.build(sequence)
 	_update_scroll()
@@ -952,6 +968,8 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_add(_menu, "Add section at the playhead", func(): add_section_at(tr, time, lane), tr.locked)
 			if Rows.is_laned(tr):
 				_menu_add(_menu, "Add sub track", func(): cmd.add_lane(tr), tr.locked)
+			if tr is CineCameraCutTrack:
+				_menu_add(_menu, "Refresh thumbnails", func(): thumbs.invalidate(true))
 			if r.kind == "subtrack":
 				_menu_add(_menu, "Delete sub track", func(): cmd.remove_lane(tr, lane),
 						tr.locked or Rows.lane_count(tr) <= 1)
@@ -1000,8 +1018,10 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			var s: CineSection = h.section
 			var tr: CineTrack = rows.rows[h.row].track
 			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, s.row), tr.locked)
-			_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), tr.locked)
+			if not tr is CineCameraCutTrack:
+				_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), tr.locked)
 			if tr is CineCameraCutTrack:
+				_menu_add(_menu, "Refresh thumbnails", func(): thumbs.invalidate(true))
 				# Off by default: with it on, the top corners of the cut set its blend.
 				var blending := Commands.cut_blending(s)
 				_menu_check(_menu, "Blending (drag the top corners)", blending, func():

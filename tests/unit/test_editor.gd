@@ -812,3 +812,32 @@ func test_cut_blending_from_the_corners() -> void:
 	cmd.set_cut_blending(c2, false)
 	ok(not c2.params.has("blend_in"), "switching it off removes the blend")
 	eq(tl.hit(corner).kind, "edge", "corner is an edge again")
+
+
+func test_camera_cut_is_one_row() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var cmd = host.cmd
+	cmd.add_camera(0.0, Transform3D.IDENTITY)
+	cmd.add_camera(2.0, Transform3D.IDENTITY)
+	var cuts := seq.find_master("Camera Cut")
+	host.rows.build(seq)
+	var r: Dictionary = host.rows.rows[0]
+	eq(r.track, cuts, "the Camera Cut row comes first")
+	ok(r.single, "one row")
+	eq(r.depth, 0, "not under the master header")
+	near(r.h, Rows.THUMB_H, 1e-6, "thumbnail height")
+	eq(host.rows.rows[1].kind, "master", "the other master tracks keep their header")
+	ok(host.rows.rows.slice(2).all(func(x): return x.track != cuts), "no other row of the cut track")
+	eq(Rows.lane_count(cuts), 1, "one lane")
+	# A cut fills the row, and dragging it up or down keeps it on the row.
+	var c2: CineSection = cuts.sections[1]
+	var rect: Rect2 = tl._section_rect(0, c2)
+	near(rect.size.y, Rows.THUMB_H - 4.0, 1e-6, "cut as high as the row")
+	cmd.begin("Move sections")
+	cmd.move_sections_live([c2], 0.0, 2)
+	cmd.commit()
+	eq(c2.row, 0, "the cut stays on the row")
+	var c3: CineSection = cmd.add_section(cuts, 5.0, 3)
+	eq(c3.row, 0, "a new cut on the row")

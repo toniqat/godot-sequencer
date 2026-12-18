@@ -9,7 +9,8 @@ extends Control
 ## selection_changed(), open_context_menu(hit, screen_pos), handle_key(event) -> bool,
 ## scroll_changed(), edit_marker(m), section_double_clicked(s), row_clicked(row_index). Optional:
 ## track_base(track) -> the value captured for the track when the preview started (the colours a
-## gradient section does not key).
+## gradient section does not key); thumbs (thumbnails.gd) for the Camera Cut row, without it the
+## cuts are plain bars.
 ## Editor only, no class_name.
 
 const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
@@ -132,6 +133,9 @@ func smooth_zoom_at(factor: float, at_x: float) -> void:
 
 
 func _set_pps(v: float, at_x: float) -> void:
+	var th: Object = _thumbs()
+	if th != null:
+		th.poke()
 	var t := t_of(at_x)
 	pps = clampf(v, PPS_MIN, PPS_MAX)
 	t0 = t - at_x / pps
@@ -171,7 +175,7 @@ func row_keys(ri: int) -> Array:
 		if s == null or (r.kind == "subtrack" and s.row != r.lane):
 			continue
 		var y: float
-		if r.kind == "track":
+		if r.kind == "track" and not r.single:
 			y = top + (s.row + 0.5) * host.rows.LANE_H
 		else:
 			y = top + r.h * 0.5
@@ -226,12 +230,17 @@ func _add_key(out: Array, tr: CineTrack, s: CineSection, lt: float, ch: StringNa
 
 func _section_rect(ri: int, s: CineSection) -> Rect2:
 	# A track row stacks its section rows; a sub track row is one of them.
+	# The Camera Cut row is one row: every cut fills it.
+	var r: Dictionary = host.rows.rows[ri]
 	var top: float = row_top(ri)
-	if host.rows.rows[ri].kind == "track":
+	var h: float = host.rows.LANE_H
+	if r.single:
+		h = r.h
+	elif r.kind == "track":
 		top += s.row * host.rows.LANE_H
 	var x0 := x_of(s.start)
 	var x1 := x_of(s.end)
-	return Rect2(x0, top + 2.0, maxf(x1 - x0, 2.0), host.rows.LANE_H - 4.0)
+	return Rect2(x0, top + 2.0, maxf(x1 - x0, 2.0), h - 4.0)
 
 
 # --- hit testing ------------------------------------------------------------------------------------
@@ -670,6 +679,9 @@ func _draw() -> void:
 	var font := get_theme_default_font()
 	var fs := get_theme_default_font_size()
 	var small := maxi(fs - 3, 9)
+	var th: Object = _thumbs()
+	if th != null:
+		th.begin_draw()
 	# Lanes.
 	for ri in host.rows.rows.size():
 		var r: Dictionary = host.rows.rows[ri]
@@ -814,6 +826,7 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 		var gradient := _draw_gradient(tr, s, rect, tint)
 		if not gradient:
 			draw_rect(rect, Color(col, 0.85))
+		var thumbs: bool = r.single and _draw_thumbs(s, rect)
 		draw_rect(rect, C_SEL if selected else base.lightened(0.1), false, 1.5 if selected else 1.0)
 		# Blend ramps: the part of the bar the blend has not reached yet is shaded.
 		var blend_in := Commands.blend_len(tr, s, -1)
@@ -850,8 +863,49 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 		var label := tr.section_label(s)
 		if label != "" and rect.size.x > 20:
 			var lx := maxf(rect.position.x, 0.0) + 4.0
-			draw_string(font, Vector2(lx, rect.position.y + rect.size.y * 0.5 + fs * 0.35), label,
-					HORIZONTAL_ALIGNMENT_LEFT, maxf(rect.end.x - lx - 4.0, 10.0), fs, Color(C_TEXT, 0.8))
+			var max_w := maxf(rect.end.x - lx - 4.0, 10.0)
+			if thumbs:
+				# Over the pictures: top left, on a dark plate.
+				var tw := minf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, max_w)
+				draw_rect(Rect2(lx - 3.0, rect.position.y + 1.0, tw + 6.0, fs + 4.0), Color(0, 0, 0, 0.6))
+				draw_string(font, Vector2(lx, rect.position.y + 1.0 + fs), label, HORIZONTAL_ALIGNMENT_LEFT,
+						max_w, fs, C_TEXT)
+			else:
+				draw_string(font, Vector2(lx, rect.position.y + rect.size.y * 0.5 + fs * 0.35), label,
+						HORIZONTAL_ALIGNMENT_LEFT, max_w, fs, Color(C_TEXT, 0.8))
+
+
+func _thumbs() -> Object:
+	return host.get("thumbs") if host != null else null
+
+
+## Fills a cut with thumbnails of what its camera sees, side by side from its start (UE Sequencer
+## style), each at the time under its middle. False without a thumbnail renderer.
+func _draw_thumbs(s: CineSection, rect: Rect2) -> bool:
+	var th: Object = _thumbs()
+	if th == null:
+		return false
+	var inner := rect.grow(-1.0)
+	var h := inner.size.y
+	var w := maxf(h * th.aspect(), 4.0)
+	var fps := float(host.sequence.fps)
+	var i := maxi(0, int(floorf(-inner.position.x / w)))
+	var x := inner.position.x + i * w
+	var x_end := minf(inner.end.x, size.x)
+	while x < x_end:
+		var tw := minf(w, inner.end.x - x)
+		var t := clampf(t_of(x + tw * 0.5), s.start, s.end)
+		var frame := int(round(t * fps))
+		var tex: Texture2D = th.texture(s, frame, clampf(frame / fps, s.start, s.end))
+		var dst := Rect2(x, inner.position.y, tw, h)
+		if tex != null:
+			var ts := tex.get_size()
+			draw_texture_rect_region(tex, dst, Rect2(0, 0, ts.x * tw / w, ts.y))
+		else:
+			draw_rect(dst, Color(0, 0, 0, 0.35))
+		draw_line(Vector2(x + tw - 0.5, inner.position.y), Vector2(x + tw - 0.5, inner.end.y), Color(0, 0, 0, 0.5))
+		x += w
+	return true
 
 
 ## Fills a section bar with the colour the track gives over time (a Color property track), over a

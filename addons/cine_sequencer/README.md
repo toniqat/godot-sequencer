@@ -56,12 +56,13 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon |
 | `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, mute / solo / lock, "+" add track / sub track, drag to reorder, rename |
 | `timeline_view.gd` | Ruler (negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased Ctrl + wheel zoom / pan |
-| `rows.gd` | Row layout shared by the outliner and the timeline: track, channel group, channel and sub track rows |
+| `rows.gd` | Row layout shared by the outliner and the timeline: track, channel group, channel and sub track rows. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
 | `selection.gd` | Selected keys, sections, markers, the focused track / binding, key clipboard |
 | `commands.gd` | Every edit, with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
 | `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
+| `thumbnails.gd` | Camera Cut thumbnails: renders what a cut's camera sees at a frame (scene at that time) in an offscreen `SubViewport` sharing the edited scene's world, one per editor frame once edits settle, and caches them |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
 | `float_window.gd` | Godot 4.5: the separate window the panel floats in. Editor style background, passes unused key presses to the main editor window so editor shortcuts keep working |
 | `viewport_lock.gd` | Viewport Pilot (cameras only, relative follow of the editor view) and the four Lock candidates (A to D). Only the adopted one will stay (stage 5) |
@@ -150,6 +151,13 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   shows a header row with sub tracks under it. "+" on the header (or "Add sub track") adds one.
   Each clip is a bar: drag it to move it or to another sub track, drag its top left / top right
   corner for the blend in / out. Where clips overlap the top sub track wins.
+- **Camera Cut row**: the Camera Cut track is a single row at the top of the outliner (not under
+  "Master", no sub rows: dragging a cut up or down keeps it on the row). Each cut shows thumbnails
+  of what its camera sees, side by side from its start, each at the frame under its middle (UE
+  style). They are rendered with the scene at that time: the preview moves to each thumbnail's
+  time for one frame, so the 3D view flickers while they render. They render again 0.4 s after an
+  edit, an undo or a zoom (only those in view, not while playing, dragging or piloting); right
+  click a cut or the track > "Refresh thumbnails" after changing the scene some other way.
 - **Camera cut blending**: right click a cut > "Blending". With it on, the top corners of the cut
   set its blend: the left one blends in from the cut before it (from the game camera on the
   first cut), the right one of the last cut blends out to the game camera. Off (the default),

@@ -85,6 +85,11 @@ func _sorted() -> Array:
 	return out
 
 
+## What a camera binding sees now (the editor's cut thumbnails), null when it is not a camera.
+func camera_state(cam_id: StringName, ctx: CineContext) -> CineCameraState:
+	return _camera_state(cam_id, ctx)
+
+
 func _camera_state(cam_id: StringName, ctx: CineContext) -> CineCameraState:
 	var node := ctx.target(cam_id)
 	if node == null:

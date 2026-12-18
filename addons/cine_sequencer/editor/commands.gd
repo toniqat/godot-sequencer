@@ -430,6 +430,8 @@ func track_of_section(s: CineSection) -> CineTrack:
 ## A new section from t: until the next section on the same row or 2 s, within the sequence.
 ## opts: section properties (ease_in...) and, for any other name, section params.
 func add_section(tr: CineTrack, t: float, row := 0, length := 2.0, opts := {}) -> CineSection:
+	if tr is CineCameraCutTrack:
+		row = 0   # one row (rows.gd is_single)
 	var end := minf(t + length, sequence.length)
 	for s in tr.sections:
 		if s != null and s.row == row and s.start > t + 1e-6:
@@ -475,7 +477,9 @@ func move_sections_live(secs: Array, dt: float, drow := 0) -> void:
 	for s in secs:
 		s.start += dt
 		s.end += dt
-		s.row = maxi(0, s.row + drow)
+		var tr := track_of_section(s)
+		# The Camera Cut track is one row: its cuts stay on it.
+		s.row = 0 if tr is CineCameraCutTrack else maxi(0, s.row + drow)
 	live()
 
 

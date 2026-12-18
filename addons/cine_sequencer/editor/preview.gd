@@ -254,6 +254,10 @@ func resume() -> void:
 	reapply()
 
 
+func is_suspended() -> bool:
+	return _suspended
+
+
 # --- scene ownership -------------------------------------------------------------------------------
 # The Scene dock lists a node, and the 3D view picks it, only when the edited scene root owns it.
 # So the temporary player, the spawnables and the stand-ins are owned by the root while the preview

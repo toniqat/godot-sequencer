@@ -13,12 +13,15 @@ extends RefCounted
 ## lanes: section rows drawn in a track row (CineSection.row + 1), each LANE_H high; 0 for the
 ## header of a laned track (its sections are in the subtrack rows). lane: the section row of a
 ## subtrack row. group / channels: name and channel names of a group row. label: row text of a
-## group or channel row.
+## group or channel row. single: the Camera Cut track, one row of THUMB_H at the very top (outside
+## the master header) with no sub rows: every cut on it, drawn as camera thumbnails.
 
 const BINDING_H := 24.0
 const LANE_H := 22.0
 const CHANNEL_H := 18.0
 const HEADER_H := 20.0
+## Height of the Camera Cut row (its thumbnails).
+const THUMB_H := 64.0
 
 var rows: Array = []
 var height := 0.0
@@ -33,12 +36,19 @@ func build(seq: CineSequence) -> void:
 	height = 0.0
 	if seq == null:
 		return
-	if not seq.master_tracks.is_empty():
+	var others: Array = []
+	for t in seq.master_tracks:
+		if t == null:
+			continue
+		if is_single(t):
+			_add({"kind": "track", "track": t, "depth": 0, "h": THUMB_H, "lanes": 1, "single": true})
+		else:
+			others.append(t)
+	if not others.is_empty():
 		_add({"kind": "master", "depth": 0, "h": HEADER_H, "lanes": 0})
 		if not collapsed.has(&"__master"):
-			for t in seq.master_tracks:
-				if t != null:
-					_add_track(null, t, 1)
+			for t in others:
+				_add_track(null, t, 1)
 	for b in seq.bindings:
 		_add_binding(b, 0)
 
@@ -100,12 +110,18 @@ func _add(r: Dictionary) -> void:
 
 
 const ROW_DEFAULTS := {"binding": null, "track": null, "channel": &"", "laned": false, "lane": -1,
-		"group": "", "label": ""}
+		"group": "", "label": "", "single": false}
 
 
 ## Key of a channel group in `expanded`.
 static func group_key(t: CineTrack, group: String) -> String:
 	return "%d/%s" % [t.get_instance_id(), group]
+
+
+## True for the Camera Cut track: one row (no sub rows, no section rows, no channels), its cuts
+## drawn as thumbnails of what the camera sees.
+static func is_single(t: CineTrack) -> bool:
+	return t is CineCameraCutTrack
 
 
 ## True for a track type registered with `lanes`: clips on sub tracks.
@@ -117,6 +133,8 @@ static func is_laned(t: CineTrack) -> bool:
 ## added (track.settings.lanes).
 static func lane_count(t: CineTrack) -> int:
 	var lanes := 1
+	if is_single(t):
+		return lanes
 	if is_laned(t):
 		lanes = maxi(lanes, int(t.settings.get("lanes", 1)))
 	for s in t.sections:
