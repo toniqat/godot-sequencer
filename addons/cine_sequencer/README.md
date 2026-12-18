@@ -25,7 +25,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 |---|---|---|
 | `cine_sequence.gd` | `CineSequence` | The asset: length, fps, bindings, master tracks, markers, `format_version`, editor `pins` (outliner rows pinned to the top) |
 | `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene or built-in class), adapter, stand-in, enabled / locked for every track below it |
-| `cine_track.gd` | `CineTrack` | Track base: sections, enabled / locked (the former `muted` loads as `enabled = not muted`), completion (keep / restore), mixer helper `mix()` |
+| `cine_track.gd` | `CineTrack` | Track base: sections, enabled / locked, `removed_channels` (editor: channels the user removed) (the former `muted` loads as `enabled = not muted`), completion (keep / restore), mixer helper `mix()` |
 | `cine_track_handler.gd` | `CineTrackHandler` | Behaviour of a project track type (extension API) |
 | `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params |
 | `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted) |
@@ -62,13 +62,14 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways) |
-| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only), status messages (cleared after a few seconds), breadcrumb "scene > sequence *" at the right end (a click lists the recent sequences, `push_recent`). Flat icon buttons (editor theme icons, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height) |
-| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows; a Transform track has them on its channel rows, one channel each), pinned block at the top, "+" add track / sub track, drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
+| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons (editor theme icons centred, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height) |
+| `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, left block pin / lock / enable toggles, right block previous key / key / next key (camera lock on camera rows; a Transform track has them on its channel rows, one channel each), pinned block at the top, "+" add track / sub track, "+" add / remove channels (a track with channels, a group row), drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label): Property track names and the "Inspector property" menu |
-| `timeline_view.gd` | Ruler (negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased Ctrl + wheel zoom / pan |
-| `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); key times of a track or of one channel. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
+| `timeline_view.gd` | Ruler (labels at the bottom, playhead frame badge on top, negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased wheel zoom / pan, the view following the playhead (`follow_time`) |
+| `row_menu.gd` | The outliner's row menu: a PopupPanel of flat buttons (shortcuts right aligned, small and grey), submenus that open a PopupMenu beside them, and a centred row of icon toggles (Pin / Lock / Enable) that keeps the menu open |
+| `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); channels removed by the user left out, `channel_menu` (what the channels "+" lists); key times of a track or of one channel. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
 | `selection.gd` | Selected keys, sections, markers, the focused row (a binding, a track or one of its sub rows: `sub`, `row_selected`), key clipboard |
-| `commands.gd` | Every edit, with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
+| `commands.gd` | Every edit (`set_channels_removed`: remove channels with their keys, add them back), with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
 | `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
@@ -136,18 +137,26 @@ back before every save and before running the game, and re-applied after. Spawne
 stand-ins appear in the Scene dock under `_CinePreview` while the preview runs (select them there,
 in the 3D view or from an outliner row); they are not saved with the scene either.
 
-- **Toolbar**: icon buttons (hover for the name). At the right end the breadcrumb shows the edited
-  scene and the open sequence (`demo > intro *`, `*` = unsaved); a click lists the sequences opened
-  recently in this project (kept in the editor's project metadata, not in the project files) and
-  opens the one picked, with the scene it was last edited in.
-- **Outliner** (left): the search box next to "+ Add" filters the rows by name (the rows above a
+- **Toolbar**: icon buttons (hover for the name), the icon centred in each square. At the right
+  end the breadcrumb is two buttons, the edited scene and the open sequence (`demo > intro *`,
+  `*` = unsaved). The scene button lists the scenes open in the editor and those of the recent
+  sequences, then "Browse...": with a sequence open, picking one asks "Change" (the sequence is
+  previewed in that scene from now on: its `preview_scene`, an undo step) or "Open only". The
+  sequence button lists the sequences opened recently in this project (kept in the editor's
+  project metadata, not in the project files), then "Browse...": when the scene saved with the
+  one picked (its `preview_scene`, else the scene it was last edited in) is not the edited one, it
+  asks "Open scene" or "Keep scene".
+- **Outliner** (left): the top bar is like the Scene dock's: a flat "+" (Add) button, then the
+  filter box, which filters the rows by name (the rows above a
   match stay, opened while the filter is on; a matching binding keeps its tracks; the selection
-  stays when the filter is cleared, Escape clears it). "+ Add" makes bindings from the nodes selected in the Scene dock, spawnables
+  stays when the filter is cleared, Escape clears it). "+" (Add) makes bindings from the nodes selected in the Scene dock, spawnables
   from a scene file, empty bindings (bound at runtime, previewed with a stand-in), a camera at the
   editor view (with its cut), master tracks and markers. "+" on a binding row adds a track: the menu
-  lists the registered track types (project tracks included, filtered by their `binding_filter`),
-  then "Inspector property" (the node's animatable properties as the inspector lists them: class >
-  group > property, each adds a Property track) and "Child node" (the node's children in the
+  lists the registered track types (project tracks included, filtered by their `binding_filter`;
+  Property is not among them), then "Inspector property" (the node's animatable properties as the
+  inspector lists them: class > group > property, each adds a Property track; its last entry
+  "Type a path..." opens a dialog of the raw property names that also takes a typed path such as
+  `position:x`) and "Child node" (the node's children in the
   scene, each adds a child binding). The same menu is under right click > "Add track".
   Every binding and track row has two button blocks, set apart by vertical lines. Left: Pin (a
   push pin, pushed in when on), Lock (a padlock, closed when on) and Enable (a check mark, a ban
@@ -160,7 +169,11 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   Cut row a camera button instead: the 3D view looks through that camera (the Camera Cut row: the
   cut result), one at a time, click again to stop. Home / End expand / collapse the selected row
   and everything under it, Ctrl+Home / Ctrl+End every row (also in the row menu). A tall row (Camera Cut, a track with several
-  section rows) centers its name. Double click (or Rename in the row menu) edits the name in place: Enter or a click elsewhere applies, Escape cancels. Drag reorders, the arrow shows a track's channels. Right click for more (inspect the binding / track, delete...).
+  section rows) centers its name. Double click (or Rename in the row menu) edits the name in place: Enter or a click elsewhere applies, Escape cancels. Drag reorders, the arrow shows a track's channels.
+  Right click opens the row menu (`row_menu.gd`): shortcuts right aligned in a small grey font,
+  Pin / Lock / Enable as one row of three icons in their own section (a click toggles them and the
+  menu stays open), add track / section / sub track, show or remove channels, rename, move,
+  delete, expand / collapse.
 - **Names and icons**: a binding row shows the name of the node it resolved to, with the icon of
   the node's class. The preview's temporary nodes (a spawnable, the stand-in of a runtime binding)
   are named after the binding in the editor (the runtime names them `<id>` / `<id>_preview`), so
@@ -178,10 +191,14 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   row), drag an end to trim (content stays in place), drag a top corner left / right for ease in /
   out (the blend of the section: the handles show on selected sections and on clips).
   Markers: double click the marker strip to add, drag to move, right click for the kind (label,
-  gate, loop gate). Esc or right click cancels a drag. Ctrl + wheel zooms (eased over a few frames,
-  around the playhead when it is in view), Shift + wheel or the middle button pans, the wheel
-  scrolls rows. Right click the ruler for the playback range. The ruler labels times before 0 as
-  negative seconds / frames, and zero is always "0".
+  gate, loop gate). Esc or right click cancels a drag. The wheel zooms (eased over a few frames,
+  around the playhead when it is in view), Shift + wheel or the middle button pans; rows scroll
+  with the wheel over the outliner, the scroll bar or the middle button. Right click the ruler for
+  the playback range. The ruler shows a short tick and a small label at the bottom for each
+  labelled time (no minor ticks), and on top the playhead's badge with the current frame (seconds
+  when the toolbar shows seconds). Times before 0 are negative seconds / frames, zero is always
+  "0". When the playhead leaves the view (Stop, a jump, playback past the edge) the view follows:
+  playback pages forward, a jump centres it.
 - **Channel rows**: the arrow of a track shows its channels. Transform shows Position, Rotation
   and Scale, each with X, Y, Z (the stored channel names stay `loc.x`...); a key on a group row
   stands for its three channels. A Color property shows r, g, b, a, and its bar is drawn as the
@@ -189,6 +206,12 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   component of a colour (`color:a`) becomes a Color track on the whole property when the
   sequence is opened (the sequence is then marked changed): the components without keys keep
   the node's own value, so it plays the same.
+  "+" adds or removes channels: on a track with channels (Transform: Position / Rotation /
+  Scale, a Vector3 property: x / y / z) and on a group row (Position: X / Y / Z), at the far
+  right of the row (beside the key buttons where those take the right block). Checked entries
+  are there; unchecking one removes its rows and deletes its keys (one undo step), checking it
+  adds it back without keys. Removed channels are not keyed (`CineTrack.removed_channels`). The
+  row menu of a channel / group row has "Remove ..." too.
 - **Clips and sub tracks**: a track type registered with `lanes` (the demo's Animation track)
   shows a header row with sub tracks under it. "+" on the header (or "Add sub track") adds one.
   Each clip is a bar: drag it to move it or to another sub track, drag its top left / top right
@@ -199,7 +222,7 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   style). They are rendered with the scene at that time: the preview moves to each thumbnail's
   time for one frame, so the 3D view flickers while they render. They render again 0.4 s after an
   edit, an undo or a zoom (only those in view, not while playing, dragging or piloting); right
-  click a cut or the track > "Refresh thumbnails" after changing the scene some other way.
+  click a cut > "Refresh thumbnails" after changing the scene some other way.
 - **Camera cut blending**: right click a cut > "Blending". With it on, the top corners of the cut
   set its blend: the left one blends in from the cut before it (from the game camera on the
   first cut), the right one of the last cut blends out to the game camera. Off (the default),
@@ -411,7 +434,7 @@ restore on close. What needs eyes and a mouse, on `res://demo/world/demo_world.t
 `res://demo/sequences/duet.tres` (work on a copy, or `git checkout` it afterwards):
 
 1. The outliner rows line up with the timeline lanes while scrolling; the playhead, markers and
-   key diamonds draw where expected; zoom (Ctrl + wheel) and pan feel right.
+   key diamonds draw where expected; zoom (wheel) and pan feel right.
 2. Drag keys, box select, Alt + drag copy, drag a selected section, trim its ends, set its ease
    from the top corners, drag a marker. Each is one Ctrl+Z step, and Ctrl+Z works with the panel
    focused.

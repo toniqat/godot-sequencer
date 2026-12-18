@@ -505,12 +505,15 @@ static func lane_count(t: CineTrack) -> int:
 
 ## Channels of a track in row order: [{name: StringName, label: String, group: String}]. The
 ## declared ones (with their group and label), then any other found in its sections.
+## Channels in the track's removed_channels are left out.
 static func channel_entries(t: CineTrack) -> Array:
 	var out: Array = []
 	var seen := {}
 	for c in t.channels():
 		var n := StringName(c.name)
 		seen[n] = true
+		if t.removed_channels.has(String(n)):
+			continue
 		out.append({"name": n, "label": str(c.get("label", n)), "group": str(c.get("group", ""))})
 	for s in t.sections:
 		if s == null:
@@ -521,6 +524,42 @@ static func channel_entries(t: CineTrack) -> Array:
 				seen[sn] = true
 				out.append({"name": sn, "label": String(sn), "group": ""})
 	return out
+
+
+## What the "+" (channels) menu of a track row (group == "") or of a group row lists:
+## [{label, names (channel names), present}]. A track with groups lists its groups, other tracks
+## their channels; a group lists its channels. present: every name of it has a row.
+static func channel_menu(t: CineTrack, group := "") -> Array:
+	var out: Array = []
+	var shown := {}
+	for e in channel_entries(t):
+		shown[e.name] = true
+	var decl: Array = []
+	for c in t.channels():
+		decl.append({"name": StringName(c.name), "label": str(c.get("label", c.name)), "group": str(c.get("group", ""))})
+	for e in channel_entries(t):
+		if not decl.any(func(d): return d.name == e.name):
+			decl.append(e)
+	var groups := {}
+	for d in decl:
+		if group != "":
+			if d.group == group:
+				out.append({"label": d.label, "names": [d.name], "present": shown.has(d.name)})
+		elif d.group != "":
+			if not groups.has(d.group):
+				groups[d.group] = {"label": d.group, "names": [], "present": true}
+				out.append(groups[d.group])
+			groups[d.group].names.append(d.name)
+			groups[d.group].present = groups[d.group].present and shown.has(d.name)
+		else:
+			out.append({"label": d.label, "names": [d.name], "present": shown.has(d.name)})
+	return out
+
+
+## True when the "+" (channels) menu of the track row has something to choose from: two entries or
+## more (a one value track keeps its channel).
+static func has_channel_menu(t: CineTrack) -> bool:
+	return not is_laned(t) and not is_single(t) and channel_menu(t).size() >= 2
 
 
 ## Channel names of a track: the declared ones, then any other found in its sections.

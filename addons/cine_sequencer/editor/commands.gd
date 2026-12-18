@@ -768,6 +768,33 @@ func section_for_key(tr: CineTrack, t: float) -> CineSection:
 	return best
 
 
+# --- channels ---------------------------------------------------------------------------------------
+
+## Removes channels from a track (removed: true; their keys in every section are deleted) or adds
+## them back (no keys). One undo step.
+func set_channels_removed(tr: CineTrack, names: Array, removed: bool) -> void:
+	if frozen(tr) or names.is_empty():
+		return
+	begin("Remove channel" if removed else "Add channel")
+	touch(tr)
+	var list := tr.removed_channels.duplicate()
+	for n in names:
+		var sn := String(n)
+		if removed:
+			if not list.has(sn):
+				list.append(sn)
+			for s in tr.sections:
+				if s != null and s.channels.has(StringName(n)):
+					touch(s)
+					s.channels.erase(StringName(n))
+		else:
+			var i := list.find(sn)
+			if i >= 0:
+				list.remove_at(i)
+	tr.removed_channels = list
+	commit()
+
+
 # --- keys ------------------------------------------------------------------------------------------
 
 ## Sets channel values at sequence time t on a track (creating the section and channels as
@@ -791,6 +818,8 @@ func _key_values_in(tr: CineTrack, t: float, values: Dictionary, interp := -1) -
 		decl[StringName(c.name)] = c
 	for n in values:
 		var name := StringName(n)
+		if tr.removed_channels.has(String(name)):
+			continue   # removed by the user: not keyed
 		var info: Dictionary = decl.get(name, {})
 		var c: CineChannel = s.channels.get(name)
 		if c == null:
@@ -883,12 +912,13 @@ func key_transform(binding: CineBinding, xf: Transform3D, t: float, parts := ["l
 	touch(tr)
 	var s := section_for_key(tr, t)
 	touch(s)
-	_key_transform_in(s, s.local_time(t), xf, parts, -1)
+	_key_transform_in(s, s.local_time(t), xf, parts, -1, tr.removed_channels)
 	commit()
 	return tr
 
 
-func _key_transform_in(s: CineSection, lt: float, xf: Transform3D, parts: Array, interp: int) -> void:
+func _key_transform_in(s: CineSection, lt: float, xf: Transform3D, parts: Array, interp: int,
+		removed := PackedStringArray()) -> void:
 	var vals := {}
 	if parts.has("loc"):
 		vals[&"loc.x"] = xf.origin.x
@@ -910,6 +940,8 @@ func _key_transform_in(s: CineSection, lt: float, xf: Transform3D, parts: Array,
 		vals[&"scale.y"] = sc.y
 		vals[&"scale.z"] = sc.z
 	for n in vals:
+		if removed.has(String(n)):
+			continue   # removed by the user: not keyed
 		var c: CineChannel = s.channels.get(n)
 		if c == null:
 			c = CineChannel.make(CineChannel.ValueType.FLOAT, 1.0 if String(n).begins_with("scale") else 0.0)

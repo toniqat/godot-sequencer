@@ -576,10 +576,12 @@ func test_outliner_rows() -> void:
 	var tt := seq.bindings[0].find_track("Transform")
 	var ri: int = host.rows.index_of_track(tt)
 	var btns: Array = ol.row_buttons(ri)
-	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable"], "Transform: toggles, its keys are on the channel rows")
+	eq(btns.map(func(b): return b.name), ["pin", "lock", "enable", "channels"], "Transform: toggles and channels +, its keys are on the channel rows")
+	ok(btns[3].rect.end.x > ol.size.x - Outliner.RIGHT_W * 0.5, "channels + at the far right")
 	ok(btns[0].rect.end.x <= Outliner.LEFT_W, "toggles in the left block")
 	var pbtns: Array = ol.row_buttons(host.rows.index_of_track(seq.bindings[0].find_track("Property")))
-	eq(pbtns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next"], "left toggles, right keys")
+	eq(pbtns.map(func(b): return b.name), ["pin", "lock", "enable", "prev", "key", "next", "channels"], "left toggles, right keys, channels + beside them")
+	ok(pbtns[6].rect.end.x <= ol.size.x - Outliner.RIGHT_W, "channels + left of the right block")
 	ok(pbtns[3].rect.position.x >= ol.size.x - Outliner.RIGHT_W, "keys in the right block")
 	var pri: int = host.rows.index_of_track(seq.bindings[0].find_track("Property"))
 	var en: Dictionary = btns.filter(func(b): return b.name == "enable")[0]
@@ -618,7 +620,7 @@ func test_outliner_rows() -> void:
 	eq(host.rows.rows[ri + 2].kind, "channel", "channel rows under the group")
 	eq(Outliner.row_label(host.rows.rows[ri + 2]), "X", "channel label")
 	eq(ol.row_buttons(ri + 2).map(func(b): return b.name), ["prev", "key", "next"], "a channel row has the keys")
-	eq(ol.row_buttons(ri + 1).size(), 0, "a group row has none")
+	eq(ol.row_buttons(ri + 1).map(func(b): return b.name), ["channels"], "a group row has the channels +")
 	_mouse(ol, garrow.get_center(), true)
 	_mouse(ol, garrow.get_center(), false)
 	eq(host.rows.rows[ri + 2].kind, "group", "group collapsed again")
@@ -636,6 +638,38 @@ func test_outliner_rows() -> void:
 
 
 # --- pin, lock, enable, expand / collapse ------------------------------------------------------------
+
+func test_channels_add_remove() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var tt: CineTrack = seq.bindings[0].find_track("Transform")
+	var groups: Array = Rows.channel_menu(tt)
+	eq(groups.map(func(e): return e.label), ["Position", "Rotation", "Scale"], "Transform lists its groups")
+	ok(groups.all(func(e): return e.present), "all present")
+	eq(Rows.channel_menu(tt, "Position").map(func(e): return e.label), ["X", "Y", "Z"], "a group lists its channels")
+	ok(tt.sections[0].channels.has(&"loc.x"), "keys on loc.x")
+	# Remove Position: its rows and keys go.
+	cmd.set_channels_removed(tt, [&"loc.x", &"loc.y", &"loc.z"], true)
+	ok(not tt.sections[0].channels.has(&"loc.x"), "keys of the removed channels deleted")
+	ok(not Rows.channel_names(tt).has(&"loc.x"), "no row for a removed channel")
+	ok(not Rows.channel_menu(tt)[0].present, "Position unchecked")
+	# A removed channel is not keyed.
+	cmd.key_transform(seq.bindings[0], Transform3D(Basis(), Vector3(1, 2, 3)), 1.0)
+	ok(not tt.sections[0].channels.has(&"loc.x"), "not keyed while removed")
+	ok(tt.sections[0].channels.has(&"rot.x"), "the other channels are keyed")
+	ur.undo()
+	ur.undo()
+	ok(tt.sections[0].channels.has(&"loc.x"), "undo brings the keys back")
+	eq(tt.removed_channels.size(), 0, "undo: nothing removed")
+	# Remove one axis, then add it back (no keys).
+	cmd.set_channels_removed(tt, [&"loc.y"], true)
+	eq(Rows.channel_menu(tt, "Position").map(func(e): return e.present), [true, false, true], "Y removed")
+	cmd.set_channels_removed(tt, [&"loc.y"], false)
+	ok(Rows.channel_names(tt).has(&"loc.y"), "Y back")
+	ok(not tt.sections[0].channels.has(&"loc.y"), "added back without keys")
+	# A one value track has no channels menu; a Vector3 property has one.
+	ok(Rows.has_channel_menu(seq.bindings[0].find_track("Property")), "Vector3 property: channels +")
+
 
 func test_former_mute_and_solo() -> void:
 	var tr := CineTrack.new()

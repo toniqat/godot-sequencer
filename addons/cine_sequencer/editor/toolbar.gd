@@ -8,8 +8,10 @@ extends HBoxContainer
 ## (outside the editor) a button shows its text instead. Icon buttons are square and centred with a
 ## margin above and below (the bar keeps its height, set by its tallest control; the time field is
 ## made lower to fit the same margin).
-## Right end: the breadcrumb "<scene icon> scene > <sequence icon> sequence *" (* = unsaved); a
-## click lists the sequences recently opened in this project (panel.show_recent()).
+## Right end: the breadcrumb, two buttons "<scene icon> scene" > "<sequence icon> sequence *"
+## (* = unsaved). The scene button lists recent scenes and Browse (panel.show_scene_menu(): picking
+## one asks whether the open sequence moves to it), the sequence button the recent sequences and
+## Browse (panel.show_recent(): picking one asks whether to open the scene saved with it).
 ## Editor only, no class_name.
 
 const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.gd")
@@ -39,8 +41,10 @@ var lock_opt: OptionButton
 ## Godot 4.5 only: move the panel to its own window and back. Hidden on 4.6+ (the dock floats).
 var float_btn: Button
 var status: Label
-## Breadcrumb: a flat button with the scene and sequence names and icons in it.
-var crumb: Button
+## Breadcrumb: two flat buttons (scene, sequence), each with an icon and a name in it.
+var scene_btn: Button
+var seq_btn: Button
+var crumb_arrow: Label
 var crumb_scene: Label
 var crumb_scene_icon: TextureRect
 var crumb_seq: Label
@@ -110,27 +114,37 @@ func build() -> void:
 
 
 func _build_crumb() -> void:
-	crumb = Button.new()
-	_tag(crumb, "", "")
-	crumb.remove_meta(META_ICON)
-	crumb.tooltip_text = "Scene > sequence (* = unsaved). Click: sequences opened recently in this project"
-	crumb.pressed.connect(func(): panel.show_recent(crumb))
-	add_child(crumb)
+	scene_btn = _crumb_button("Scene. Click: recent scenes, or browse; the open sequence can move to the scene picked")
+	scene_btn.pressed.connect(func(): panel.show_scene_menu(scene_btn))
+	crumb_scene_icon = _crumb_icon(scene_btn.get_child(0))
+	crumb_scene = _crumb_label(scene_btn.get_child(0))
+	crumb_arrow = Label.new()
+	crumb_arrow.text = ">"
+	crumb_arrow.modulate = Color(1, 1, 1, 0.5)
+	crumb_arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	add_child(crumb_arrow)
+	seq_btn = _crumb_button("Sequence (* = unsaved). Click: recent sequences, or browse")
+	seq_btn.pressed.connect(func(): panel.show_recent(seq_btn))
+	crumb_seq_icon = _crumb_icon(seq_btn.get_child(0))
+	crumb_seq = _crumb_label(seq_btn.get_child(0))
+	set_crumb("", null, "No sequence", null, false)
+
+
+## A flat breadcrumb button; its icon and name go in the box that is its first child.
+func _crumb_button(tip: String) -> Button:
+	var b := Button.new()
+	_tag(b, "", "")
+	b.remove_meta(META_ICON)
+	b.tooltip_text = tip
+	add_child(b)
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	box.offset_left = 6
 	box.offset_right = -6
-	crumb.add_child(box)
-	crumb_scene_icon = _crumb_icon(box)
-	crumb_scene = _crumb_label(box)
-	var arrow := _crumb_label(box)
-	arrow.text = ">"
-	arrow.modulate = Color(1, 1, 1, 0.5)
-	crumb_seq_icon = _crumb_icon(box)
-	crumb_seq = _crumb_label(box)
-	set_crumb("", null, "No sequence", null, false)
+	b.add_child(box)
+	return b
 
 
 func _crumb_icon(box: Control) -> TextureRect:
@@ -154,14 +168,12 @@ func _crumb_label(box: Control) -> Label:
 
 
 ## Shows "<scene icon> scene > <sequence icon> sequence" (dirty: a "*" after the sequence). An
-## empty scene name hides the scene part.
+## empty scene name shows "No scene".
 func set_crumb(scene_name: String, scene_icon: Texture2D, seq_name: String, seq_icon: Texture2D, dirty: bool) -> void:
 	var has_scene := scene_name != ""
-	crumb_scene.text = scene_name
 	crumb_scene_icon.texture = scene_icon
-	crumb_scene.visible = has_scene
+	crumb_scene.text = scene_name if has_scene else "No scene"
 	crumb_scene_icon.visible = has_scene and scene_icon != null
-	crumb_scene.get_parent().get_child(2).visible = has_scene
 	crumb_seq.text = seq_name + (" *" if dirty else "")
 	crumb_seq_icon.texture = seq_icon
 	crumb_seq_icon.visible = seq_icon != null
@@ -169,8 +181,9 @@ func set_crumb(scene_name: String, scene_icon: Texture2D, seq_name: String, seq_
 
 
 func _fit_crumb() -> void:
-	var box: Control = crumb_scene.get_parent()
-	crumb.custom_minimum_size.x = box.get_combined_minimum_size().x + 12.0
+	for b in [scene_btn, seq_btn]:
+		var box: Control = b.get_child(0)
+		b.custom_minimum_size.x = box.get_combined_minimum_size().x + 12.0
 
 
 ## Recent sequences with path put first: [{path, scene}] -> the new list (no duplicate, at most
@@ -200,10 +213,10 @@ func _fit_height() -> void:
 		return
 	var squares: Array = []
 	for c in get_children():
-		if c is Button and (c.has_meta(META_ICON) or c == crumb):
+		if c is Button and (c.has_meta(META_ICON) or _is_crumb(c)):
 			squares.append(c)
 	for c in squares:
-		c.custom_minimum_size = Vector2(0, 0) if c != crumb else Vector2(crumb.custom_minimum_size.x, 0)
+		c.custom_minimum_size = Vector2(0, 0) if not _is_crumb(c) else Vector2(c.custom_minimum_size.x, 0)
 	var fields: Array = [time_edit, lock_opt]
 	for c in fields:
 		for st in FIELD_STYLES:
@@ -218,12 +231,12 @@ func _fit_height() -> void:
 	if side < 12.0:
 		return
 	for c in squares:
-		if c != crumb:
+		if not _is_crumb(c):
 			side = maxf(side, c.get_combined_minimum_size().x)   # square: as high as the widest
 	custom_minimum_size.y = h
 	for c in squares:
 		c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		c.custom_minimum_size = Vector2(side, side) if c != crumb else Vector2(crumb.custom_minimum_size.x, side)
+		c.custom_minimum_size = Vector2(side, side) if not _is_crumb(c) else Vector2(c.custom_minimum_size.x, side)
 	# The time field and the Lock menu: their style boxes made lower so they fit the square height.
 	for c in fields:
 		var extra: float = c.get_combined_minimum_size().y - side
@@ -238,6 +251,10 @@ func _fit_height() -> void:
 				c.add_theme_stylebox_override(st, lower)
 		c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		c.custom_minimum_size.y = side
+
+
+func _is_crumb(c: Control) -> bool:
+	return c == scene_btn or c == seq_btn
 
 
 func _notification(what: int) -> void:
@@ -264,6 +281,9 @@ func _apply_icon(b: Button) -> void:
 	if has_theme_icon(n, ICON_TYPE):
 		b.icon = get_theme_icon(n, ICON_TYPE)
 		b.text = ""
+		# Centred in the square (the default puts it at the left edge).
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
 	else:
 		b.icon = null
 		b.text = b.get_meta(META_TEXT)

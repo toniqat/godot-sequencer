@@ -18,9 +18,12 @@ const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
 const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 
-const RULER_H := 22.0
+## The ruler: the playhead's frame badge on top, the time labels at the bottom.
+const RULER_H := 30.0
 const MARKER_H := 16.0
 const HEAD_H := RULER_H + MARKER_H
+## Height of the playhead badge at the top of the ruler.
+const BADGE_H := 15.0
 const KEY_R := 5.0
 const EDGE_PX := 5.0
 const EASE_PX := 6.0
@@ -30,7 +33,7 @@ const GRADIENT_STEP := 3.0
 const CHECKER := 6.0
 const PPS_MIN := 2.0
 const PPS_MAX := 5000.0
-## Zoom per wheel tick (Ctrl + wheel) and how fast the view eases toward the target (1 / s).
+## Zoom per wheel tick (the wheel) and how fast the view eases toward the target (1 / s).
 const ZOOM_STEP := 1.12
 const ZOOM_SPEED := 18.0
 
@@ -168,6 +171,26 @@ func _process(delta: float) -> void:
 		v = _zoom_target
 		_zoom_target = -1.0
 	_set_pps(v, _zoom_x)
+
+
+## Brings the playhead back into view when it left it (a jump, Stop, playback running past the
+## edge): playback pages forward (the playhead near the left edge), a jump centres it. Not while
+## the ruler is being dragged.
+func follow_time(t: float, playing: bool) -> void:
+	if _drag == "scrub" or size.x < 40.0:
+		return
+	var x := x_of(t)
+	if x >= 0.0 and x <= size.x:
+		return
+	_zoom_target = -1.0
+	if playing:
+		t0 = t - 20.0 / pps   # page forward, or back to the start of a loop
+	else:
+		t0 = t - size.x * 0.5 / pps
+	var th: Object = _thumbs()
+	if th != null:
+		th.poke()
+	queue_redraw()
 
 
 func set_scroll_y(v: float) -> void:
@@ -412,17 +435,15 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			if not e.pressed:
 				return
 			var dir := 1.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
-			if e.ctrl_pressed:
-				var hx := x_of(host.time)
-				# e.factor is the wheel amount (fractional on touchpads, 1 on a mouse).
-				var amount := e.factor if e.factor > 0.0 else 1.0
-				smooth_zoom_at(pow(ZOOM_STEP, dir * amount), hx if hx >= 0.0 and hx <= size.x else e.position.x)
-			elif e.shift_pressed:
+			if e.shift_pressed:
 				t0 -= dir * 60.0 / pps
 				queue_redraw()
 			else:
-				set_scroll_y(scroll_y - dir * 40.0)
-				host.scroll_changed()
+				# The wheel zooms (rows scroll with the outliner's wheel, the scroll bar or the middle
+				# button). e.factor is the wheel amount (fractional on touchpads, 1 on a mouse).
+				var hx := x_of(host.time)
+				var amount := e.factor if e.factor > 0.0 else 1.0
+				smooth_zoom_at(pow(ZOOM_STEP, dir * amount), hx if hx >= 0.0 and hx <= size.x else e.position.x)
 			accept_event()
 		MOUSE_BUTTON_MIDDLE:
 			_drag = "pan" if e.pressed else ""
@@ -733,11 +754,20 @@ func _draw() -> void:
 	# Header.
 	_draw_ruler(font, small, step)
 	_draw_markers(font, small)
-	# Playhead.
+	# Playhead: a line, and on top of the ruler a badge with the current frame (seconds when the
+	# toolbar shows seconds).
 	var hx := x_of(host.time)
-	draw_line(Vector2(hx, 0), Vector2(hx, size.y), C_HEAD, 1.5)
-	draw_colored_polygon(PackedVector2Array([Vector2(hx - 5, 0), Vector2(hx + 5, 0), Vector2(hx + 5, 8),
-			Vector2(hx, 13), Vector2(hx - 5, 8)]), C_HEAD)
+	draw_line(Vector2(hx, BADGE_H), Vector2(hx, size.y), C_HEAD, 1.5)
+	var label := time_label(host.time, float(seq.fps), host.show_frames) if host.show_frames \
+			else "%.2f" % host.time
+	var bfs := maxi(small - 1, 8)
+	var bw := maxf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x + 8.0, 14.0)
+	var badge := Rect2(hx - bw * 0.5, 1.0, bw, BADGE_H - 4.0)
+	draw_rect(badge, C_HEAD)
+	draw_colored_polygon(PackedVector2Array([Vector2(hx - 3.5, badge.end.y), Vector2(hx + 3.5, badge.end.y),
+			Vector2(hx, BADGE_H)]), C_HEAD)
+	draw_string(font, Vector2(badge.position.x, badge.position.y + badge.size.y * 0.5 + bfs * 0.36), label,
+			HORIZONTAL_ALIGNMENT_CENTER, bw, bfs, Color.WHITE)
 
 
 func _tick_step() -> float:
@@ -750,22 +780,22 @@ func _tick_step() -> float:
 	return float(frames.back()) / fps
 
 
+## Time labels at the bottom of the ruler, each with a short tick (no minor ticks); the top part
+## is left to the playhead badge.
 func _draw_ruler(font: Font, fs: int, step: float) -> void:
 	draw_rect(Rect2(0, 0, size.x, RULER_H), C_RULER)
 	var fps := float(host.sequence.fps)
-	var minor := step / 5.0
-	# Ticks by integer index (no float drift), five minor ticks per major one, negative times too.
-	var k := int(floorf(t_of(0.0) / minor))
+	var lfs := maxi(fs - 1, 8)
+	# Ticks by integer index (no float drift), negative times too.
+	var k := int(floorf(t_of(0.0) / step))
 	for _i in 2000:
-		var t := k * minor
+		var t := k * step
 		var x := x_of(t)
 		if x >= size.x:
 			break
-		var major := posmod(k, 5) == 0
-		draw_line(Vector2(x, RULER_H - (10.0 if major else 4.0)), Vector2(x, RULER_H), C_TICK)
-		if major:
-			draw_string(font, Vector2(x + 3, RULER_H - 9), time_label(t, fps, host.show_frames),
-					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, C_TICK)
+		draw_line(Vector2(x, RULER_H - 6.0), Vector2(x, RULER_H), C_TICK)
+		draw_string(font, Vector2(x + 3, RULER_H - 3), time_label(t, fps, host.show_frames),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, lfs, C_TICK)
 		k += 1
 
 

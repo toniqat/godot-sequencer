@@ -62,8 +62,11 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
 버튼은 정사각형이고 위아래 여백을 두고 가운데 놓인다: 바 높이는 가장 높은 컨트롤이 정한 그대로 두고, 시간 입력칸과
 Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`toolbar.gd`의 `_fit_height`).
 
-오른쪽 끝은 브레드크럼 `<씬 아이콘> 씬 > <리소스 아이콘> 시퀀스 *` (`*` = 저장 안 됨). 누르면 이 프로젝트에서 최근
-연 시퀀스(.tres) 목록이 뜨고, 고르면 그 시퀀스를 마지막으로 편집한 씬을 연 다음 시퀀스를 연다. 목록은 에디터의
+오른쪽 끝은 브레드크럼 `<씬 아이콘> 씬 > <리소스 아이콘> 시퀀스 *` (`*` = 저장 안 됨). 씬과 시퀀스는 각각 따로
+누르는 버튼이다. 씬 버튼: 에디터에 열린 씬과 최근 시퀀스들의 씬, "Browse...". 시퀀스가 열려 있으면 고른 뒤
+"Change"(시퀀스의 `preview_scene`을 그 씬으로, Undo 한 단계) / "Open only"(씬만 연다)를 묻는다. 시퀀스 버튼: 이
+프로젝트에서 최근 연 시퀀스(.tres) 목록과 "Browse...". 고른 시퀀스에 저장된 씬(`preview_scene`, 없으면 마지막으로
+편집한 씬)이 지금 씬과 다르면 "Open scene" / "Keep scene"을 묻는다. 목록은 에디터의
 프로젝트 메타데이터(`cine_sequencer` / `recent_sequences`, `[{path, scene}]`, 최대 12개)에 있어 프로젝트 파일에는
 남지 않는다. 상태 메시지는 그 왼쪽에 몇 초 동안 보인다 (시퀀스를 열었다는 메시지는 Output 에만).
 
@@ -73,7 +76,8 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
   오버라이드 전용, 미리보기 대역 지정) / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
 - 트랙 추가 메뉴는 `CineRegistry` 기반이라 프로젝트 트랙이 자동으로 뜬다. `binding_filter`로 대상에 맞는 것만.
 - 이름 변경, 순서 드래그, 색 라벨.
-- **검색**: "+ Add" 오른쪽 검색창이 행을 이름으로 거른다 (`rows.gd`의 `filter`, 대소문자 무시). 일치한 행, 그 위의
+- **상단 바**: 씬 독처럼 납작한 "+"(Add) 아이콘 버튼, 그 오른쪽에 검색창.
+- **검색**: "+"(Add) 오른쪽 검색창이 행을 이름으로 거른다 (`rows.gd`의 `filter`, 대소문자 무시). 일치한 행, 그 위의
   행들(필터가 있는 동안만 펼침, 사용자의 펼침 상태는 그대로), 일치한 행 아래의 행들을 남긴다. 필터 중에 접은 행은
   검색어가 바뀔 때까지 접힌 채로 둔다. 선택은 행이 아니라 객체에 붙어 있어 필터를 지워도 남는다. Escape 로 지운다.
 - **행 선택**: 채널 그룹 / 채널 / 하위 트랙 행도 클릭하면 그 행이 선택된다 (`selection.gd`의 `sub`).
@@ -90,6 +94,17 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
   at a time).
 - Home / End: expand / collapse the selected row and everything under it; Ctrl+Home / Ctrl+End every
   row. Also at the end of the row context menu.
+- **Row menu** (right click, `row_menu.gd`): a panel of flat buttons, not a PopupMenu, so shortcuts
+  sit right aligned in a smaller grey font and Pin / Lock / Enable are one centred row of icons in
+  their own section (a click toggles, the menu stays open). Removed from it: key at the playhead
+  (the row key button / Enter), Refresh thumbnails (right click a cut), Restore when finished and
+  Edit track in the inspector (the inspector of the selected track).
+- **Channels "+"**: a track with channels (Transform: Position / Rotation / Scale, a Vector3
+  property: x / y / z) and each group row (Position: X / Y / Z) have a "+" that lists them, checked
+  when present. Unchecking removes the rows and deletes their keys (one undo step), checking adds
+  the channel back without keys; removed channels are not keyed (`CineTrack.removed_channels`,
+  editor only). The "+" sits at the far right where the right block is empty (Transform, group
+  rows), beside the key buttons otherwise.
 - **씬과 같은 이름**: 바인딩 행은 저장된 `binding.name`이 아니라 실제로 연결된 씬 노드의 이름과 그 클래스
   아이콘을 보여 준다. 미리보기의 임시 노드(스포너블, 런타임 바인딩의 stand-in)는 에디터에서 바인딩 이름으로
   붙는다 (런타임은 `<id>` / `<id>_preview`, `panel.gd`의 `_sync_preview_names`): 행 이름을 바꾸면 바인딩과 임시
@@ -101,7 +116,8 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
 - **인스펙터와 같은 이름**: Property 트랙은 인스펙터에 보이는 이름으로 표시한다 (`light_energy` -> "Light > Energy",
   `node_info.gd`). 사용자가 이름을 바꾼 트랙은 그 이름을 유지한다. 트랙 행에는 값 타입 / 트랙 종류 아이콘.
 - **Add track 메뉴**: 등록된 트랙 종류 아래에 "Inspector property"(노드의 키 가능한 속성을 클래스 > 그룹 > 속성
-  순서로, 고르면 Property 트랙)와 "Child node"(씬에서 그 노드의 자식들, 고르면 자식 바인딩)가 붙는다.
+  순서로, 고르면 Property 트랙. 맨 아래 "Type a path..."는 실제 속성 이름 목록 / `position:x` 같은 경로 직접 입력
+  대화상자. 트랙 종류 목록에는 Property 가 따로 나오지 않는다)와 "Child node"(씬에서 그 노드의 자식들, 고르면 자식 바인딩)가 붙는다.
 - **채널 그룹**: 트랙의 `channels()` 항목이 `group` / `label`을 주면 그룹 행 아래에 채널 행을 둔다. Transform 은
   Position / Rotation / Scale 아래에 X / Y / Z (저장되는 채널 이름은 `loc.x` 등 그대로). 그룹 행의 키 하나는 그 그룹
   채널들의 키 묶음이라 드래그하면 같이 움직인다.
@@ -117,7 +133,10 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
 
 ## 5. 타임라인
 
-- 룰러(프레임 / 초), 재생 헤드 드래그 = 스크럽, 줌(Ctrl + 휠, 헤드 중심) / 팬(가운데 버튼, Shift + 휠), 전체 보기(F).
+- 룰러(프레임 / 초), 재생 헤드 드래그 = 스크럽, 줌(휠, 헤드 중심) / 팬(가운데 버튼, Shift + 휠), 전체 보기(F).
+  행 스크롤은 아웃라이너 위 휠, 스크롤바, 가운데 버튼. 룰러는 아래쪽에 작은 눈금과 작은 숫자(보조 눈금 없음), 위쪽에
+  재생 헤드의 현재 프레임 배지. 재생 헤드가 뷰 밖으로 나가면(Stop, 점프, 재생) 뷰가 따라간다: 재생은 페이지 넘김,
+  점프는 가운데로.
 - 키 레인: 키 선택(클릭, Shift / Ctrl 추가, 박스 선택), 드래그 이동(스냅), 복사 / 붙여넣기(헤드 위치 기준), 삭제,
   복제(Alt + 드래그).
 - 구간 막대: 선택된 구간의 몸통 드래그 = 이동(위아래로 줄(row) 이동, 겹치기), 양 끝 드래그 = 길이 조절(시작을
@@ -295,7 +314,7 @@ Godot 는 이 기능을 공개 API 로 제공하지 않는다. 아래 후보를 
   을 카메라에 넣고 한 프레임 렌더(`frame_post_draw`) 후 이미지를 캐시하고 플레이헤드로 다시 seek. 씬도 그 시각 상태라
   캐릭터 포즈까지 맞지만, 렌더하는 동안 3D 뷰가 그 시각을 한 프레임씩 보여 준다 (깜빡임).
   갱신: 편집 / Undo / 씬 편집(히스토리 변경) 뒤 0.4초 조용하면 화면에 보이는 칸만 한 프레임에 하나씩 다시 렌더.
-  재생 중, 드래그 중, Pilot 중에는 렌더하지 않는다. 컷 / 트랙 우클릭 "Refresh thumbnails" 로 즉시 갱신. 끄기 옵션은 아직 없다.
+  재생 중, 드래그 중, Pilot 중에는 렌더하지 않는다. 컷 우클릭 "Refresh thumbnails" 로 즉시 갱신. 끄기 옵션은 아직 없다.
 
 ## 12. 검증 패널과 영상 렌더 (D6)
 

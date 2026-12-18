@@ -17,6 +17,7 @@ const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.
 const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
 const Thumbnails := preload("res://addons/cine_sequencer/editor/thumbnails.gd")
 const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
+const RowMenu := preload("res://addons/cine_sequencer/editor/row_menu.gd")
 
 ## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
 ## and of the value type of a Property track.
@@ -60,6 +61,7 @@ var _add_btn: MenuButton
 var _filter: LineEdit
 var _opening_recent := false
 var _menu: PopupMenu
+var _row_menu: RowMenu
 var _menu_actions: Dictionary = {}
 var _menu_next_id := 0
 var _rename_dlg: ConfirmationDialog
@@ -72,6 +74,13 @@ var _prop_list: ItemList
 var _prop_binding: CineBinding
 var _file_dlg: EditorFileDialog
 var _reload_dlg: ConfirmationDialog
+var _scene_dlg: ConfirmationDialog       # "change the scene of the sequence?"
+var _seq_dlg: ConfirmationDialog         # "open the scene saved with the sequence?"
+var _scene_file_dlg: EditorFileDialog
+var _seq_file_dlg: EditorFileDialog
+var _pending_scene := ""
+var _pending_seq := ""
+var _pending_seq_scene := ""
 var _lock: ViewportLock
 var _last_lock := ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA
 ## Outliner camera lock: the camera binding or the Camera Cut track the 3D view looks through, null
@@ -102,17 +111,22 @@ func _ready() -> void:
 	left.add_theme_constant_override("separation", 0)
 	left.custom_minimum_size.x = 200
 	split.add_child(left)
+	# Like the Scene dock's top bar: a flat "+" icon button, then the filter box.
 	var head := HBoxContainer.new()
 	head.custom_minimum_size.y = TimelineView.HEAD_H
+	head.add_theme_constant_override("separation", 2)
 	left.add_child(head)
 	_add_btn = MenuButton.new()
-	_add_btn.text = "+ Add"
-	_add_btn.flat = false
+	_add_btn.text = "+"
+	_add_btn.flat = true
+	_add_btn.focus_mode = Control.FOCUS_NONE
+	_add_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_add_btn.tooltip_text = "Add: bindings, a spawnable, an empty binding, a camera, master tracks, a marker"
 	_add_btn.about_to_popup.connect(_fill_add_menu)
 	_add_btn.get_popup().id_pressed.connect(_on_menu_id)
 	head.add_child(_add_btn)
 	_filter = LineEdit.new()
-	_filter.placeholder_text = "Search"
+	_filter.placeholder_text = "Filter Rows"
 	_filter.tooltip_text = "Show only the rows whose name holds this text (and the rows above / below them)"
 	_filter.clear_button_enabled = true
 	_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -155,6 +169,9 @@ func _ready() -> void:
 	_menu = PopupMenu.new()
 	_menu.id_pressed.connect(_on_menu_id)
 	add_child(_menu)
+	_row_menu = RowMenu.new()
+	_row_menu._sub.id_pressed.connect(_on_menu_id)
+	add_child(_row_menu)
 	_build_dialogs()
 
 	cmd = Commands.new(null, null)
@@ -183,6 +200,11 @@ func setup_editor() -> void:
 	plugin.add_inspector_plugin(inspector_plugin)
 	_toolbar.float_btn.visible = plugin.can_float()
 	_filter.right_icon = _theme_icon("Search")
+	var add_icon := _theme_icon("Add")
+	if add_icon != null:
+		_add_btn.icon = add_icon
+		_add_btn.text = ""
+		_add_btn.theme_type_variation = &"FlatMenuButton"
 
 
 ## Prints a message and shows it in the toolbar for a few seconds (status: false prints only).
@@ -273,7 +295,7 @@ func _seq_title() -> String:
 
 ## The toolbar's "scene > sequence *" from the edited scene and the open sequence.
 func _update_crumb() -> void:
-	if _toolbar == null or _toolbar.crumb == null:
+	if _toolbar == null or _toolbar.seq_btn == null:
 		return
 	var root := EditorInterface.get_edited_scene_root() if Engine.is_editor_hint() else null
 	var scene_name := ""
@@ -292,8 +314,9 @@ func _update_crumb() -> void:
 	_toolbar.set_crumb(scene_name, _theme_icon("PackedScene"), seq_name,
 			res_icon if res_icon != null else _theme_icon("Object"),
 			sequence != null and cmd.dirty.has(sequence))
-	_toolbar.crumb.tooltip_text = "%s\n%s\nClick: sequences opened recently in this project" % [
-			root.scene_file_path if root != null else "(no scene)",
+	_toolbar.scene_btn.tooltip_text = "%s\nClick: recent scenes, or browse (the open sequence can move to it)" % [
+			root.scene_file_path if root != null else "(no scene)"]
+	_toolbar.seq_btn.tooltip_text = "%s\nClick: sequences opened recently in this project, or browse" % [
 			sequence.resource_path if sequence != null else "(no sequence)"]
 
 
@@ -315,13 +338,12 @@ func _remember_recent() -> void:
 	EditorInterface.get_editor_settings().set_project_metadata(META_SECTION, META_RECENT, list)
 
 
-## The breadcrumb's menu: the recent sequences of this project (the open one checked).
+## The sequence button's menu: the recent sequences of this project (the open one greyed out),
+## then Browse.
 func show_recent(btn: Control) -> void:
 	_menu_reset(_menu)
 	var icon := _theme_icon("Resource")
 	var list := _recent().filter(func(e): return e is Dictionary and FileAccess.file_exists(str(e.get("path", ""))))
-	if list.is_empty():
-		_menu_add(_menu, "No sequence opened yet", func(): pass, true)
 	for e in list:
 		var path := str(e.path)
 		var scene := str(e.get("scene", ""))
@@ -329,13 +351,107 @@ func show_recent(btn: Control) -> void:
 		if scene != "":
 			text += "   (%s)" % scene.get_file().get_basename()
 		var current := sequence != null and sequence.resource_path == path
-		_menu_add(_menu, text, func(): open_recent(path, scene), current, icon)
+		_menu_add(_menu, text, func(): pick_sequence(path), current, icon)
 		_menu.set_item_tooltip(_menu.item_count - 1, path + ("\nScene: " + scene if scene != "" else ""))
+	if not list.is_empty():
+		_menu.add_separator()
+	_menu_add(_menu, "Browse...", func(): _seq_file_dlg.popup_file_dialog(), false, _theme_icon("Load"))
 	_popup(btn.get_screen_position() + Vector2(0, btn.size.y))
 
 
-## Opens a recent sequence, first opening the scene it was last edited in (when it still exists
-## and another scene is edited).
+## The scene button's menu: scenes open in the editor and scenes of the recent sequences (the edited
+## one greyed out), then Browse.
+func show_scene_menu(btn: Control) -> void:
+	_menu_reset(_menu)
+	var icon := _theme_icon("PackedScene")
+	var root := EditorInterface.get_edited_scene_root()
+	var current := root.scene_file_path if root != null else ""
+	var scenes: Array = []
+	if sequence != null and sequence.preview_scene != "":
+		scenes.append(sequence.preview_scene)
+	for p in EditorInterface.get_open_scenes():
+		scenes.append(str(p))
+	for e in _recent():
+		if e is Dictionary:
+			scenes.append(str(e.get("scene", "")))
+	var seen := {}
+	for p in scenes:
+		if p == "" or seen.has(p) or not FileAccess.file_exists(p):
+			continue
+		seen[p] = true
+		var path: String = p
+		var text := path.get_file().get_basename()
+		if sequence != null and path == sequence.preview_scene:
+			text += "   (scene of the sequence)"
+		_menu_add(_menu, text, func(): pick_scene(path), path == current, icon)
+		_menu.set_item_tooltip(_menu.item_count - 1, path)
+	if not seen.is_empty():
+		_menu.add_separator()
+	_menu_add(_menu, "Browse...", func(): _scene_file_dlg.popup_file_dialog(), false, _theme_icon("Load"))
+	_popup(btn.get_screen_position() + Vector2(0, btn.size.y))
+
+
+## A scene picked from the scene button: with a sequence open, asks whether the sequence moves to
+## it (its preview scene changes) or the scene only opens.
+func pick_scene(path: String) -> void:
+	var root := EditorInterface.get_edited_scene_root()
+	if root != null and root.scene_file_path == path:
+		return
+	if sequence == null:
+		_open_scene(path)
+		return
+	_pending_scene = path
+	_scene_dlg.dialog_text = "Change the scene of %s to %s?\n\nChange: the sequence is previewed in this scene from now on (saved with the sequence).\nOpen only: opens the scene, the sequence keeps its scene." % [
+			_seq_title(), path.get_file()]
+	_scene_dlg.popup_centered()
+
+
+func _open_scene(path: String) -> void:
+	if FileAccess.file_exists(path):
+		EditorInterface.open_scene_from_path(path)
+
+
+## The open sequence moves to the scene: its preview_scene (an undo step) and the scene opened.
+func _change_sequence_scene(path: String) -> void:
+	if sequence != null and sequence.preview_scene != path:
+		cmd.set_props(sequence, {"preview_scene": path}, "Sequence scene")
+	_open_scene(path)
+
+
+## A sequence picked from the sequence button: when the scene saved with it (its preview scene,
+## else the scene it was last edited in) is not the edited one, asks whether to open that scene.
+func pick_sequence(path: String) -> void:
+	if not FileAccess.file_exists(path):
+		log_line("%s is gone" % path)
+		return
+	var seq := load(path) as CineSequence
+	if seq == null:
+		log_line("%s is not a sequence" % path)
+		return
+	var scene := _saved_scene_of(seq)
+	var root := EditorInterface.get_edited_scene_root()
+	if scene == "" or (root != null and root.scene_file_path == scene):
+		open_sequence(seq, null)
+		return
+	_pending_seq = path
+	_pending_seq_scene = scene
+	_seq_dlg.dialog_text = "Open %s with the scene saved with it (%s)?\n\nOpen scene: switches to that scene.\nKeep scene: previews it in the scene open now." % [
+			path.get_file(), scene.get_file()]
+	_seq_dlg.popup_centered()
+
+
+## The scene a sequence goes with: its preview_scene, else the scene of its recent entry.
+func _saved_scene_of(seq: CineSequence) -> String:
+	if seq.preview_scene != "" and FileAccess.file_exists(seq.preview_scene):
+		return seq.preview_scene
+	for e in _recent():
+		if e is Dictionary and str(e.get("path", "")) == seq.resource_path:
+			var sc := str(e.get("scene", ""))
+			return sc if FileAccess.file_exists(sc) else ""
+	return ""
+
+
+## Opens a sequence, first opening the scene (when given, it exists and another scene is edited).
 func open_recent(path: String, scene: String) -> void:
 	if not FileAccess.file_exists(path):
 		log_line("%s is gone" % path)
@@ -468,6 +584,7 @@ func _process(_delta: float) -> void:
 func _on_time_changed(t: float) -> void:
 	time = t
 	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	timeline.follow_time(time, preview.is_playing())
 	timeline.queue_redraw()
 
 
@@ -679,6 +796,7 @@ func scrub(t: float) -> void:
 	time = clampf(t, 0.0, sequence.length if sequence else 0.0)
 	preview.seek(time)
 	_toolbar.update_time(time, sequence, show_frames, false)
+	timeline.follow_time(time, false)
 	timeline.queue_redraw()
 	_refresh_proxy_values()
 
@@ -1164,6 +1282,9 @@ func _menu_sub(m: PopupMenu, text: String) -> PopupMenu:
 
 
 func _on_menu_id(id: int) -> void:
+	# An entry of a row menu submenu: the row menu closes too.
+	if _row_menu != null and _row_menu.visible:
+		_row_menu.hide()
 	var cb: Callable = _menu_actions.get(id, Callable())
 	if cb.is_valid():
 		cb.call()
@@ -1250,6 +1371,7 @@ func _fill_property_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void
 		by_category[e.category].append(e)
 	if order.is_empty():
 		_menu_add(m, "(no animatable property)", Callable(), true)
+		_add_path_item(m, binding)
 		return
 	# The inspector shows the node's own class first, the property list has it last.
 	order.reverse()
@@ -1267,6 +1389,14 @@ func _fill_property_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void
 			var prop: String = e.name
 			_menu_add(target, e.label, func(): _add_property_track_for(binding, prop),
 					cmd.find_property_track(binding, prop) != null, _theme_icon(TYPE_ICONS.get(int(e.type), "")))
+	_add_path_item(m, binding)
+
+
+## The last entry of "Inspector property": the dialog that lists the raw property names and takes a
+## typed path (a sub property such as position:x).
+func _add_path_item(m: PopupMenu, binding: CineBinding) -> void:
+	m.add_separator()
+	_menu_add(m, "Type a path...", func(): _ask_property(binding), false, _theme_icon("Edit"))
 
 
 ## The descendants of the node in the scene, indented like the Scene dock. Those already bound are
@@ -1309,6 +1439,9 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 			continue
 		if n == "Spawn" and (binding == null or binding.kind != CineBinding.Kind.SPAWN):
 			continue
+		# Property tracks come from "Inspector property" (its last entry types a path).
+		if n == "Property":
+			continue
 		# Noise shakes a cut camera: camera bindings only.
 		if n == "Noise" and (binding == null or not (node is Camera3D or node is CineCamera
 				or cmd.camera_bindings().has(binding))):
@@ -1325,10 +1458,7 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 				subs[key] = _menu_sub(target, parts[i])
 			target = subs[key]
 		var type_name: String = n
-		if n == "Property":
-			_menu_add(target, parts[-1] + "...", func(): _ask_property(binding))
-		else:
-			_menu_add(target, parts[-1], func(): cmd.add_track(binding, type_name))
+		_menu_add(target, parts[-1], func(): cmd.add_track(binding, type_name))
 
 
 func open_add_track_menu(binding: CineBinding, pos: Vector2) -> void:
@@ -1337,82 +1467,117 @@ func open_add_track_menu(binding: CineBinding, pos: Vector2) -> void:
 	_popup(pos)
 
 
+## The row menu (outliner right click): row_menu.gd, with the Pin / Lock / Enable toggles as one
+## row of icons in their own section and the shortcuts right aligned.
 func open_row_menu(i: int, pos: Vector2) -> void:
 	var r: Dictionary = rows.rows[i]
-	_menu_reset(_menu)
+	var m := _row_menu
+	m.clear()
 	match r.kind:
 		"master":
-			_fill_track_menu(_menu_sub(_menu, "Add master track"), null)
+			m.add_submenu("Add master track", _fill_track_sub.bind(null))
 		"binding":
 			var b: CineBinding = r.binding
-			_fill_track_menu(_menu_sub(_menu, "Add track"), b)
-			_menu_add(_menu, "Key transform (S)", func():
+			m.add_submenu("Add track", _fill_track_sub.bind(b))
+			var key_xf := func():
 				var n := preview.node_of(b.id)
 				if n is Node3D:
-					key_node_transform(n))
-			_menu.add_separator()
-			_menu_add(_menu, "Rename", func(): rename_row(i))
-			_menu_add(_menu, "Edit binding in the inspector", func(): EditorInterface.inspect_object(b, "", true))
-			_menu_add(_menu, "Select in the scene", func():
+					key_node_transform(n)
+			m.add_item("Key transform", key_xf, "S")
+			m.add_separator()
+			m.add_item("Rename", func(): rename_row(i), "Double click")
+			m.add_item("Edit binding in the inspector", func(): EditorInterface.inspect_object(b, "", true))
+			var select := func():
 				var n := preview.node_of(b.id)
 				if n != null:
-					EditorInterface.edit_node(n))
-			_menu_add(_menu, "Child binding from the scene selection", func(): _add_child_bindings(b))
-			_menu_add(_menu, "Move up", func(): cmd.move_binding(b, -1))
-			_menu_add(_menu, "Move down", func(): cmd.move_binding(b, 1))
-			_menu.add_separator()
-			_fill_flag_items(b)
-			_menu.add_separator()
-			_menu_add(_menu, "Delete binding", func(): cmd.remove_binding(b))
+					EditorInterface.edit_node(n)
+			m.add_item("Select in the scene", select)
+			m.add_item("Child binding from the scene selection", func(): _add_child_bindings(b))
+			m.add_item("Move up", func(): cmd.move_binding(b, -1))
+			m.add_item("Move down", func(): cmd.move_binding(b, 1))
+			m.add_separator()
+			_add_flag_toggles(m, b)
+			m.add_separator()
+			m.add_item("Delete binding", func(): cmd.remove_binding(b), "Delete")
 		"track", "channel", "group", "subtrack":
 			var tr: CineTrack = r.track
 			var lane: int = maxi(r.lane, 0)
 			var frozen: bool = cmd.frozen(tr)
-			_menu_add(_menu, "Key at the playhead (Enter)", _key_track_at.bind(tr, -1.0, lane), frozen)
-			_menu_add(_menu, "Add section at the playhead", func(): add_section_at(tr, time, lane), frozen)
+			m.add_item("Add section at the playhead", func(): add_section_at(tr, time, lane), "", frozen)
 			if Rows.is_laned(tr):
-				_menu_add(_menu, "Add sub track", func(): cmd.add_lane(tr), frozen)
-			if tr is CineCameraCutTrack:
-				_menu_add(_menu, "Refresh thumbnails", func(): thumbs.invalidate(true))
+				m.add_item("Add sub track", func(): cmd.add_lane(tr), "", frozen)
 			if r.kind == "subtrack":
-				_menu_add(_menu, "Delete sub track", func(): cmd.remove_lane(tr, lane),
+				m.add_item("Delete sub track", func(): cmd.remove_lane(tr, lane), "",
 						frozen or Rows.lane_count(tr) <= 1)
 			if Rows.has_channels(tr):
-				_menu_check(_menu, "Show channels", rows.expanded.has(tr), func():
+				var show := func():
 					if rows.expanded.has(tr):
 						rows.expanded.erase(tr)
 					else:
 						rows.expanded[tr] = true
-					rebuild_rows())
-			_menu.add_separator()
-			_fill_flag_items(tr)
-			_menu_check(_menu, "Restore when finished", tr.completion == CineTrack.Completion.RESTORE, func():
-				cmd.set_props(tr, {"completion": CineTrack.Completion.KEEP if tr.completion == CineTrack.Completion.RESTORE else CineTrack.Completion.RESTORE}, "Track completion"))
-			_menu.add_separator()
-			_menu_add(_menu, "Rename", func(): _rename_track(tr))
-			_menu_add(_menu, "Edit track in the inspector", func(): EditorInterface.inspect_object(tr, "", true))
-			_menu_add(_menu, "Move up", func(): cmd.move_track(tr, -1))
-			_menu_add(_menu, "Move down", func(): cmd.move_track(tr, 1))
-			_menu.add_separator()
-			_menu_add(_menu, "Delete track", func(): cmd.remove_track(tr))
+					rebuild_rows()
+				m.add_check("Show channels", rows.expanded.has(tr), show)
+			if r.kind == "channel" or r.kind == "group":
+				var names: Array = [r.channel] if r.kind == "channel" else r.channels
+				var what: String = r.label if r.kind == "group" or r.group == "" else "%s > %s" % [r.group, r.label]
+				m.add_item("Remove %s" % what, func(): cmd.set_channels_removed(tr, names, true), "", frozen)
+			m.add_separator()
+			_add_flag_toggles(m, tr)
+			m.add_separator()
+			m.add_item("Rename", func(): _rename_track(tr), "Double click")
+			m.add_item("Move up", func(): cmd.move_track(tr, -1))
+			m.add_item("Move down", func(): cmd.move_track(tr, 1))
+			m.add_separator()
+			m.add_item("Delete track", func(): cmd.remove_track(tr), "Delete")
 	# Expand / collapse (Home / End, Ctrl for every row).
 	var obj: Resource = r.binding if r.kind == "binding" else r.track
-	_menu.add_separator()
-	_menu_add(_menu, "Expand (Home)", func(): _open_subtree(obj, true), obj == null)
-	_menu_add(_menu, "Collapse (End)", func(): _open_subtree(obj, false), obj == null)
-	_menu_add(_menu, "Expand all (Ctrl+Home)", func(): expand_all(true))
-	_menu_add(_menu, "Collapse all (Ctrl+End)", func(): expand_all(false))
+	m.add_separator()
+	m.add_item("Expand", func(): _open_subtree(obj, true), "Home", obj == null)
+	m.add_item("Collapse", func(): _open_subtree(obj, false), "End", obj == null)
+	m.add_item("Expand all", func(): expand_all(true), "Ctrl+Home")
+	m.add_item("Collapse all", func(): expand_all(false), "Ctrl+End")
+	m.open_at(pos)
+
+
+## The outliner's channels "+": the channels of a track row (its groups for Transform) or of a
+## group row, checked when present. Picking one adds it back, or removes it with its keys.
+func open_channel_menu(r: Dictionary, pos: Vector2) -> void:
+	var tr: CineTrack = r.track
+	if tr == null:
+		return
+	_menu_reset(_menu)
+	var group: String = r.group if r.kind == "group" else ""
+	for e in Rows.channel_menu(tr, group):
+		var names: Array = e.names
+		var present: bool = e.present
+		_menu_check(_menu, e.label, present, func():
+			cmd.set_channels_removed(tr, names, present)
+			if not present:
+				rows.expanded[tr] = true
+				if group != "":
+					rows.expanded[Rows.group_key(tr, group)] = true
+				rebuild_rows())
 	_popup(pos)
 
 
-## Pin / Lock / Enabled check items of a binding or track (the outliner's left toggles).
-func _fill_flag_items(obj: Resource) -> void:
-	var pinned := sequence.pins.has(obj)
-	_menu_check(_menu, "Pin", pinned, func(): cmd.set_pinned(obj, not pinned))
-	_menu_check(_menu, "Lock", obj.locked, func():
-		cmd.set_props(obj, {"locked": not obj.locked}, "Unlock" if obj.locked else "Lock"))
-	_menu_check(_menu, "Enabled", obj.enabled, func():
-		cmd.set_props(obj, {"enabled": not obj.enabled}, "Enable" if not obj.enabled else "Disable"))
+## Fills a row menu submenu with the track menu of a binding (master tracks: null).
+func _fill_track_sub(pm: PopupMenu, binding: CineBinding) -> void:
+	_menu_reset(pm)
+	_fill_track_menu(pm, binding)
+
+
+## Pin / Lock / Enable of a binding or track (the outliner's left toggles): one row of icons; a
+## click toggles and the menu stays open.
+func _add_flag_toggles(m: RowMenu, obj: Resource) -> void:
+	m.add_toggles([
+		{"name": "pin", "tip": "Pin: keep the row at the top", "on": func(): return sequence.pins.has(obj),
+			"toggle": func(): cmd.set_pinned(obj, not sequence.pins.has(obj))},
+		{"name": "lock", "tip": "Lock: keys and sections cannot change", "on": func(): return obj.locked,
+			"toggle": func(): cmd.set_props(obj, {"locked": not obj.locked}, "Unlock" if obj.locked else "Lock")},
+		{"name": "enable", "tip": "Enable: off skips it in the game and the preview",
+			"on": func(): return not obj.enabled,
+			"toggle": func(): cmd.set_props(obj, {"enabled": not obj.enabled}, "Enable" if not obj.enabled else "Disable")},
+	])
 
 
 # --- expand / collapse ------------------------------------------------------------------------------
@@ -1759,6 +1924,38 @@ func _build_dialogs() -> void:
 		if scene != null:
 			cmd.add_spawn(scene, path.get_file().get_basename()))
 	add_child(_file_dlg)
+
+	_scene_dlg = ConfirmationDialog.new()
+	_scene_dlg.title = "Change the sequence's scene"
+	_scene_dlg.ok_button_text = "Change"
+	_scene_dlg.add_button("Open only", true, "open_only")
+	_scene_dlg.confirmed.connect(func(): _change_sequence_scene(_pending_scene))
+	_scene_dlg.custom_action.connect(func(_a):
+		_scene_dlg.hide()
+		_open_scene(_pending_scene))
+	add_child(_scene_dlg)
+
+	_seq_dlg = ConfirmationDialog.new()
+	_seq_dlg.title = "Open the sequence's scene"
+	_seq_dlg.ok_button_text = "Open scene"
+	_seq_dlg.add_button("Keep scene", true, "keep")
+	_seq_dlg.confirmed.connect(func(): open_recent(_pending_seq, _pending_seq_scene))
+	_seq_dlg.custom_action.connect(func(_a):
+		_seq_dlg.hide()
+		open_recent(_pending_seq, ""))
+	add_child(_seq_dlg)
+
+	_scene_file_dlg = EditorFileDialog.new()
+	_scene_file_dlg.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+	_scene_file_dlg.add_filter("*.tscn, *.scn", "Scenes")
+	_scene_file_dlg.file_selected.connect(pick_scene)
+	add_child(_scene_file_dlg)
+
+	_seq_file_dlg = EditorFileDialog.new()
+	_seq_file_dlg.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+	_seq_file_dlg.add_filter("*.tres, *.res", "Sequences")
+	_seq_file_dlg.file_selected.connect(pick_sequence)
+	add_child(_seq_file_dlg)
 
 	_reload_dlg = ConfirmationDialog.new()
 	_reload_dlg.title = "Sequence changed on disk"

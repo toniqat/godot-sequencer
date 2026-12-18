@@ -13,6 +13,9 @@ extends Control
 ## - left: pin, lock, enable toggles (dim when off, brighter under the mouse, lit when on).
 ##   Pin keeps the row at the top (no scroll), lock stops key / section edits, the enable toggle
 ##   switches the track off (a ban sign when off). Lock and enable reach every track below a binding.
+## - "+" on a track with channels (Transform: Position / Rotation / Scale) and on a channel group
+##   (Position: X / Y / Z): adds or removes channels (host.open_channel_menu(row, pos)); at the far
+##   right where the right block is empty, else beside it.
 ## - right: previous key, key at the playhead, next key; on a camera binding and the Camera Cut
 ##   row a camera button instead (camera lock: the 3D view looks through it, one at a time).
 ##   A track with channel groups (Transform) has them on its channel rows (Position > X keys X
@@ -47,7 +50,7 @@ const C_SEPARATOR := Color(0, 0, 0, 0.45)
 const C_PIN_LINE := Color(1.0, 0.75, 0.3, 0.45)
 ## Widths of the left (toggles) and right (keys / camera) button blocks.
 const LEFT_W := ICON_W * 3 + 6.0
-const RIGHT_W := ICON_W * 3 + 6.0
+const RIGHT_W := ICON_W * 3 + 8.0
 const C_SELECTED := Color(0.3, 0.42, 0.62, 0.55)
 const C_DROP := Color(1.0, 0.8, 0.3)
 
@@ -100,9 +103,15 @@ func is_camera_row(r: Dictionary) -> bool:
 	return false
 
 
+## Left edge of the right block's first button: the three buttons centred in the block.
+func _right_x() -> float:
+	return size.x - RIGHT_W + (RIGHT_W - (ICON_W * 3 - 2.0)) * 0.5
+
+
 ## Buttons of a row: [{name, rect, on, enabled}]. name: pin, lock, enable (left block, on = the
-## toggle is lit: pinned, locked, switched off), prev, key, next, camera (right block), add ("+").
-## enabled false: drawn faint, a click does nothing.
+## toggle is lit: pinned, locked, switched off), prev, key, next, camera (right block), add ("+":
+## a track / sub track), channels ("+": add / remove channels, on a track with channels and on a
+## channel group). enabled false: drawn faint, a click does nothing.
 func row_buttons(i: int) -> Array:
 	var r: Dictionary = host.rows.rows[i]
 	var rect := row_rect(i)
@@ -110,7 +119,7 @@ func row_buttons(i: int) -> Array:
 	var y := rect.position.y + (rect.size.y - 16.0) * 0.5
 	var obj := row_object(r)
 	if r.kind == "channel":
-		var cx := size.x - RIGHT_W + 3.0
+		var cx := _right_x()
 		for n in ["prev", "key", "next"]:
 			var can: bool = not r.off if n != "key" else not r.frozen
 			out.append({"name": n, "rect": Rect2(cx, y, ICON_W - 2, 16), "on": false, "enabled": can})
@@ -120,7 +129,7 @@ func row_buttons(i: int) -> Array:
 		for b in [["pin", host.sequence.pins.has(obj)], ["lock", obj.locked], ["enable", not obj.enabled]]:
 			out.append({"name": b[0], "rect": Rect2(x, y, ICON_W - 2, 16), "on": b[1], "enabled": true})
 			x += ICON_W
-		x = size.x - RIGHT_W + 3.0
+		x = _right_x()
 		if is_camera_row(r):
 			var locked: bool = host.camera_locked(r) if host.has_method("camera_locked") else false
 			out.append({"name": "camera", "rect": Rect2(x + ICON_W, y, ICON_W - 2, 16), "on": locked,
@@ -134,6 +143,12 @@ func row_buttons(i: int) -> Array:
 	if (r.kind == "track" and r.laned) or r.kind == "binding" or r.kind == "master":
 		out.append({"name": "add", "rect": Rect2(add_x, y, ICON_W - 2, 16), "on": false,
 				"enabled": not (r.kind == "track" and r.frozen)})
+	elif (r.kind == "track" and Rows.has_channel_menu(r.track)) or r.kind == "group":
+		# At the far right when the right block is empty (a track with groups, a group row).
+		var free_right: bool = r.kind == "group" or Rows.has_groups(r.track)
+		var cx: float = _right_x() + ICON_W * 2 if free_right else add_x
+		out.append({"name": "channels", "rect": Rect2(cx, y, ICON_W - 2, 16), "on": false,
+				"enabled": not r.frozen})
 	return out
 
 
@@ -338,6 +353,9 @@ func _button(i: int, b: Dictionary, e: InputEventMouseButton) -> void:
 		return
 	var obj := row_object(r)
 	match b.name:
+		"channels":
+			if host.has_method("open_channel_menu"):
+				host.open_channel_menu(r, get_screen_transform() * e.position)
 		"add":
 			if r.kind == "track":
 				host.cmd.add_lane(r.track)
@@ -419,7 +437,7 @@ func _draw_rows(pinned: bool) -> void:
 		var buttons := row_buttons(i)
 		var max_w: float = size.x - RIGHT_W - x - 8.0
 		for b in buttons:
-			if b.name == "add":
+			if b.name == "add" or (b.name == "channels" and b.rect.position.x < size.x - RIGHT_W):
 				max_w = b.rect.position.x - x - 4.0
 		var fsz := small if r.kind == "channel" or r.kind == "group" else fs
 		# The line edit of an in-place rename covers the name.
@@ -428,7 +446,7 @@ func _draw_rows(pinned: bool) -> void:
 			draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), label_of(r),
 					HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
 		for b in buttons:
-			if b.name == "add":
+			if b.name == "add" or b.name == "channels":
 				draw_rect(b.rect, Color(1, 1, 1, 0.06 if b.enabled else 0.02))
 				draw_string(font, b.rect.position + Vector2(4, 12), "+", HORIZONTAL_ALIGNMENT_LEFT, -1, small,
 						C_DIM_TEXT if b.enabled else Color(C_DIM_TEXT, 0.3))
@@ -473,7 +491,7 @@ func edit_name(i: int) -> void:
 	var x := _label_x(r, icon != null) - 3.0
 	var right := size.x - RIGHT_W - 4.0
 	for b in row_buttons(i):
-		if b.name == "add":
+		if b.name == "add" or (b.name == "channels" and b.rect.position.x < size.x - RIGHT_W):
 			right = b.rect.position.x - 2.0
 	_edit_target = row_object(r)
 	_edit_from = label_of(r)

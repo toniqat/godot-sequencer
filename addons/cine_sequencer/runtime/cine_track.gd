@@ -22,6 +22,9 @@ enum Completion { KEEP, RESTORE }
 ## Editor only: keys and sections cannot be added or changed.
 @export var locked: bool = false
 @export var completion: Completion = Completion.KEEP
+## Editor only: declared channels the user removed from the track (the outliner's "+" menu). They
+## get no row and are not keyed; their keys were deleted when they were removed.
+@export var removed_channels: PackedStringArray = []
 ## When false the editor preview skips this track (game only effects).
 @export var eval_in_editor: bool = true
 ## Track level settings of project tracks (the handler defines the keys).
