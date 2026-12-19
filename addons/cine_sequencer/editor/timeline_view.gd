@@ -8,6 +8,7 @@ extends Control
 ## (selection.gd), cmd (commands.gd), time, snap_on, show_frames, scrub(t), edited_live(),
 ## selection_changed(), open_context_menu(hit, screen_pos), handle_key(event) -> bool,
 ## scroll_changed(), edit_marker(m), section_double_clicked(s), row_clicked(row_index). Optional:
+## key_here(hit) (a middle click on a lane keys its track at the mouse);
 ## track_base(track) -> the value captured for the track when the preview started (the colours a
 ## gradient section does not key); thumbs (thumbnails.gd) for the Camera Cut row, without it the
 ## cuts are plain bars.
@@ -36,6 +37,10 @@ const PPS_MAX := 5000.0
 ## Zoom per wheel tick (the wheel) and how fast the view eases toward the target (1 / s).
 const ZOOM_STEP := 1.12
 const ZOOM_SPEED := 18.0
+## Rows scrolled per wheel tick, the same over the timeline and the outliner.
+const WHEEL_PX := 40.0
+## Seconds panned per wheel tick with Shift, in pixels.
+const WHEEL_PAN_PX := 60.0
 
 const C_BG := Color(0.13, 0.14, 0.16)
 const C_LANE := Color(0.16, 0.17, 0.2)
@@ -90,6 +95,8 @@ var _drag_rows := 0
 var _snap_exclude: Array = []
 var _zoom_target := -1.0         # pixels per second the view eases toward, -1 when idle
 var _zoom_x := 0.0
+var _pan_button := MOUSE_BUTTON_NONE   # the button (right / middle) that holds the pan
+var _pan_moved := false          # false until the mouse left DRAG_PX: a click, not a pan
 
 
 func _init() -> void:
@@ -197,6 +204,20 @@ func follow_time(t: float, playing: bool) -> void:
 func set_scroll_y(v: float) -> void:
 	scroll_y = clampf(v, 0.0, maxf(0.0, content_height() - (size.y - HEAD_H) + 20.0))
 	queue_redraw()
+
+
+## A wheel tick over the rows (the timeline and the outliner): scrolls them.
+func wheel_scroll(e: InputEventMouseButton) -> void:
+	var dir := -1.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+	var amount := e.factor if e.factor > 0.0 else 1.0
+	set_scroll_y(scroll_y + dir * WHEEL_PX * amount)
+	host.scroll_changed()
+
+
+## True for a section that covers the whole sequence (the usual single section of a Transform or
+## Property track): a drag over it box-selects keys, it moves only once selected.
+func spans_sequence(s: CineSection) -> bool:
+	return s.start <= 1e-4 and s.end >= host.sequence.length - 1e-4
 
 
 # --- keys of a row ----------------------------------------------------------------------------------
@@ -409,6 +430,37 @@ func snap_time(t: float, exclude: Array = []) -> float:
 	return best
 
 
+# --- playhead jumps ---------------------------------------------------------------------------------
+
+## Times the playhead can jump to: keys of the shown rows, section starts / ends, markers.
+func nav_times(keys := true, bounds := true, markers := true) -> Array:
+	var out: Array = []
+	if host == null or host.sequence == null:
+		return out
+	if markers:
+		for m in host.sequence.markers:
+			out.append(m.time)
+	for ri in host.rows.rows.size():
+		if bounds:
+			for s in Rows.row_sections(host.rows.rows[ri]):
+				out.append(s.start)
+				out.append(s.end)
+		if keys:
+			for k in row_keys(ri):
+				out.append(k.t)
+	return out
+
+
+## The closest time after (dir > 0) or before `from`, INF when there is none.
+static func next_time(cands: Array, from: float, dir: int) -> float:
+	var best := INF
+	for c in cands:
+		var d := (float(c) - from) * signf(dir)
+		if d > 1e-4 and d < absf(best - from):
+			best = float(c)
+	return best
+
+
 # --- input ------------------------------------------------------------------------------------------
 
 func _gui_input(event: InputEvent) -> void:
@@ -435,30 +487,27 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			if not e.pressed:
 				return
+			# As UE: the wheel scrolls the rows, Shift + wheel pans in time, Ctrl + wheel zooms
+			# around the playhead. e.factor is the wheel amount (fractional on touchpads, 1 on a mouse).
 			var dir := 1.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
-			if e.shift_pressed:
-				t0 -= dir * 60.0 / pps
+			var amount := e.factor if e.factor > 0.0 else 1.0
+			if e.ctrl_pressed or e.meta_pressed:
+				var hx := x_of(host.time)
+				smooth_zoom_at(pow(ZOOM_STEP, dir * amount), hx if hx >= 0.0 and hx <= size.x else e.position.x)
+			elif e.shift_pressed:
+				t0 -= dir * amount * WHEEL_PAN_PX / pps
 				queue_redraw()
 			else:
-				# The wheel zooms (rows scroll with the outliner's wheel, the scroll bar or the middle
-				# button). e.factor is the wheel amount (fractional on touchpads, 1 on a mouse).
-				var hx := x_of(host.time)
+				wheel_scroll(e)
+			accept_event()
+		MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT:
+			if e.pressed:
 				var amount := e.factor if e.factor > 0.0 else 1.0
-				smooth_zoom_at(pow(ZOOM_STEP, dir * amount), hx if hx >= 0.0 and hx <= size.x else e.position.x)
+				t0 += (1.0 if e.button_index == MOUSE_BUTTON_WHEEL_RIGHT else -1.0) * amount * WHEEL_PAN_PX / pps
+				queue_redraw()
 			accept_event()
-		MOUSE_BUTTON_MIDDLE:
-			_drag = "pan" if e.pressed else ""
-			_press_pos = e.position
-			accept_event()
-		MOUSE_BUTTON_RIGHT:
-			if not e.pressed:
-				return
-			if _drag != "" and _drag != "pan":
-				_cancel_drag()
-			else:
-				var h := hit(e.position)
-				_select_for_menu(h)
-				host.open_context_menu(h, get_screen_transform() * e.position)
+		MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT:
+			_pan_press(e)
 			accept_event()
 		MOUSE_BUTTON_LEFT:
 			if e.pressed:
@@ -466,6 +515,33 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			else:
 				_release(e)
 			accept_event()
+
+
+## Right and middle button. A drag pans both axes. Without a drag (the mouse stayed inside DRAG_PX)
+## the release of the right button opens the context menu and the middle button keys the lane
+## under the mouse. A right press during a drag cancels the drag.
+func _pan_press(e: InputEventMouseButton) -> void:
+	if e.pressed:
+		if _drag != "" and _drag != "pan":
+			if e.button_index == MOUSE_BUTTON_RIGHT:
+				_cancel_drag()
+			return
+		_drag = "pan"
+		_pan_button = e.button_index
+		_pan_moved = false
+		_press_pos = e.position
+		return
+	if _drag != "pan" or _pan_button != e.button_index:
+		return
+	_drag = ""
+	if _pan_moved:
+		return
+	var h := hit(e.position)
+	if e.button_index == MOUSE_BUTTON_RIGHT:
+		_select_for_menu(h)
+		host.open_context_menu(h, get_screen_transform() * e.position)
+	elif h.kind in ["lane", "section", "edge", "ease"] and host.has_method("key_here"):
+		host.key_here(h)
 
 
 func _press(e: InputEventMouseButton) -> void:
@@ -508,8 +584,8 @@ func _press(e: InputEventMouseButton) -> void:
 			host.selection_changed()
 			_drag = "pending:keys"
 		"section":
-			# A selected section moves when dragged. On an unselected one a drag box-selects keys
-			# (sections often span the whole track) and a click selects it. Clips are the exception.
+			# A section moves when dragged (as UE). The exception is an unselected section that covers
+			# the whole sequence: a drag over it box-selects keys and a click selects it.
 			var s: CineSection = _press_hit.section
 			sel.track = host.rows.rows[_press_hit.row].track
 			if e.double_click:
@@ -517,8 +593,8 @@ func _press(e: InputEventMouseButton) -> void:
 				return
 			if sel.sections.has(s) and not e.ctrl_pressed:
 				_drag = "pending:sections"
-			elif host.rows.rows[_press_hit.row].kind == "subtrack" and not e.ctrl_pressed:
-				# A clip on a sub track is picked up at once.
+			elif not e.ctrl_pressed and (host.rows.rows[_press_hit.row].kind == "subtrack" or not spans_sequence(s)):
+				# A bounded section (a clip on a sub track too) is picked up at once.
 				sel.select_section(s, e.shift_pressed)
 				host.selection_changed()
 				_drag = "pending:sections"
@@ -548,6 +624,10 @@ func _mouse_motion(e: InputEventMouseMotion) -> void:
 		_update_cursor(e.position)
 		return
 	if _drag == "pan":
+		if not _pan_moved:
+			if e.position.distance_to(_press_pos) < DRAG_PX:
+				return
+			_pan_moved = true
 		t0 -= (e.position.x - _press_pos.x) / pps
 		set_scroll_y(scroll_y - (e.position.y - _press_pos.y))
 		_press_pos = e.position
@@ -703,7 +783,9 @@ func _update_cursor(p: Vector2) -> void:
 		"key", "marker":
 			mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		"section":
-			mouse_default_cursor_shape = Control.CURSOR_MOVE
+			var s: CineSection = h.section
+			var grabs: bool = host.sel.sections.has(s) or host.rows.rows[h.row].kind == "subtrack" or not spans_sequence(s)
+			mouse_default_cursor_shape = Control.CURSOR_MOVE if grabs else Control.CURSOR_ARROW
 		_:
 			mouse_default_cursor_shape = Control.CURSOR_ARROW
 

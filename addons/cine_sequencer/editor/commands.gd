@@ -1046,8 +1046,8 @@ func move_keys_live(keys: Array, dt: float, keep_original := false) -> Array:
 	return out
 
 
-func delete_keys(keys: Array) -> void:
-	begin("Delete keys")
+func delete_keys(keys: Array, action_name := "Delete keys") -> void:
+	begin(action_name)
 	for k in _free_keys(keys):
 		var s: CineSection = k.section
 		touch(s)
@@ -1060,15 +1060,17 @@ func delete_keys(keys: Array) -> void:
 	commit()
 
 
-## Interpolation of the selected keys (from that key to the next). ease_name for Interp.EASE.
-func set_interp(keys: Array, interp: int, ease_name := "") -> void:
+## Interpolation of the selected keys (from that key to the next). ease_name for Interp.EASE,
+## tangent (CineChannel.TangentMode) for Interp.CUBIC.
+func set_interp(keys: Array, interp: int, ease_name := "",
+		tangent: int = CineChannel.TangentMode.AUTO) -> void:
 	begin("Set interpolation")
 	for k in _free_keys(keys):
 		if k.item:
 			continue
 		for c in key_channels(k):
 			touch(c)
-			KeyOps.set_interp(c, [k.t], interp, ease_name)
+			KeyOps.set_interp(c, [k.t], interp, ease_name, tangent)
 	commit()
 
 
@@ -1175,6 +1177,22 @@ func add_marker(t: float, kind := CineMarker.Kind.LABEL, marker_name := &"") -> 
 	sequence.add_marker(m)
 	commit()
 	return m
+
+
+## Moves the selection by dt seconds in one action (Ctrl + Left / Right): the selected keys, or
+## without keys the selected sections (their keys go with them), or without both the markers.
+## Returns the keys at their new times.
+func nudge(sel, dt: float) -> Array:
+	var keys: Array = sel.keys
+	begin("Nudge")
+	if not sel.keys.is_empty():
+		keys = move_keys_live(sel.keys, dt)
+	elif not sel.sections.is_empty():
+		move_sections_live(sel.sections, dt)
+	elif not sel.markers.is_empty():
+		move_markers_live(sel.markers, dt)
+	commit()
+	return keys
 
 
 func move_markers_live(ms: Array, dt: float) -> void:

@@ -62,11 +62,12 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways). No sequence open: the toolbar, "+" and the filter box are dimmed (`_update_enabled`) |
-| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only), "Update" (hidden until the updater finds a newer release), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons (editor theme icons centred, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float, Update and the status line |
+| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock (one toggle), save, sequence settings, with the project setting `cine_sequencer/debug_tools` the stage 0 tools (spike menu, Lock A to D list), "Float" (4.5 only), "Update" (hidden until the updater finds a newer release), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons (editor theme icons centred, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float, Update and the status line |
 | `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, backgrounds by depth (top level bright, the rows right below less bright, deeper dark: `Rows.tier`), left block pin / lock / enable toggles (pin only on top level rows and master tracks: `Rows.can_pin`), right block previous key / key / next key on every row but Master (a group row: its channels, a channel row: one channel, a sub track: its section row; camera lock on camera rows), dim except on the row under the mouse and the selected row and the rows below it, pinned block at the top, "+" (no background, left of the right block) add track / sub track, add / remove channels (a track with channels, a group row), drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label; a script category under its `class_name`, not its file name): Property track names and the "Property" menu |
-| `timeline_view.gd` | Ruler (labels at the bottom, playhead frame badge on top, negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased wheel zoom / pan, the view following the playhead (`follow_time`) |
+| `timeline_view.gd` | Ruler (labels at the bottom, playhead frame badge on top, negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, UE style mouse (wheel scrolls rows, Shift pans, Ctrl zooms eased; right / middle drag pans, right click menu on release, middle click keys), jump targets (`nav_times`, `next_time`), the view following the playhead (`follow_time`) |
 | `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; a collapsed laned track is one row of one lane height (`merged`) that draws `merged_spans` (its clips' time spans joined), nothing to click or drag on it; `tier` (background shade by depth) and `can_pin`; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); channels removed by the user left out, `channel_menu` (what the channels "+" lists); key times of a track or of one channel. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
+| `shortcuts.gd` | The shortcut table: a key event -> the action name `panel.gd` runs (`action_of`). Pure data, unit tested |
 | `selection.gd` | Selected keys, sections, markers, the focused row (a binding, a track or one of its sub rows: `sub`, `row_selected`), key clipboard |
 | `commands.gd` | Every edit (`set_channels_removed`: remove channels with their keys, add them back; `remove_lane`: the last sub track stays, its clips cleared), with undo / redo (snapshot based; EditorUndoRedoManager in the editor, UndoRedo in tests) |
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
@@ -172,15 +173,15 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   its channels, a channel row: that channel only, a sub track: its section row), dim except on
   the row under the mouse and on the selected row and the rows below it; on a camera binding and on the Camera
   Cut row a camera button instead: the 3D view looks through that camera (the Camera Cut row: the
-  cut result), one at a time, click again to stop. Home / End expand / collapse the selected row
-  and everything under it, Ctrl+Home / Ctrl+End every row (also in the row menu). A tall row (Camera Cut, a track with several
-  section rows) centers its name. Double click (or Rename in the row menu) edits the name in place: Enter or a click elsewhere applies, Escape cancels. Drag reorders, the arrow shows a track's channels.
+  cut result), one at a time, click again to stop. V expands / collapses the selected row, Shift+V
+  with everything under it ("Expand all" / "Collapse all" are in the row menu). A tall row (Camera Cut, a track with several
+  section rows) centers its name. Double click (or F2, or Rename in the row menu) edits the name in place: Enter or a click elsewhere applies, Escape cancels. Drag reorders, the arrow shows a track's channels.
   Right click opens the row menu, a PopupMenu like the editor's own (an icon on every entry,
   shortcuts as accelerators): add track, add key at the playhead (as the row's key button), add /
   delete sub track, Pin / Lock / Enable as check items (a click toggles, the menu stays open),
   rename / move / delete track (a channel or group row: only "Delete", which removes its channels
-  with their keys), expand / collapse. The timeline's right click menu has icons and accelerators
-  too. With no sequence open the toolbar, "+" and the filter box are dimmed and the shortcuts do
+  with their keys), expand / collapse. Right click on the empty area under the rows opens the
+  Add menu. The timeline's right click menu has icons and accelerators too. With no sequence open the toolbar, "+" and the filter box are dimmed and the shortcuts do
   nothing.
 - **Names and icons**: a binding row shows the name of the node it resolved to, with the icon of
   the node's class. The preview's temporary nodes (a spawnable, the stand-in of a runtime binding)
@@ -194,15 +195,16 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   the inspector ("Light > Energy" for `light_energy`) with the icon of its value type; a track
   renamed by the user keeps that name.
 - **Timeline** (right): click or drag the ruler to scrub. Keys: click, Shift / Ctrl to add / toggle,
-  drag to move, Alt + drag to copy, drag in empty space (or over a section that is not selected)
-  to box select. Sections: click to select, drag a selected one to move it (up / down changes its
-  row), drag an end to trim (content stays in place), drag a top corner left / right for ease in /
+  drag to move, Alt + drag to copy, drag in empty space (or over an unselected section that covers
+  the whole sequence) to box select. Sections: click to select, drag to move (up / down changes
+  the row; a section that covers the whole sequence moves only once selected), drag an end to trim (content stays in place), drag a top corner left / right for ease in /
   out (the blend of the section: the handles show on selected sections and on clips).
   Markers: double click the marker strip to add, drag to move, right click for the kind (label,
-  gate, loop gate). Esc or right click cancels a drag. The wheel zooms (eased over a few frames,
-  around the playhead when it is in view), Shift + wheel or the middle button pans; rows scroll
-  with the wheel over the outliner, the scroll bar or the middle button. Right click the ruler for
-  the playback range. The ruler shows a short tick and a small label at the bottom for each
+  gate, loop gate). Esc or right click cancels a drag. Mouse as UE5 Sequencer: the wheel scrolls
+  the rows (as over the outliner), Shift + wheel pans in time, Ctrl + wheel zooms (eased over a few
+  frames, around the playhead when it is in view); a right or middle drag pans both ways; a right
+  click opens the menu; a middle click on a lane keys that track at the mouse. Right click the
+  ruler for the playback range (or `[` / `]` at the playhead). The ruler shows a short tick and a small label at the bottom for each
   labelled time (no minor ticks), and on top the playhead's badge with the current frame (seconds
   when the toolbar shows seconds). Times before 0 are negative seconds / frames, zero is always
   "0". When the playhead leaves the view (Stop, a jump, playback past the edge) the view follows:
@@ -250,12 +252,29 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   `CineBuilder.save()` will not overwrite them. A sequence changed on disk (a builder run, git) asks
   to reload.
 
-Shortcuts (while the panel has focus): Space play / pause, Left / Right one frame, `,` / `.`
-previous / next key or marker, Page Up / Page Down range start / end, Home / End expand / collapse
-the selected row (Ctrl: every row), Enter key the selected track, S key
-transform, M marker, F frame the selection, A frame all, Ctrl+C / Ctrl+V copy / paste keys at the
-playhead, Ctrl+D duplicate keys one frame later, Delete delete, 1 / 2 / 3 / 4 interpolation cubic /
-linear / constant / ease, Shift+C viewport lock, Shift+P Pilot.
+Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `editor/shortcuts.gd`):
+
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| Left / Right | One frame back / forward (Shift: 10 frames) |
+| Ctrl+Left / Ctrl+Right | Nudge the selected keys (or sections, or markers) one frame |
+| Up / Ctrl+Up | To the start / the end of the playback range (also Page Up / Page Down) |
+| `,` / `.` | Previous / next key, section bound or marker (Ctrl+Shift: markers only) |
+| `[` / `]` | Playback range start / end at the playhead |
+| Home, A, F | Fit the playback range, the whole sequence, the selection in the view |
+| `-` / `=` | Zoom out / in |
+| V / Shift+V | Expand or collapse the selected row / with everything under it |
+| F2 | Rename the selected row |
+| Enter | Key the selected track |
+| S, Shift+W / E / R | Key the transform; location / rotation / scale only |
+| M | Add a marker |
+| Ctrl+X / C / V, Ctrl+D | Cut / copy / paste keys at the playhead, duplicate one frame later |
+| Delete | Delete the selection |
+| 1 / 2 / 3 | Cubic: auto / user / break tangents |
+| 4 / 5 / 6 | Linear / constant / ease preset |
+| Ctrl+T, Ctrl+Shift+T, Ctrl+F | Focus the time field, switch frames / seconds, focus the row filter |
+| Shift+C, Shift+P | Viewport lock, Pilot |
 
 ## Camera shake and haptics
 
@@ -435,9 +454,11 @@ Open the project in Godot 4.7 with the plugin enabled, open `res://tests/scenes/
 double click `res://tests/sequences/standard.tres` in the FileSystem dock. (The demo world
 `res://demo/world/demo_world.tscn` with `res://demo/sequences/duet.tres` shows project tracks: the
 friend's poses move and a stand-in hero appears.) The "Sequencer" bottom
-panel opens. Messages go to the toolbar status and the Output dock. The spike tools are in the
-toolbar menu "Stage 0" (the bug icon at the end), Pilot (the camera icon) and Lock (the drop down
-next to it) are in the toolbar. Hover a toolbar icon for its name.
+panel opens. Messages go to the toolbar status and the Output dock. First switch on the project
+setting `cine_sequencer/debug_tools` (Project Settings, advanced) and reload the plugin: the spike
+tools are then in the toolbar menu "Stage 0" (the bug icon at the end) and Lock becomes a drop down
+with the candidates A to D (without the setting it is one toggle, candidate B). Pilot (the camera
+icon) is next to it. Hover a toolbar icon for its name.
 
 1. **Panel**: the panel opens on the sequence and the breadcrumb shows `demo > standard`. Drag the slider:
    the boxes move and the light changes. Selecting the `CinePlayer` node in the scene also opens it.

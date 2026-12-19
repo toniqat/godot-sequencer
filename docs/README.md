@@ -15,6 +15,7 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | `DESIGN_CAMERA.md` | 컷, 블렌드, 리그(레일 / 오빗 / 프레이밍 / 룩앳), 노이즈, 쉐이크, 임펄스 | 카메라 작업 전 |
 | `DESIGN_EDITOR.md` | 패널, 타임라인, 커브, 뷰포트 락 / Pilot, 미리보기 상태 복구, 편의 기능 | 에디터 UI 작업 전 |
 | `TOOLS.md` | 별도 애드온 `cine_tools`: Take Recorder, 골든 테스트, 라이브 링크 | 도구 작업 전 |
+| `UX_REVIEW.md` | UE5 시퀀서 / 타 타임라인 툴과 비교한 에디터 UI / UX 개선 제안 (영어, 채택 전 제안 목록) | 에디터 UI 개선 항목을 고를 때 |
 
 같은 내용을 두 문서에 쓰지 않습니다. `ROADMAP.md`는 "무엇을"만 쓰고 "어떻게"는 설계 문서의 절을 가리킵니다
 (예: `(RUNTIME 4.2)`).
@@ -35,7 +36,7 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | D10 | **지원 최소 버전 Godot 4.5.** 개발은 4.7 기준, 단위 시험과 문법 검사는 4.5 에서도 돌린다. 4.6 / 4.7 에서 생긴 API 는 쓰지 않는다 | 2026-12-17 |
 | D11 | **트랙 데이터와 동작 분리.** 시퀀스 파일은 플러그인 스크립트만 참조한다. 프로젝트 트랙은 `CineTrack` 데이터(`type` 이름)로 저장하고 동작은 등록한 `CineTrackHandler`가 맡는다. 핸들러가 없어도 시퀀스가 열리고 데이터가 보존된다 (RUNTIME 3.1, 6) | 2026-12-17 |
 | D12 | **가변 길이 구간은 Gate 정지로 표현.** 길이가 게임에 달린 일(걷기, 상호작용)은 이벤트 + 같은 시각의 게이트로 두고, 게임이 끝나면 게이트를 연다. 골든 비교는 `--align markers` (RUNTIME 4.6) | 2026-12-17 |
-| D13 | **단축키는 EDITOR 13 의 UE 기준 표 그대로**, 패널에 포커스가 있을 때만. `EditorSettings` 등록(재지정)은 8단계 | 2026-12-18 |
+| D13 | **단축키는 EDITOR 13 의 UE 기준 표 그대로**, 패널에 포커스가 있을 때만. `EditorSettings` 등록(재지정)은 8단계. Revised 2026-12-19: the table follows the UE5 Sequencer defaults also where it first differed (1 to 6 interpolation, Home, V / Shift + V), and the mouse follows UE (wheel, right drag, section drag) | 2026-12-18 |
 | D14 | **타임라인은 커스텀 `_draw` 한 장**(룰러, 레인, 키, 구간을 한 Control 이 그리고 히트 테스트). 키마다 노드를 두지 않는다 | 2026-12-18 |
 
 ## 저장소 구성
@@ -203,3 +204,23 @@ godot-sequencer/
     리소스 변경도 없음). 생성 스크립트로 다시 만들거나 되돌리면 된다. headless 씬 저장 때 dummy 렌더러의 썸네일
     오류(`texture_2d_get`)는 무시해도 된다.
   - 사용자 확인 대기 (마우스와 화면 필요): ROADMAP "0, 4단계 남은 항목".
+- 2026-12-19, UX review stage U1 (`UX_REVIEW.md`, UE muscle memory): user decisions: U1 only, replace the D13 keys
+  with the UE defaults, adopt A2 (right drag pans) and A4 (bounded sections move at once), commit per stage.
+  - Mouse: the wheel scrolls rows / Shift pans / Ctrl zooms, right or middle drag pans, right click opens the menu on
+    release, middle click keys the lane, a bounded section moves without selecting first (a whole-sequence one keeps
+    "select first"), right click on the empty outliner area opens the Add menu.
+  - Keys: new table in `editor/shortcuts.gd` (EDITOR 13). 1 / 2 / 3 = cubic auto / user / break
+    (`CineChannel.set_tangent_mode()` keeps the curve when leaving auto), 4 / 5 / 6 = linear / constant / ease, Home,
+    V / Shift + V, `[` `]`, F2, Up / Ctrl + Up, Shift / Ctrl + Left / Right (`Commands.nudge()`), `-` `=`,
+    Shift + W / E / R, Ctrl + X, Ctrl + T, Ctrl + Shift + T, Ctrl + F, `,` `.` also stop at section bounds,
+    Ctrl + Shift + `,` `.` markers.
+  - Cleanup: transport tooltips name the real keys; the "Stage 0" menu and the Lock A to D list are behind the
+    project setting `cine_sequencer/debug_tools`, users get one Lock toggle (mode B).
+  - Design change: the stage 8 plan "Ctrl + [ / ] = trim" was not UE. Trim is Ctrl + `,` / `.`; Ctrl + [ / ] is
+    reserved for "select before / after the playhead" (EDITOR 5.1, 13).
+  - Checked: unit tests 123 / 2124 checks on 4.7 (6 new: wheel, right / middle button, section press rule,
+    shortcut table, tangent modes, nudge / cut / jump times). Headless editor probe on a copy of the project (4.7,
+    removed after): every new key through the real `panel.handle_key()` on `duet.tres` (jumps, range, Home view,
+    V, F2, 1 to 6, nudge, cut + undo, Add menu, middle click key, Lock toggle).
+  - Not checked: Godot 4.5 (no 4.5 build on this PC; no 4.6+ API was added). Mouse feel on a real screen: ROADMAP
+    "U1" under the GUI checks.

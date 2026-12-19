@@ -62,6 +62,10 @@ Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미�
 버튼은 정사각형이고 위아래 여백을 두고 가운데 놓인다: 바 높이는 가장 높은 컨트롤이 정한 그대로 두고, 시간 입력칸과
 Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`toolbar.gd`의 `_fit_height`).
 
+Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button uses). The stage 0 tools (the
+"Stage 0" spike menu and the Lock A to D candidate list in place of the toggle) show only with the project setting
+`cine_sequencer/debug_tools` (default off, read when the toolbar is built: reload the plugin after changing it).
+
 오른쪽 끝은 브레드크럼 `<씬 아이콘> 씬 > <리소스 아이콘> 시퀀스 *` (`*` = 저장 안 됨). 씬과 시퀀스는 각각 따로
 누르는 버튼이다. 씬 버튼: 에디터에 열린 씬과 최근 시퀀스들의 씬, "Browse...". 시퀀스가 열려 있으면 고른 뒤
 "Change"(시퀀스의 `preview_scene`을 그 씬으로, Undo 한 단계) / "Open only"(씬만 연다)를 묻는다. 시퀀스 버튼: 이
@@ -75,7 +79,8 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
 - 바인딩 추가: 씬 트리에서 선택한 노드를 Possessable 로 / 파일 시스템의 씬을 Spawnable 로 / "빈 바인딩"(런타임
   오버라이드 전용, 미리보기 대역 지정) / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
 - 트랙 추가 메뉴는 `CineRegistry` 기반이라 프로젝트 트랙이 자동으로 뜬다. `binding_filter`로 대상에 맞는 것만.
-- 이름 변경, 순서 드래그, 색 라벨.
+- 이름 변경, 순서 드래그, 색 라벨. Rename: double click, F2 on the selected row, or the row menu. Right click on the
+  empty area under the rows opens the Add menu (the same entries as "+").
 - **상단 바**: 씬 독처럼 납작한 "+"(Add) 아이콘 버튼, 그 오른쪽에 검색창.
 - **검색**: "+"(Add) 오른쪽 검색창이 행을 이름으로 거른다 (`rows.gd`의 `filter`, 대소문자 무시). 일치한 행, 그 위의
   행들(필터가 있는 동안만 펼침, 사용자의 펼침 상태는 그대로), 일치한 행 아래의 행들을 남긴다. 필터 중에 접은 행은
@@ -147,16 +152,23 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
 
 ## 5. 타임라인
 
-- 룰러(프레임 / 초), 재생 헤드 드래그 = 스크럽, 줌(휠, 헤드 중심) / 팬(가운데 버튼, Shift + 휠), 전체 보기(F).
-  행 스크롤은 아웃라이너 위 휠, 스크롤바, 가운데 버튼. 룰러는 아래쪽에 작은 눈금과 작은 숫자(보조 눈금 없음), 위쪽에
+- Ruler (frames / seconds), drag the playhead = scrub. Mouse as UE5 Sequencer: the wheel scrolls the rows (the same
+  distance over the outliner and the timeline, `TimelineView.WHEEL_PX`), Shift + wheel pans in time, Ctrl + wheel
+  zooms (eased, around the playhead when it is in view). A right or middle drag pans both axes. A right click
+  without a drag (the mouse stayed inside `DRAG_PX`) opens the context menu on release; a middle click without a
+  drag on a lane keys that track at the mouse ("Key here"). Frame the selection: F, frame all: A, Home.
+  룰러는 아래쪽에 작은 눈금과 작은 숫자(보조 눈금 없음), 위쪽에
   재생 헤드의 현재 프레임 배지. 재생 헤드가 뷰 밖으로 나가면(Stop, 점프, 재생) 뷰가 따라간다: 재생은 페이지 넘김,
   점프는 가운데로.
 - 키 레인: 키 선택(클릭, Shift / Ctrl 추가, 박스 선택), 드래그 이동(스냅), 복사 / 붙여넣기(헤드 위치 기준), 삭제,
   복제(Alt + 드래그).
-- 구간 막대: 선택된 구간의 몸통 드래그 = 이동(위아래로 줄(row) 이동, 겹치기), 양 끝 드래그 = 길이 조절(시작을
-  자르면 `clip_in`이 따라가서 내용은 제자리), 위쪽 모서리 드래그 = ease in / out 길이. **선택되지 않은 구간의 몸통을
-  드래그하면 박스 선택**이 되고 클릭하면 그 구간이 선택된다 (구간이 트랙 전체를 덮는 경우가 많아서, 몸통 드래그가
-  항상 이동이면 키 박스 선택을 시작할 곳이 없다). 겹친 부분의 교차 페이드 그림은 8단계.
+- Section bars: drag the body = move (up / down changes the row, sections may overlap), drag an end = trim (cutting
+  the start moves `clip_in`, the content stays in place), drag a top corner = ease in / out length. A bounded
+  section moves at once, selected or not (as UE). **The exception is a section that covers the whole sequence**
+  (`TimelineView.spans_sequence`: the usual single section of a Transform or Property track): while it is not
+  selected a drag over its body box-selects keys and a click selects it, because there would be no place to start
+  a box select otherwise; once selected it moves too. Ctrl + click toggles a section instead of grabbing it.
+  겹친 부분의 교차 페이드 그림은 8단계.
 - 블렌드 핸들: 구간 위쪽 모서리를 좌우로 끌면 ease in / out 이 생긴다. 클립(하위 트랙의 구간)과 선택된 구간에는
   모서리에 삼각형 핸들을 그리고, 블렌드가 아직 닿지 않은 부분은 어둡게 칠한다. 클립은 선택하지 않아도 몸통 드래그로
   바로 움직인다. 카메라 컷 구간은 우클릭 메뉴 "Blending"을 켠 뒤에만 모서리가 블렌드 핸들이 된다: 왼쪽은 앞 컷에서의
@@ -175,7 +187,7 @@ Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`to
 | 기능 | 동작 |
 |---|---|
 | 구간 분할 | 헤드 위치에서 선택 구간을 둘로 (Ctrl + /). 채널 키는 양쪽에 나뉘고 경계에 키 삽입 |
-| 트림 | 구간 시작 / 끝을 헤드로 자름 (Ctrl + [ / ]). `clip_in` 보정으로 내용은 제자리 |
+| 트림 | 구간 시작 / 끝을 헤드로 자름 (Ctrl + , / Ctrl + . as UE). `clip_in` 보정으로 내용은 제자리 |
 | 리플 | 리플 모드에서 구간 / 키를 옮기거나 지우면 그 뒤의 모든 것이 같이 밀림 / 당겨짐. 범위: 트랙 / 전체 |
 | 시간 삽입 / 삭제 | 헤드 위치에 N 프레임 삽입, 재생 범위 삭제 (전체 리플, 시퀀스 길이 변경) |
 | 키 시간 스케일 | 선택 키 무리의 양 끝 핸들을 끌어 비율로 늘림 / 줄임 (Ctrl + 드래그: 반대쪽 기준). 숫자 입력 대화상자 |
@@ -354,27 +366,45 @@ headless 실행도 지원한다: `-s res://addons/cine_sequencer/editor/validate
 (예: `--map={map} --cine={seq}`)을 프로젝트가 정의하고, 대화상자에서 해상도 / fps / 범위 / 출력 경로를 고른다.
 게임 쪽이 그 인자를 받아 시퀀스를 재생하는 것은 프로젝트 몫.
 
-## 13. 단축키 (UE 기준, 결정 D13)
+## 13. Shortcuts (UE5 Sequencer defaults, decision D13)
 
-| 키 | 동작 |
+The table is `editor/shortcuts.gd` (`action_of(event)` -> action name, run by `panel.gd` `handle_key()`).
+Ctrl stands for Ctrl or Cmd.
+
+| Key | Action |
 |---|---|
-| Space | 재생 / 정지 |
-| Left / Right | 한 프레임 앞 / 뒤 |
-| , / . | 이전 / 다음 키 |
-| Page Up / Page Down | Start / end (playback range) |
-| Home / End | Expand / collapse the selected row and everything under it (Ctrl: every row) |
-| Enter | 선택 트랙에 키 |
-| S | Transform 키 (위치 + 회전 + 스케일) |
-| M | 마커 추가 |
-| F / A | 선택 보기 / 전체 보기 |
-| Ctrl + / | 구간 분할 |
-| Ctrl + [ / ] | 트림 시작 / 끝 |
-| Ctrl + D | 선택 키 복제 (한 프레임 뒤에) |
-| Ctrl + C / Ctrl + V | 키 복사 / 재생 헤드에 붙여넣기 |
-| Delete | 선택 삭제 (선택이 없으면 선택한 트랙 / 바인딩) |
-| 1 / 2 / 3 / 4 | 보간 cubic auto / linear / constant / ease |
-| Shift + C | 뷰포트 락 토글 |
-| Shift + P | Pilot 토글 |
+| Space | Play / pause |
+| Left / Right | One frame back / forward |
+| Shift + Left / Right | 10 frames back / forward |
+| Ctrl + Left / Right | Nudge the selection one frame (the keys; without keys the sections; without both the markers) |
+| Up / Ctrl + Up | To the start / the end (of the playback range). Page Up / Page Down do the same until shots exist (stage 7: previous / next shot) |
+| , / . | Previous / next key, section bound or marker |
+| Ctrl + Shift + , / . | Previous / next marker |
+| [ / ] | Playback range start / end at the playhead |
+| Home | Fit the playback range in the view (the whole sequence without one) |
+| F / A | Frame the selection / the whole sequence |
+| - / = | Zoom out / in around the playhead |
+| V / Shift + V | Expand or collapse the selected row / with everything under it |
+| F2 | Rename the selected row |
+| Enter | Key the selected track |
+| S | Key the transform (location + rotation + scale) |
+| Shift + W / E / R | Key location / rotation / scale only |
+| M | Add a marker |
+| Ctrl + X / C / V | Cut / copy keys / paste at the playhead |
+| Ctrl + D | Duplicate the selected keys one frame later |
+| Delete | Delete the selection (without one: the selected track / binding) |
+| 1 / 2 / 3 | Cubic with auto / user / break tangents (user and break keep the current slopes) |
+| 4 / 5 / 6 | Linear / constant / ease preset |
+| Ctrl + T / Ctrl + Shift + T | Focus the time field / switch frames and seconds |
+| Ctrl + F | Focus the row filter |
+| Shift + C | Viewport lock on / off |
+| Shift + P | Pilot on / off |
 
-패널에 포커스가 있을 때만 동작한다 (에디터 전역 단축키와 충돌 방지). 4단계에서 이 표대로 구현했다 (구간 분할 /
-트림은 8단계). `EditorSettings`에 등록해 바꿀 수 있게 하는 것은 8단계.
+Only while the panel has focus (no clash with the editor's global shortcuts). Changed on 2026-12-19 (UX review
+stage U1) to follow UE: 1 to 4 were cubic / linear / constant / ease, Home / End expanded / collapsed rows.
+Differences from UE kept on purpose: Ctrl + D copies one frame later (a copy on the same frame would not show),
+A frames all (not a UE key), End is unused (UE: fit the range to the shots).
+
+Planned for stage 8: split a section (Ctrl + /), trim to the playhead (Ctrl + , / Ctrl + .), select everything
+before / after the playhead (Ctrl + [ / ]), J / K / L shuttle, and registering the table in `EditorSettings` so it
+can be rebound.

@@ -554,8 +554,10 @@ func test_timeline_sections_and_markers() -> void:
 	_move(tl, Vector2(170, my))
 	_mouse(tl, Vector2(170, my), false)
 	near(m.time, 1.7, 1e-6, "marker moved")
-	# Right click opens the context menu; keys go to the host.
+	# Right click (press and release in place) opens the context menu; keys go to the host.
 	_mouse(tl, Vector2(500, 2), true, MOUSE_BUTTON_RIGHT)
+	ok(not host.log.has("menu ruler"), "no menu on the right press")
+	_mouse(tl, Vector2(500, 2), false, MOUSE_BUTTON_RIGHT)
 	ok(host.log.has("menu ruler"), "ruler menu")
 	var k := InputEventKey.new()
 	k.keycode = KEY_SPACE
@@ -1259,3 +1261,277 @@ func test_recent_list() -> void:
 	eq(l.size(), Toolbar.MAX_RECENT, "capped")
 	l = Toolbar.push_recent(l, "res://new.tres", "", func(p): return p != "res://x19.tres")
 	ok(not l.any(func(e): return e.path == "res://x19.tres"), "gone files dropped")
+
+
+# --- UE style mouse and keys (UX review stage U1) -----------------------------------------------------
+
+const Shortcuts := preload("res://addons/cine_sequencer/editor/shortcuts.gd")
+
+
+func _wheel(c: Control, pos: Vector2, button: int, mods := {}) -> void:
+	_mouse(c, pos, true, button, mods)
+	_mouse(c, pos, false, button, mods)
+
+
+func test_wheel_scrolls_rows() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var ol: Control = host.outliner
+	tl.size = Vector2(1000, 100)   # lower than the rows, so they can scroll
+	ol.size = Vector2(250, 100 - TimelineView.HEAD_H)
+	ok(host.rows.height > tl.size.y - TimelineView.HEAD_H, "rows taller than the view")
+	var t0: float = tl.t0
+	var pps: float = tl.pps
+	_wheel(tl, Vector2(300, 80), MOUSE_BUTTON_WHEEL_DOWN)
+	var step: float = tl.scroll_y
+	near(step, TimelineView.WHEEL_PX, 1e-6, "the wheel scrolls the rows")
+	near(tl.t0, t0, 1e-9, "the wheel does not pan")
+	near(tl.pps, pps, 1e-9, "the wheel does not zoom")
+	ok(tl._zoom_target < 0.0, "no zoom started")
+	_wheel(tl, Vector2(300, 80), MOUSE_BUTTON_WHEEL_UP)
+	near(tl.scroll_y, 0.0, 1e-6, "and back")
+	# The same distance over the outliner.
+	_wheel(ol, Vector2(100, 20), MOUSE_BUTTON_WHEEL_DOWN)
+	near(tl.scroll_y, step, 1e-6, "one tick over the outliner scrolls as far")
+	_wheel(ol, Vector2(100, 20), MOUSE_BUTTON_WHEEL_UP)
+	# Shift pans in time, Ctrl zooms.
+	_wheel(tl, Vector2(300, 80), MOUSE_BUTTON_WHEEL_DOWN, {"shift": true})
+	ok(tl.t0 > t0, "shift + wheel down pans later")
+	near(tl.scroll_y, 0.0, 1e-6, "shift + wheel does not scroll rows")
+	_wheel(tl, Vector2(300, 80), MOUSE_BUTTON_WHEEL_UP, {"ctrl": true})
+	ok(tl._zoom_target > pps, "ctrl + wheel up zooms in")
+	near(tl.scroll_y, 0.0, 1e-6, "ctrl + wheel does not scroll rows")
+
+
+func test_right_drag_pans_and_middle_click_keys() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var tt := seq.bindings[0].find_track("Transform")
+	var ri: int = host.rows.index_of_track(tt)
+	var y: float = tl.row_top(ri) + host.rows.rows[ri].h * 0.5
+	# Right drag: pans, no menu on release.
+	_mouse(tl, Vector2(300, y), true, MOUSE_BUTTON_RIGHT)
+	_move(tl, Vector2(301, y))
+	near(tl.t0, 0.0, 1e-9, "inside the drag threshold nothing moves")
+	_move(tl, Vector2(250, y))
+	near(tl.t0, 0.5, 1e-6, "right drag pans in time")
+	_mouse(tl, Vector2(250, y), false, MOUSE_BUTTON_RIGHT)
+	eq(host.log.filter(func(l): return l.begins_with("menu")), [], "no menu after a right drag")
+	eq(tl._drag, "", "pan ended")
+	tl.t0 = 0.0
+	# Right click in place: the menu, on release.
+	_mouse(tl, Vector2(300, y), true, MOUSE_BUTTON_RIGHT)
+	_move(tl, Vector2(301, y))
+	_mouse(tl, Vector2(301, y), false, MOUSE_BUTTON_RIGHT)
+	eq(host.log.filter(func(l): return l.begins_with("menu")).size(), 1, "menu after a right click")
+	# Middle drag still pans; a middle click keys the lane under the mouse.
+	_mouse(tl, Vector2(300, y), true, MOUSE_BUTTON_MIDDLE)
+	_move(tl, Vector2(200, y))
+	_mouse(tl, Vector2(200, y), false, MOUSE_BUTTON_MIDDLE)
+	near(tl.t0, 1.0, 1e-6, "middle drag pans")
+	eq(host.log.filter(func(l): return l.begins_with("key here")), [], "no key after a middle drag")
+	tl.t0 = 0.0
+	_mouse(tl, Vector2(330, y), true, MOUSE_BUTTON_MIDDLE)
+	_mouse(tl, Vector2(330, y), false, MOUSE_BUTTON_MIDDLE)
+	eq(host.log.filter(func(l): return l.begins_with("key here")), ["key here section 3.300"], "middle click keys")
+	_mouse(tl, Vector2(330, 5), true, MOUSE_BUTTON_MIDDLE)
+	_mouse(tl, Vector2(330, 5), false, MOUSE_BUTTON_MIDDLE)
+	eq(host.log.filter(func(l): return l.begins_with("key here")).size(), 1, "not on the ruler")
+	# A right press during a drag cancels it and opens no menu.
+	var k: Dictionary = tl.row_keys(ri)[1]
+	var c: CineChannel = tt.sections[0].channels[&"loc.x"]
+	var menus: int = host.log.filter(func(l): return l.begins_with("menu")).size()
+	_mouse(tl, Vector2(k.x, k.y), true)
+	_move(tl, Vector2(k.x + 60, k.y))
+	_mouse(tl, Vector2(k.x + 60, k.y), true, MOUSE_BUTTON_RIGHT)
+	_mouse(tl, Vector2(k.x + 60, k.y), false, MOUSE_BUTTON_RIGHT)
+	_mouse(tl, Vector2(k.x + 60, k.y), false)
+	near(c.times[1], 2.0, 1e-6, "right press cancelled the key drag")
+	eq(host.log.filter(func(l): return l.begins_with("menu")).size(), menus, "no menu after the cancel")
+	# Outliner: a right click under the rows opens the Add menu.
+	_mouse(host.outliner, Vector2(100, 390), true, MOUSE_BUTTON_RIGHT)
+	ok(host.log.has("add menu"), "add menu on the empty outliner area")
+
+
+func test_bounded_section_moves_at_once() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var cmd: Commands = host.cmd
+	var pt := seq.bindings[0].find_track("Property")
+	var s: CineSection = pt.sections[0]
+	var ri: int = host.rows.index_of_track(pt)
+	ok(tl.spans_sequence(s), "the builder's section covers the sequence")
+	# Whole-sequence section, not selected: a drag box-selects, the section stays.
+	var rect: Rect2 = tl._section_rect(ri, s)
+	var y := rect.get_center().y
+	_mouse(tl, Vector2(150, y - 4), true)
+	_move(tl, Vector2(250, y + 4))
+	_mouse(tl, Vector2(250, y + 4), false)
+	near(s.start, 0.0, 1e-6, "a whole-sequence section does not move unselected")
+	eq(host.sel.sections.size(), 0, "and is not selected by the box")
+	# Bounded (1 s to 3 s), not selected: the drag moves it at once, one undo step.
+	cmd.begin("Resize")
+	cmd.resize_section_live(s, 1, 3.0)
+	cmd.commit()
+	cmd.begin("Move")
+	cmd.move_sections_live([s], 0.5)
+	cmd.commit()
+	near(s.start, 0.5, 1e-6, "bounded start")
+	ok(not tl.spans_sequence(s), "bounded now")
+	host.sel.clear()
+	rect = tl._section_rect(ri, s)
+	var body := Vector2(rect.position.x + 130, y)
+	eq(tl.hit(body).kind, "section", "section body")
+	_mouse(tl, body, true)
+	_move(tl, body + Vector2(40, 0))
+	_move(tl, body + Vector2(100, 0))
+	_mouse(tl, body + Vector2(100, 0), false)
+	near(s.start, 1.5, 1e-6, "bounded section moved without selecting first")
+	eq(host.sel.sections, [s], "and is selected")
+	ur.undo()
+	near(s.start, 0.5, 1e-6, "one undo step")
+	# Ctrl + click still toggles instead of grabbing.
+	host.sel.clear()
+	_mouse(tl, body, true, MOUSE_BUTTON_LEFT, {"ctrl": true})
+	_mouse(tl, body, false, MOUSE_BUTTON_LEFT, {"ctrl": true})
+	eq(host.sel.sections, [s], "ctrl + click selects")
+
+
+func _key(code: int, mods := {}) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = code as Key
+	e.pressed = true
+	e.shift_pressed = mods.get("shift", false)
+	e.ctrl_pressed = mods.get("ctrl", false)
+	return e
+
+
+func test_shortcut_table() -> void:
+	var c := {"ctrl": true}
+	var s := {"shift": true}
+	var cs := {"ctrl": true, "shift": true}
+	var table := [
+		[KEY_SPACE, {}, "play"],
+		[KEY_LEFT, {}, "step_back"], [KEY_RIGHT, {}, "step_forward"],
+		[KEY_LEFT, s, "jump_back"], [KEY_RIGHT, s, "jump_forward"],
+		[KEY_LEFT, c, "nudge_back"], [KEY_RIGHT, c, "nudge_forward"],
+		[KEY_UP, {}, "go_start"], [KEY_UP, c, "go_end"],
+		[KEY_PAGEUP, {}, "go_start"], [KEY_PAGEDOWN, {}, "go_end"],
+		[KEY_COMMA, {}, "prev_key"], [KEY_PERIOD, {}, "next_key"],
+		[KEY_COMMA, cs, "prev_marker"], [KEY_PERIOD, cs, "next_marker"],
+		[KEY_COMMA, c, ""], [KEY_PERIOD, c, ""],
+		[KEY_HOME, {}, "frame_range"], [KEY_HOME, c, ""], [KEY_END, {}, ""],
+		[KEY_A, {}, "frame_all"], [KEY_A, c, ""],
+		[KEY_F, {}, "frame_selection"], [KEY_F, c, "focus_filter"],
+		[KEY_V, {}, "toggle_expand"], [KEY_V, s, "toggle_expand_deep"], [KEY_V, c, "paste"],
+		[KEY_ENTER, {}, "key_track"], [KEY_S, {}, "key_transform"], [KEY_S, c, ""],
+		[KEY_W, s, "key_loc"], [KEY_E, s, "key_rot"], [KEY_R, s, "key_scale"],
+		[KEY_W, {}, ""], [KEY_E, {}, ""], [KEY_R, {}, ""],
+		[KEY_M, {}, "add_marker"],
+		[KEY_D, c, "duplicate"], [KEY_C, c, "copy"], [KEY_X, c, "cut"], [KEY_X, {}, ""],
+		[KEY_C, s, "toggle_lock"], [KEY_P, s, "toggle_pilot"],
+		[KEY_T, c, "focus_time"], [KEY_T, cs, "toggle_time_display"], [KEY_T, {}, ""],
+		[KEY_DELETE, {}, "delete"], [KEY_F2, {}, "rename"],
+		[KEY_BRACKETLEFT, {}, "range_start"], [KEY_BRACKETRIGHT, {}, "range_end"],
+		[KEY_BRACKETLEFT, c, ""], [KEY_BRACKETRIGHT, c, ""],
+		[KEY_MINUS, {}, "zoom_out"], [KEY_EQUAL, {}, "zoom_in"],
+		[KEY_1, {}, "interp_auto"], [KEY_2, {}, "interp_user"], [KEY_3, {}, "interp_break"],
+		[KEY_4, {}, "interp_linear"], [KEY_5, {}, "interp_constant"], [KEY_6, {}, "interp_ease"],
+		[KEY_7, {}, ""], [KEY_Z, c, ""],
+	]
+	for row in table:
+		eq(Shortcuts.action_of(_key(row[0], row[1])), row[2],
+				"%s %s" % [OS.get_keycode_string(row[0]), row[1]])
+
+
+func test_tangent_modes_keep_the_curve() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var tt := seq.bindings[0].find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	var c: CineChannel = s.channels[&"loc.x"]
+	# Three rising keys, cubic: the middle one has a slope.
+	cmd.key_values(tt, 1.0, {&"loc.x": 1.0}, CineChannel.Interp.CUBIC)
+	cmd.set_interp([Selection.key(tt, s, 0.0, &"loc.x"), Selection.key(tt, s, 1.0, &"loc.x")], CineChannel.Interp.CUBIC)
+	eq(c.key_count(), 3, "three keys")
+	eq(c.tangent_modes[1], CineChannel.TangentMode.AUTO, "auto by default")
+	var before := [c.sample(0.4), c.sample(1.0), c.sample(1.6)]
+	var mid := [Selection.key(tt, s, 1.0, &"loc.x")]
+	cmd.set_interp(mid, CineChannel.Interp.CUBIC, "", CineChannel.TangentMode.USER)
+	eq(c.tangent_modes[1], CineChannel.TangentMode.USER, "user tangents")
+	ok(absf(c.tan_in[1]) > 0.1, "the automatic slope became the stored one")
+	near(c.tan_out[1], c.tan_in[1], 1e-9, "user: one slope")
+	near(c.sample(0.4), before[0], 1e-6, "curve unchanged before the key")
+	near(c.sample(1.6), before[2], 1e-6, "curve unchanged after the key")
+	cmd.set_interp(mid, CineChannel.Interp.CUBIC, "", CineChannel.TangentMode.BREAK)
+	eq(c.tangent_modes[1], CineChannel.TangentMode.BREAK, "broken tangents")
+	near(c.sample(1.6), before[2], 1e-6, "curve unchanged by break")
+	# A stored slope stays when the neighbours move (auto would follow them).
+	c.values[2] = 40.0
+	var held: float = c.tan_in[1]
+	near(c._slope_in(1), held, 1e-9, "the stored slope is used")
+	cmd.set_interp(mid, CineChannel.Interp.CUBIC)
+	eq(c.tangent_modes[1], CineChannel.TangentMode.AUTO, "back to auto")
+	ok(absf(c._slope_in(1) - held) > 0.1, "auto follows the neighbours again")
+	cmd.set_interp(mid, CineChannel.Interp.LINEAR)
+	eq(c.interps[1], CineChannel.Interp.LINEAR, "linear")
+	ur.undo()
+	eq(c.interps[1], CineChannel.Interp.CUBIC, "undo")
+
+
+func test_nudge_cut_and_jump_times() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var cmd: Commands = host.cmd
+	var tt := seq.bindings[0].find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	var c: CineChannel = s.channels[&"loc.x"]
+	var frame := 1.0 / seq.fps
+	# Nudge keys one frame, one undo step, the selection follows.
+	host.sel.set_keys([Selection.key(tt, s, 2.0)])
+	host.sel.keys = cmd.nudge(host.sel, frame)
+	near(c.times[1], 2.0 + frame, 1e-6, "key nudged one frame")
+	near(s.channels[&"loc.y"].times[1], 2.0 + frame, 1e-6, "every channel of the key")
+	near(host.sel.keys[0].t, 2.0 + frame, 1e-6, "selection follows")
+	ur.undo()
+	near(c.times[1], 2.0, 1e-6, "undo nudge")
+	# Without keys: the sections; without both: the markers.
+	host.sel.clear()
+	host.sel.select_section(s)
+	cmd.nudge(host.sel, -frame)
+	near(s.start, -frame, 1e-6, "section nudged")
+	ur.undo()
+	host.sel.clear()
+	host.sel.select_marker(seq.markers[0])
+	cmd.nudge(host.sel, frame)
+	near(seq.markers[0].time, 3.0 + frame, 1e-6, "marker nudged")
+	ur.undo()
+	near(seq.markers[0].time, 3.0, 1e-6, "undo marker nudge")
+	# Cut = copy + delete under its own action name.
+	var keys := [Selection.key(tt, s, 2.0)]
+	var clip := Commands.copy_keys(keys)
+	cmd.delete_keys(keys, "Cut keys")
+	eq(c.key_count(), 1, "cut removed the key")
+	cmd.paste_keys(clip, 2.5)
+	near(c.times[1], 2.5, 1e-6, "pasted at 2.5 s")
+	ur.undo()
+	ur.undo()
+	near(c.times[1], 2.0, 1e-6, "undo cut")
+	# Jump targets: keys (0, 1, 1.5 event, 2), section bounds (0, 4), the marker (3).
+	var all: Array = tl.nav_times()
+	near(TimelineView.next_time(all, 0.0, 1), 1.0, 1e-6, "next: the key at 1 s")
+	near(TimelineView.next_time(all, 2.0, 1), 3.0, 1e-6, "next: the marker")
+	near(TimelineView.next_time(all, 3.0, 1), 4.0, 1e-6, "next: the section end")
+	ok(is_inf(TimelineView.next_time(all, 4.0, 1)), "nothing after the end")
+	near(TimelineView.next_time(all, 4.0, -1), 3.0, 1e-6, "previous: the marker")
+	near(TimelineView.next_time(all, 1.5, -1), 1.0, 1e-6, "previous: the key before")
+	ok(is_inf(TimelineView.next_time(all, 0.0, -1)), "nothing before the start")
+	var marks: Array = tl.nav_times(false, false, true)
+	eq(marks.size(), 1, "markers only")
+	near(TimelineView.next_time(marks, 0.0, 1), 3.0, 1e-6, "next marker")
+	var only_keys: Array = tl.nav_times(true, false, false)
+	ok(is_inf(TimelineView.next_time(only_keys, 2.0, 1)), "keys only: no bound after the last key")

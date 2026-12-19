@@ -1,8 +1,9 @@
 @tool
 extends HBoxContainer
 ## Sequencer toolbar (DESIGN_EDITOR 3): transport, time field, loop, frames / seconds, snap, auto
-## key, stop at gates, Pilot, Lock (stage 0 candidates), save, sequence settings and the stage 0
-## spike tools. Buttons never take focus, so shortcuts keep going to the timeline.
+## key, stop at gates, Pilot, Lock, save, sequence settings. With the project setting
+## DEBUG_SETTING also the stage 0 lock candidates and spike tools. Buttons never take focus, so
+## shortcuts keep going to the timeline.
 ## The buttons are flat icon buttons like the ones above the editor viewport: the icons come from
 ## the editor theme ("EditorIcons") and the name is in the tooltip. Where the theme has no such icon
 ## (outside the editor) a button shows its text instead. Icon buttons are square and centred with a
@@ -25,6 +26,9 @@ const PAD := 3.0
 const FIELD_STYLES := ["normal", "read_only", "focus", "hover", "pressed", "hover_pressed", "disabled"]
 ## Most entries of the recent sequences list.
 const MAX_RECENT := 12
+## Project setting (default off, registered by plugin.gd): shows the "Stage 0" spike menu and the
+## Lock A to D candidates in place of the Lock toggle. Read when the toolbar is built.
+const DEBUG_SETTING := "cine_sequencer/debug_tools"
 
 var panel: Object
 
@@ -37,6 +41,8 @@ var snap_btn: Button
 var autokey_btn: Button
 var gates_btn: Button
 var pilot_btn: Button
+## The Lock toggle users see, and the stage 0 lock candidates (only with DEBUG_SETTING).
+var lock_btn: Button
 var lock_opt: OptionButton
 ## Godot 4.5 only: move the panel to its own window and back. Hidden on 4.6+ (the dock floats).
 var float_btn: Button
@@ -58,22 +64,22 @@ var _fitting := false
 
 func build() -> void:
 	add_theme_constant_override("separation", 2)
-	_btn("PageFirst", "|<", "To start / range start (Home)", func(): panel.go_start())
+	_btn("PageFirst", "|<", "To start / range start (Up, Page Up)", func(): panel.go_start())
 	_btn("PagePrevious", "<", "Previous frame (Left)", func(): panel.step_frames(-1))
 	play_btn = _btn("Play", "Play", "Play / pause (Space)", func(): panel.toggle_play())
 	_btn("PageNext", ">", "Next frame (Right)", func(): panel.step_frames(1))
-	_btn("PageLast", ">|", "To end / range end (End)", func(): panel.go_end())
+	_btn("PageLast", ">|", "To end / range end (Ctrl+Up, Page Down)", func(): panel.go_end())
 	_btn("Stop", "Stop", "Stop and go back to the start", func(): panel.stop())
 	loop_btn = _toggle("Loop", "Loop", "Loop playback", func(on): panel.set_loop(on))
 	_sep()
 	time_edit = LineEdit.new()
 	time_edit.custom_minimum_size.x = 64
-	time_edit.tooltip_text = "Current time. Type a frame (or seconds) and press Enter"
+	time_edit.tooltip_text = "Current time (Ctrl+T). Type a frame (or seconds) and press Enter"
 	time_edit.text_submitted.connect(func(text): panel.time_typed(text))
 	add_child(time_edit)
 	length_label = Label.new()
 	add_child(length_label)
-	frames_btn = _toggle("Time", "Frames", "Show frames (on) or seconds (off)", func(on): panel.set_show_frames(on))
+	frames_btn = _toggle("Time", "Frames", "Show frames (on) or seconds (off) (Ctrl+Shift+T)", func(on): panel.set_show_frames(on))
 	frames_btn.set_pressed_no_signal(true)
 	_sep()
 	snap_btn = _toggle("Snap", "Snap", "Snap to frames, keys, section edges, markers and the playhead", func(on): panel.set_snap(on))
@@ -82,7 +88,14 @@ func build() -> void:
 	gates_btn = _toggle("Breakpoint", "Stop at gates", "Stop at gates: playback waits at gates (off: gates open at once)", func(on): panel.set_stop_at_gates(on))
 	_sep()
 	pilot_btn = _toggle("Camera3D", "Pilot", "Pilot: fly the selected camera with the editor view (Shift+P)", func(on): panel.set_pilot(on))
+	# Users get one Lock toggle (candidate B, the one the outliner's camera button uses); the stage 0
+	# candidates A to D and the spike menu show with the project setting DEBUG_SETTING.
+	var debug := debug_tools()
+	lock_btn = _toggle("Lock", "Lock", "Lock: the 3D view looks through the camera cut (Shift+C)", func(on):
+		panel.set_lock(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA if on else ViewportLock.LockMode.OFF))
+	lock_btn.visible = not debug
 	lock_opt = OptionButton.new()
+	lock_opt.visible = debug
 	lock_opt.focus_mode = Control.FOCUS_NONE
 	lock_opt.flat = true
 	lock_opt.tooltip_text = "Viewport lock (stage 0 candidates, Shift+C toggles)"
@@ -102,6 +115,7 @@ func build() -> void:
 	pm.add_item("Restore now", 2)
 	pm.add_item("Re-apply", 3)
 	pm.id_pressed.connect(func(id): panel.spike(id))
+	spike.visible = debug
 	add_child(spike)
 	float_btn = _toggle("MakeFloating", "Float", "Open the Sequencer in its own window (off: back to the bottom panel)", func(on): panel.set_floating(on))
 	float_btn.visible = false
@@ -205,6 +219,16 @@ static func push_recent(list: Array, path: String, scene: String, exists := Call
 	return out
 
 
+static func debug_tools() -> bool:
+	return bool(ProjectSettings.get_setting(DEBUG_SETTING, false))
+
+
+## Shows a viewport lock mode (ViewportLock.LockMode) on the Lock toggle and the candidate list.
+func show_lock(mode: int) -> void:
+	lock_opt.select(mode)
+	lock_btn.set_pressed_no_signal(mode != ViewportLock.LockMode.OFF)
+
+
 static func _scale() -> float:
 	return EditorInterface.get_editor_scale() if Engine.is_editor_hint() else 1.0
 
@@ -229,7 +253,7 @@ func _fit_height() -> void:
 	custom_minimum_size.y = 0
 	var h := 0.0
 	for c in get_children():
-		if c is Control and not c is VSeparator:
+		if c is Control and c.visible and not c is VSeparator:
 			h = maxf(h, c.get_combined_minimum_size().y)
 	var side := roundf(h - 2.0 * PAD * _scale())
 	if side < 12.0:

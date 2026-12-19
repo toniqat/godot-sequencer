@@ -77,8 +77,10 @@ static func remove_keys(c: CineChannel, at: Array) -> void:
 		c.remove_key(idx[k])
 
 
-## Sets the interpolation (and ease preset) of the keys at the given local times.
-static func set_interp(c: CineChannel, at: Array, interp: int, ease_name := "") -> void:
+## Sets the interpolation (and ease preset) of the keys at the given local times. tangent: the
+## CineChannel.TangentMode of a cubic key (auto by default; user / break keep the current slopes).
+static func set_interp(c: CineChannel, at: Array, interp: int, ease_name := "",
+		tangent: int = CineChannel.TangentMode.AUTO) -> void:
 	for t in at:
 		var i := find_key(c, float(t))
 		if i < 0:
@@ -90,7 +92,7 @@ static func set_interp(c: CineChannel, at: Array, interp: int, ease_name := "") 
 		if interp == CineChannel.Interp.EASE:
 			c.eases[i] = ease_name if ease_name != "" else (c.eases[i] if c.eases[i] != "" else "in_out")
 		if interp == CineChannel.Interp.CUBIC:
-			c.tangent_modes[i] = CineChannel.TangentMode.AUTO
+			c.set_tangent_mode(i, tangent)
 
 
 ## Sorted unique key times over the given channels (local seconds).

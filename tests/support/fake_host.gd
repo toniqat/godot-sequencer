@@ -50,6 +50,12 @@ func handle_key(e: InputEventKey) -> bool:
 func scroll_changed() -> void:
 	pass
 
+func key_here(h: Dictionary) -> void:
+	log.append("key here %s %.3f" % [h.kind, h.t])
+
+func open_add_menu(_pos: Vector2) -> void:
+	log.append("add menu")
+
 func edit_marker(_m: CineMarker) -> void:
 	log.append("edit marker")
 

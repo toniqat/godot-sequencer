@@ -106,6 +106,19 @@ func set_tangents(i: int, in_slope: float, out_slope: float, broken := false) ->
 	tan_out[i] = out_slope if broken else in_slope
 
 
+## Changes the tangent mode of key i without changing the curve: leaving AUTO keeps the automatic
+## slope as the stored one, USER makes both sides the incoming slope.
+func set_tangent_mode(i: int, mode: int) -> void:
+	if tangent_modes[i] == mode:
+		return
+	if mode != TangentMode.AUTO:
+		var slope_in := _slope_in(i)
+		var slope_out := _slope_out(i)
+		tan_in[i] = slope_in
+		tan_out[i] = slope_out if mode == TangentMode.BREAK else slope_in
+	tangent_modes[i] = mode
+
+
 func _find_insert(t: float) -> int:
 	var lo := 0
 	var hi := times.size()

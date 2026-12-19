@@ -32,6 +32,15 @@
 - [ ] 키 / 구간 / 마커 인스펙터 편집이 타임라인과 미리보기에 바로 반영 (EDITOR 6)
 - [ ] Ctrl+S 후 `git diff`에 미리보기 값 없음, 편집한 duet 가 실행에 반영 (EDITOR 8)
 
+U1 (UX review, UE mouse and keys; implemented 2026-12-19, see the progress log):
+
+- [ ] Wheel scrolls rows the same over both halves, Ctrl + wheel zoom and Shift + wheel pan feel right (EDITOR 5)
+- [ ] Right drag pans and opens no menu; a right click opens the menu; middle click keys the lane (EDITOR 5)
+- [ ] A bounded section moves at once, a whole-sequence section box-selects until selected (EDITOR 5)
+- [ ] The shortcut table with the timeline focused and with the outliner focused, also on a non US keyboard
+      layout (`[` `]` `-` `=` `,` `.`) (EDITOR 13)
+- [ ] Unit tests on Godot 4.5 (D10): not run for U1, no 4.5 build on the development PC
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
 
 ## 5단계: 카메라

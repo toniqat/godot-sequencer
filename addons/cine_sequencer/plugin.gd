@@ -8,6 +8,7 @@ const SequencerPanel := preload("res://addons/cine_sequencer/editor/panel.gd")
 const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.gd")
 const FloatWindow := preload("res://addons/cine_sequencer/editor/float_window.gd")
 const Updater := preload("res://addons/cine_sequencer/editor/updater.gd")
+const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
 
 ## Project metadata section for the floating window state (4.5 only).
 const META_SECTION := "cine_sequencer"
@@ -28,6 +29,10 @@ func _enter_tree() -> void:
 	ProjectSettings.set_initial_value(CineRegistry.REGISTER_SETTING, "")
 	ProjectSettings.add_property_info({"name": CineRegistry.REGISTER_SETTING, "type": TYPE_STRING,
 			"hint": PROPERTY_HINT_FILE, "hint_string": "*.gd"})
+	if not ProjectSettings.has_setting(Toolbar.DEBUG_SETTING):
+		ProjectSettings.set_setting(Toolbar.DEBUG_SETTING, false)
+	ProjectSettings.set_initial_value(Toolbar.DEBUG_SETTING, false)
+	ProjectSettings.add_property_info({"name": Toolbar.DEBUG_SETTING, "type": TYPE_BOOL})
 	# Project tracks, adapters and eases, so previews and menus know them.
 	CineRegistry.load_project_registration()
 	_panel = SequencerPanel.new()

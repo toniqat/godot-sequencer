@@ -17,6 +17,7 @@ const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.
 const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
 const Thumbnails := preload("res://addons/cine_sequencer/editor/thumbnails.gd")
 const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
+const Shortcuts := preload("res://addons/cine_sequencer/editor/shortcuts.gd")
 
 ## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
 ## and of the value type of a Property track.
@@ -29,6 +30,10 @@ const TYPE_ICONS := {TYPE_BOOL: "bool", TYPE_INT: "int", TYPE_FLOAT: "float", TY
 		TYPE_VECTOR4: "Vector4", TYPE_COLOR: "Color"}
 ## How long a message stays in the toolbar.
 const STATUS_SECONDS := 6.0
+## Shift + Left / Right: frames the playhead jumps.
+const JUMP_FRAMES := 10
+## - / =: zoom factor per key press.
+const KEY_ZOOM := 1.5
 ## Project metadata (editor settings, not in the project files) of the recent sequences list.
 const META_SECTION := "cine_sequencer"
 const META_RECENT := "recent_sequences"
@@ -926,74 +931,100 @@ func _apply_range() -> void:
 func handle_key(e: InputEventKey) -> bool:
 	if sequence == null:
 		return false
-	var ctrl := e.ctrl_pressed or e.meta_pressed
-	match e.keycode:
-		KEY_SPACE:
+	var cubic := CineChannel.Interp.CUBIC
+	match Shortcuts.action_of(e):
+		"play":
 			toggle_play()
-		KEY_LEFT:
+		"step_back":
 			step_frames(-1)
-		KEY_RIGHT:
+		"step_forward":
 			step_frames(1)
-		KEY_COMMA:
-			_jump_key(-1)
-		KEY_PERIOD:
-			_jump_key(1)
-		KEY_HOME, KEY_END:
-			# Home opens the selected row and everything under it, End closes it; with Ctrl every row.
-			var open := e.keycode == KEY_HOME
-			if ctrl:
-				expand_all(open)
-			else:
-				expand_selected(open)
-		KEY_PAGEUP:
+		"jump_back":
+			step_frames(-JUMP_FRAMES)
+		"jump_forward":
+			step_frames(JUMP_FRAMES)
+		"nudge_back":
+			nudge_selection(-1)
+		"nudge_forward":
+			nudge_selection(1)
+		"prev_key":
+			_jump(timeline.nav_times(), -1)
+		"next_key":
+			_jump(timeline.nav_times(), 1)
+		"prev_marker":
+			_jump(timeline.nav_times(false, false, true), -1)
+		"next_marker":
+			_jump(timeline.nav_times(false, false, true), 1)
+		"go_start":
 			go_start()
-		KEY_PAGEDOWN:
+		"go_end":
 			go_end()
-		KEY_ENTER, KEY_KP_ENTER:
-			key_selected_track()
-		KEY_S:
-			if ctrl:
-				return false
-			if e.shift_pressed:
-				return false
-			key_selected_binding_transform()
-		KEY_M:
-			cmd.add_marker(time)
-		KEY_F:
-			frame_selection()
-		KEY_A:
-			if ctrl:
-				return false
+		"frame_range":
+			frame_play_range()
+		"frame_all":
 			timeline.frame_range(0.0, sequence.length)
-		KEY_D:
-			if not ctrl:
-				return false
+		"frame_selection":
+			frame_selection()
+		"zoom_out":
+			_zoom_key(1.0 / KEY_ZOOM)
+		"zoom_in":
+			_zoom_key(KEY_ZOOM)
+		"toggle_expand":
+			toggle_selected_row(false)
+		"toggle_expand_deep":
+			toggle_selected_row(true)
+		"rename":
+			rename_selected()
+		"range_start":
+			set_range_start(time)
+		"range_end":
+			set_range_end(time)
+		"key_track":
+			key_selected_track()
+		"key_transform":
+			key_selected_binding_transform()
+		"key_loc":
+			key_selected_binding_transform(["loc"])
+		"key_rot":
+			key_selected_binding_transform(["rot"])
+		"key_scale":
+			key_selected_binding_transform(["scale"])
+		"add_marker":
+			cmd.add_marker(time)
+		"duplicate":
 			_copy()
 			_paste(time + 1.0 / sequence.fps)
-		KEY_C:
-			if ctrl:
-				_copy()
-			elif e.shift_pressed:
-				toggle_lock()
-			else:
-				return false
-		KEY_V:
-			if not ctrl:
-				return false
+		"copy":
+			_copy()
+		"cut":
+			_cut()
+		"paste":
 			_paste(time)
-		KEY_P:
-			if not e.shift_pressed:
-				return false
-			_toolbar.pilot_btn.button_pressed = not _toolbar.pilot_btn.button_pressed
-		KEY_DELETE, KEY_BACKSPACE:
+		"delete":
 			delete_selected()
-		KEY_1:
-			cmd.set_interp(sel.keys, CineChannel.Interp.CUBIC)
-		KEY_2:
+		"toggle_lock":
+			toggle_lock()
+		"toggle_pilot":
+			_toolbar.pilot_btn.button_pressed = not _toolbar.pilot_btn.button_pressed
+		"focus_time":
+			_toolbar.time_edit.grab_focus()
+			_toolbar.time_edit.select_all()
+		"toggle_time_display":
+			_toolbar.frames_btn.button_pressed = not _toolbar.frames_btn.button_pressed
+		"focus_filter":
+			_filter.grab_focus()
+			_filter.select_all()
+		"interp_auto":
+			cmd.set_interp(sel.keys, cubic, "", CineChannel.TangentMode.AUTO)
+		"interp_user":
+			cmd.set_interp(sel.keys, cubic, "", CineChannel.TangentMode.USER)
+		"interp_break":
+			cmd.set_interp(sel.keys, cubic, "", CineChannel.TangentMode.BREAK)
+		"interp_linear":
 			cmd.set_interp(sel.keys, CineChannel.Interp.LINEAR)
-		KEY_3:
+		"interp_constant":
 			cmd.set_interp(sel.keys, CineChannel.Interp.CONSTANT)
-		KEY_4:
+		"interp_ease":
 			cmd.set_interp(sel.keys, CineChannel.Interp.EASE)
 		_:
 			return false
@@ -1025,22 +1056,45 @@ func _selected_row() -> Dictionary:
 	return {}
 
 
-func _jump_key(dir: int) -> void:
-	var best := INF if dir > 0 else -INF
-	for ri in rows.rows.size():
-		for k in timeline.row_keys(ri):
-			var t: float = k.t
-			if dir > 0 and t > time + 1e-4 and t < best:
-				best = t
-			elif dir < 0 and t < time - 1e-4 and t > best:
-				best = t
-	for m in sequence.markers:
-		if dir > 0 and m.time > time + 1e-4 and m.time < best:
-			best = m.time
-		elif dir < 0 and m.time < time - 1e-4 and m.time > best:
-			best = m.time
-	if not is_inf(best):
-		scrub(best)
+## Moves the playhead to the closest of the given times before / after it.
+func _jump(times: Array, dir: int) -> void:
+	var t := TimelineView.next_time(times, time, dir)
+	if not is_inf(t):
+		scrub(t)
+
+
+## Home: fits the playback range in the view, the whole sequence when no range is set.
+func frame_play_range() -> void:
+	if sequence.play_range.y >= 0.0:
+		timeline.frame_range(maxf(sequence.play_range.x, 0.0), sequence.play_range.y)
+	else:
+		timeline.frame_range(0.0, sequence.length)
+
+
+## - / =: zooms around the playhead (around the middle of the view when it is out of view).
+func _zoom_key(factor: float) -> void:
+	var x: float = timeline.x_of(time)
+	timeline.smooth_zoom_at(factor, x if x >= 0.0 and x <= timeline.size.x else timeline.size.x * 0.5)
+
+
+## Ctrl + Left / Right: moves the selected keys (else the sections, else the markers) by frames.
+func nudge_selection(frames: int) -> void:
+	if sel.is_empty():
+		return
+	sel.keys = cmd.nudge(sel, frames / float(sequence.fps))
+	selection_changed()
+
+
+## [ / ]: the playback range starts / ends at t. The other end stays, or goes to the end / start of
+## the sequence when it would be on the wrong side.
+func set_range_start(t: float) -> void:
+	var b: float = sequence.play_range.y
+	_set_range(t, b if b > t else sequence.length)
+
+
+func set_range_end(t: float) -> void:
+	var a: float = maxf(sequence.play_range.x, 0.0)
+	_set_range(a if a < t else 0.0, t)
 
 
 func frame_selection() -> void:
@@ -1067,6 +1121,16 @@ func frame_selection() -> void:
 func _copy() -> void:
 	sel.clipboard = Commands.copy_keys(sel.keys)
 	log_line("Copied %d key(s)" % sel.clipboard.size())
+
+
+## Ctrl + X: copies the selected keys and removes them.
+func _cut() -> void:
+	if sel.keys.is_empty():
+		return
+	_copy()
+	cmd.delete_keys(sel.keys, "Cut keys")
+	sel.set_keys([])
+	selection_changed()
 
 
 func _paste(at: float) -> void:
@@ -1226,7 +1290,7 @@ static func _default_for(p: Dictionary) -> Variant:
 
 
 ## S: key the transform of the selected binding (or of the selected track's binding).
-func key_selected_binding_transform() -> void:
+func key_selected_binding_transform(parts := ["loc", "rot", "scale"]) -> void:
 	var b := sel.binding
 	if b == null and sel.track != null:
 		b = cmd.binding_of_track(sel.track)
@@ -1234,7 +1298,7 @@ func key_selected_binding_transform() -> void:
 		return
 	var node := preview.node_of(b.id)
 	if node is Node3D:
-		key_node_transform(node)
+		key_node_transform(node, parts)
 
 
 func _on_inspector_edited(property: String) -> void:
@@ -1367,7 +1431,16 @@ func _popup(pos: Vector2) -> void:
 
 
 func _fill_add_menu() -> void:
-	var m := _add_btn.get_popup()
+	_fill_add_items(_add_btn.get_popup())
+
+
+## The Add menu at a screen position (right click on the empty outliner area).
+func open_add_menu(pos: Vector2) -> void:
+	_fill_add_items(_menu)
+	_popup(pos)
+
+
+func _fill_add_items(m: PopupMenu) -> void:
 	_menu_reset(m)
 	var none := sequence == null
 	_menu_add(m, "Bindings from the scene selection", _add_selected_nodes, none, "Node")
@@ -1642,13 +1715,14 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 				# Removes the channel (the group's channels) with its keys; the "+" adds it back.
 				var names: Array = [r.channel] if r.kind == "channel" else r.channels
 				_menu_add(m, "Delete", func(): cmd.set_channels_removed(tr, names, true), frozen, "Remove", KEY_DELETE)
-	# Expand / collapse (Home / End, Ctrl for every row).
+	# Expand / collapse with everything under the row (Shift + V toggles it; V toggles the row alone).
 	var obj: Resource = r.binding if r.kind == "binding" else r.track
+	var open := rows.row_open(r)
 	m.add_separator()
-	_menu_add(m, "Expand", func(): _open_subtree(obj, true), obj == null, "ExpandTree", KEY_HOME)
-	_menu_add(m, "Collapse", func(): _open_subtree(obj, false), obj == null, "CollapseTree", KEY_END)
-	_menu_add(m, "Expand all", func(): expand_all(true), false, "ExpandTree", KEY_MASK_CTRL | KEY_HOME)
-	_menu_add(m, "Collapse all", func(): expand_all(false), false, "CollapseTree", KEY_MASK_CTRL | KEY_END)
+	_menu_add(m, "Expand", func(): _open_subtree(obj, true), obj == null, "ExpandTree", 0 if open else KEY_MASK_SHIFT | KEY_V)
+	_menu_add(m, "Collapse", func(): _open_subtree(obj, false), obj == null, "CollapseTree", KEY_MASK_SHIFT | KEY_V if open else 0)
+	_menu_add(m, "Expand all", func(): expand_all(true), false, "ExpandTree")
+	_menu_add(m, "Collapse all", func(): expand_all(false), false, "CollapseTree")
 	m.position = Vector2i(pos)
 	m.reset_size()
 	m.popup()
@@ -1701,13 +1775,28 @@ func _add_flag_toggles(m: PopupMenu, obj: Resource, pin := true) -> void:
 
 # --- expand / collapse ------------------------------------------------------------------------------
 
-## Home / End: opens or closes the selected binding or track and everything under it.
-func expand_selected(open: bool) -> void:
+## V: opens or closes the selected row. deep (Shift + V): with everything under it.
+func toggle_selected_row(deep: bool) -> void:
 	var r := _selected_row()
 	if r.is_empty():
-		log_line("Select a binding or a track in the outliner first")
+		log_line("Select a row in the outliner first")
 		return
-	_open_subtree(r.binding if r.kind == "binding" else r.track, open)
+	if deep:
+		_open_subtree(r.binding if r.kind == "binding" else r.track, not rows.row_open(r))
+	else:
+		rows.toggle_row(r)
+		rebuild_rows()
+
+
+## F2: renames the selected row in place (a channel / group / sub track row: its track).
+func rename_selected() -> void:
+	var r := _selected_row()
+	if r.is_empty():
+		return
+	if r.kind == "binding":
+		outliner.edit_name(rows.index_of_binding(r.binding))
+	elif r.track != null:
+		_rename_track(r.track)
 
 
 func _open_subtree(obj: Resource, open: bool) -> void:
@@ -1717,7 +1806,7 @@ func _open_subtree(obj: Resource, open: bool) -> void:
 	rebuild_rows()
 
 
-## Ctrl+Home / Ctrl+End: opens or closes every row.
+## The row menu's Expand all / Collapse all: opens or closes every row.
 func expand_all(open: bool) -> void:
 	if sequence == null:
 		return
@@ -1882,7 +1971,7 @@ func _apply_camera_lock() -> void:
 	if _cam_lock == null:
 		_lock.set_lock(ViewportLock.LockMode.OFF)
 		_lock.lock_camera = preview.lock_camera
-		_toolbar.lock_opt.select(ViewportLock.LockMode.OFF)
+		_toolbar.show_lock(ViewportLock.LockMode.OFF)
 		return
 	var target: Node3D = preview.lock_camera
 	if _cam_lock is CineBinding:
@@ -1894,7 +1983,7 @@ func _apply_camera_lock() -> void:
 		return
 	_lock.lock_camera = target
 	_lock.set_lock(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA)
-	_toolbar.lock_opt.select(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA)
+	_toolbar.show_lock(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA)
 	log_line("Camera lock: %s" % (target.name if _cam_lock is CineBinding else "Camera Cut"))
 
 
@@ -1905,15 +1994,19 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 		"key":
 			var ks := sel.keys.duplicate()
 			var im := _menu_sub(_menu, "Interpolation", "InterpCubic")
-			_menu_add(im, "Cubic", func(): cmd.set_interp(ks, CineChannel.Interp.CUBIC), false, "InterpCubic", KEY_1)
-			_menu_add(im, "Linear", func(): cmd.set_interp(ks, CineChannel.Interp.LINEAR), false, "InterpLinear", KEY_2)
-			_menu_add(im, "Constant", func(): cmd.set_interp(ks, CineChannel.Interp.CONSTANT), false, "TrackDiscrete", KEY_3)
-			var em := _menu_sub(im, "Ease (4)", "Curve")
+			var cubic := CineChannel.Interp.CUBIC
+			_menu_add(im, "Cubic (auto)", func(): cmd.set_interp(ks, cubic, "", CineChannel.TangentMode.AUTO), false, "InterpCubic", KEY_1)
+			_menu_add(im, "Cubic (user)", func(): cmd.set_interp(ks, cubic, "", CineChannel.TangentMode.USER), false, "InterpCubic", KEY_2)
+			_menu_add(im, "Cubic (break)", func(): cmd.set_interp(ks, cubic, "", CineChannel.TangentMode.BREAK), false, "InterpCubic", KEY_3)
+			_menu_add(im, "Linear", func(): cmd.set_interp(ks, CineChannel.Interp.LINEAR), false, "InterpLinear", KEY_4)
+			_menu_add(im, "Constant", func(): cmd.set_interp(ks, CineChannel.Interp.CONSTANT), false, "TrackDiscrete", KEY_5)
+			var em := _menu_sub(im, "Ease (6)", "Curve")
 			var eases := Array(CineRegistry.ease_names())
 			eases.sort()
 			for e in eases:
 				var en: String = e
 				_menu_add(em, en, func(): cmd.set_interp(ks, CineChannel.Interp.EASE, en), false, "Curve")
+			_menu_add(_menu, "Cut", _cut, false, "ActionCut", KEY_MASK_CTRL | KEY_X)
 			_menu_add(_menu, "Copy", _copy, false, "ActionCopy", KEY_MASK_CTRL | KEY_C)
 			_menu_add(_menu, "Delete", delete_selected, false, "Remove", KEY_DELETE)
 		"section", "edge", "ease":
@@ -1957,8 +2050,8 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			_menu_add(_menu, "Add marker here", func(): cmd.add_marker(t), false, "Bookmark")
 			_menu_add(_menu, "Add gate here", func(): cmd.add_marker(t, CineMarker.Kind.GATE, cmd.unique_marker_name("gate")), false, "Breakpoint")
 		"ruler":
-			_menu_add(_menu, "Set playback range start here", func(): _set_range(t, sequence.play_range.y if sequence.play_range.y >= 0.0 else sequence.length), false, "PageFirst")
-			_menu_add(_menu, "Set playback range end here", func(): _set_range(maxf(sequence.play_range.x, 0.0), t), false, "PageLast")
+			_menu_add(_menu, "Set playback range start here", func(): set_range_start(t), false, "PageFirst")
+			_menu_add(_menu, "Set playback range end here", func(): set_range_end(t), false, "PageLast")
 			_menu_add(_menu, "Clear playback range", func(): _set_range(-1.0, -1.0), false, "Clear")
 			_menu_add(_menu, "Set sequence length here", func(): cmd.set_props(sequence, {"length": maxf(t, 0.1)}, "Sequence length"), false, "Time")
 		"lane":
@@ -1972,6 +2065,19 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 		_:
 			return
 	_popup(pos)
+
+
+## A middle click on a lane or a section (timeline hit): keys its track at the mouse.
+func key_here(h: Dictionary) -> void:
+	var r: Dictionary = rows.rows[h.row] if h.row >= 0 else {}
+	var tr: CineTrack = r.get("track")
+	if tr == null:
+		return
+	if cmd.frozen(tr):
+		log_line("The track is locked")
+		return
+	var s: CineSection = h.get("section")
+	_key_track_at(tr, timeline.snap_time(h.t), s.row if s != null else maxi(r.lane, 0))
 
 
 ## Keys a track at t (t < 0: at the playhead). row: the section row for a new section.
@@ -2249,7 +2355,7 @@ func set_pilot(on: bool) -> void:
 
 func set_lock(mode: int) -> void:
 	if sequence == null and mode != ViewportLock.LockMode.OFF:
-		_toolbar.lock_opt.select(ViewportLock.LockMode.OFF)
+		_toolbar.show_lock(ViewportLock.LockMode.OFF)
 		return
 	if mode != ViewportLock.LockMode.OFF:
 		_last_lock = mode
@@ -2268,7 +2374,7 @@ func toggle_lock() -> void:
 	if sequence == null:
 		return
 	var m := ViewportLock.LockMode.OFF if _lock.lock_mode != ViewportLock.LockMode.OFF else _last_lock
-	_toolbar.lock_opt.select(m)
+	_toolbar.show_lock(m)
 	set_lock(m)
 
 

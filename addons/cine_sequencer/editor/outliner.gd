@@ -3,8 +3,9 @@ extends Control
 ## The outliner (DESIGN_EDITOR 4): one line per row of rows.gd, aligned with the timeline lanes.
 ## Bindings, tracks, channel groups and channels (Transform > Position > X), the sub tracks of a
 ## laned track; expand arrows; "+" to add a track (on a laned track: a sub track); drag to reorder
-## among siblings (pinned rows: among the pinned ones); double click (or the row menu's Rename) edits
-## the name in place (Enter / focus out applies, Escape cancels); right click for the row menu. A
+## among siblings (pinned rows: among the pinned ones); double click (or F2, the row menu's Rename)
+## edits the name in place (Enter / focus out applies, Escape cancels); right click for the row
+## menu, on the empty area under the rows for the Add menu (host.open_add_menu(pos), optional). A
 ## binding row shows the name of the node it resolved to (a scene node, or the preview's spawnable /
 ## stand-in, which carries the binding's name) and the icon of its class; a Property track reads as
 ## in the inspector ("Light > Energy").
@@ -273,8 +274,7 @@ func _gui_input(event: InputEvent) -> void:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
 				finish_edit(true)
-				host.timeline.set_scroll_y(host.timeline.scroll_y + (-40.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 40.0))
-				host.scroll_changed()
+				host.timeline.wheel_scroll(e)
 				_update_hover(e.position)
 			accept_event()
 			return
@@ -291,6 +291,11 @@ func _gui_input(event: InputEvent) -> void:
 		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed and i >= 0:
 			host.row_clicked(i)
 			host.open_row_menu(i, get_screen_transform() * e.position)
+			accept_event()
+		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
+			# The empty area under the rows: the Add menu, as UE.
+			if host.has_method("open_add_menu"):
+				host.open_add_menu(get_screen_transform() * e.position)
 			accept_event()
 	elif event is InputEventMouseMotion:
 		var e := event as InputEventMouseMotion
