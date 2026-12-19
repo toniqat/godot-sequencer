@@ -41,6 +41,8 @@ const TRANSFORM_PARTS := {"position": CineTransformTrack.LOC, "rotation": CineTr
 const TOP_TYPES := ["Transform", "Visibility", "Attach"]
 
 var plugin: EditorPlugin
+## editor/updater.gd, set by plugin.gd. Null in tests (no update button then).
+var updater: Node
 
 # Host interface for the outliner and the timeline.
 var sequence: CineSequence
@@ -225,6 +227,34 @@ func log_line(msg: String, status := true) -> void:
 		get_tree().create_timer(STATUS_SECONDS).timeout.connect(func():
 			if is_instance_valid(_toolbar) and _toolbar.status.text == msg:
 				_toolbar.status.text = "")
+
+
+# --- update ------------------------------------------------------------------------------------------
+
+## updater.update_available: show the toolbar's Update button.
+func show_update(version: String, notes: String) -> void:
+	_toolbar.update_btn.visible = true
+	_toolbar.update_btn.tooltip_text = "Cine Sequencer %s is available (installed: %s). Click to install" % [
+			version, updater.current_version()]
+	_toolbar.update_btn.set_meta(&"notes", notes)
+
+
+func confirm_update() -> void:
+	if updater == null:
+		return
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "Update Cine Sequencer"
+	var notes := str(_toolbar.update_btn.get_meta(&"notes", "")).strip_edges()
+	dlg.dialog_text = "Install Cine Sequencer %s (installed: %s)?\n\nres://addons/cine_sequencer/ is replaced and the editor restarts (open scenes are saved).%s" % [
+			updater.latest_version, updater.current_version(),
+			("\n\n" + notes.left(1500)) if notes != "" else ""]
+	dlg.ok_button_text = "Install and Restart"
+	dlg.confirmed.connect(func(): updater.install())
+	dlg.visibility_changed.connect(func():
+		if not dlg.visible:
+			dlg.queue_free())
+	EditorInterface.get_base_control().add_child(dlg)
+	dlg.popup_centered(Vector2i(Vector2(520, 0) * EditorInterface.get_editor_scale()))
 
 
 # --- opening -----------------------------------------------------------------------------------------

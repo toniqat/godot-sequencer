@@ -7,6 +7,7 @@ extends EditorPlugin
 const SequencerPanel := preload("res://addons/cine_sequencer/editor/panel.gd")
 const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.gd")
 const FloatWindow := preload("res://addons/cine_sequencer/editor/float_window.gd")
+const Updater := preload("res://addons/cine_sequencer/editor/updater.gd")
 
 ## Project metadata section for the floating window state (4.5 only).
 const META_SECTION := "cine_sequencer"
@@ -34,6 +35,12 @@ func _enter_tree() -> void:
 	_panel.custom_minimum_size = Vector2(0, 260)
 	_add_panel()
 	_panel.setup_editor()
+	# Silent update check against GitHub Releases (editor/updater.gd), freed with the panel.
+	var updater := Updater.new()
+	_panel.updater = updater
+	updater.update_available.connect(_panel.show_update)
+	updater.message.connect(_panel.log_line)
+	_panel.add_child(updater)
 	if can_float() and bool(_meta("floating", false)):
 		set_floating.call_deferred(true)
 

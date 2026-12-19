@@ -11,6 +11,7 @@ config/features=PackedStringArray("4.5", "Forward Plus")
 [cine_sequencer]
 
 register_script="res://demo/demo_register.gd"
+update_check=false
 
 [editor_plugins]
 

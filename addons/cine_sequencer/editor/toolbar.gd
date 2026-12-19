@@ -40,6 +40,8 @@ var pilot_btn: Button
 var lock_opt: OptionButton
 ## Godot 4.5 only: move the panel to its own window and back. Hidden on 4.6+ (the dock floats).
 var float_btn: Button
+## Shown when the updater finds a newer release (panel.show_update). Click: install it.
+var update_btn: Button
 var status: Label
 ## Breadcrumb: two flat buttons (scene, sequence), each with an icon and a name in it.
 var scene_btn: Button
@@ -103,6 +105,8 @@ func build() -> void:
 	add_child(spike)
 	float_btn = _toggle("MakeFloating", "Float", "Open the Sequencer in its own window (off: back to the bottom panel)", func(on): panel.set_floating(on))
 	float_btn.visible = false
+	update_btn = _btn("AssetLib", "Update", "A newer Cine Sequencer is available", func(): panel.confirm_update())
+	update_btn.visible = false
 	status = Label.new()
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -325,7 +329,7 @@ func _sep() -> void:
 ## (it opens one), the Float button and the status line stay as they are.
 func set_sequence_enabled(on: bool) -> void:
 	for c in get_children():
-		if c == float_btn or c == status or _is_crumb(c) or c == crumb_arrow:
+		if c == float_btn or c == update_btn or c == status or _is_crumb(c) or c == crumb_arrow:
 			continue
 		if c is BaseButton:
 			c.disabled = not on   # the theme's disabled colours dim it

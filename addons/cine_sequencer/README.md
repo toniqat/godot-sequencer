@@ -62,7 +62,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout, menus, dialogs, shortcuts, keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways). No sequence open: the toolbar, "+" and the filter box are dimmed (`_update_enabled`) |
-| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons (editor theme icons centred, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float and the status line |
+| `toolbar.gd` | Transport, time field, loop, frames / seconds, snap, auto key, stop at gates, Pilot, Lock, save, sequence settings, stage 0 tools, "Float" (4.5 only), "Update" (hidden until the updater finds a newer release), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons (editor theme icons centred, the name is in the tooltip), text where the theme has no icon; square and centred with a margin above and below, the time field and the Lock menu made as low (`_fit_height`, the bar keeps its height). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float, Update and the status line |
 | `outliner.gd` | Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, backgrounds by depth (top level bright, the rows right below less bright, deeper dark: `Rows.tier`), left block pin / lock / enable toggles (pin only on top level rows and master tracks: `Rows.can_pin`), right block previous key / key / next key on every row but Master (a group row: its channels, a channel row: one channel, a sub track: its section row; camera lock on camera rows), dim except on the row under the mouse and the selected row and the rows below it, pinned block at the top, "+" (no background, left of the right block) add track / sub track, add / remove channels (a track with channels, a group row), drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name |
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label; a script category under its `class_name`, not its file name): Property track names and the "Property" menu |
 | `timeline_view.gd` | Ruler (labels at the bottom, playhead frame badge on top, negative times too), marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping, eased wheel zoom / pan, the view following the playhead (`follow_time`) |
@@ -75,6 +75,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `thumbnails.gd` | Camera Cut thumbnails: renders what a cut's camera sees at a frame (scene at that time) in an offscreen `SubViewport` sharing the edited scene's world, one per editor frame once edits settle, and caches them |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
 | `float_window.gd` | Godot 4.5: the separate window the panel floats in. Editor style background, passes unused key presses to the main editor window so editor shortcuts keep working |
+| `updater.gd` | Update check and install from GitHub Releases (see "Updating"). `check` (silent, 5 s after editor start), `install` (download, replace the add-on folder, restart the editor), static `compare_versions`, `current_version`, `extract` |
 | `viewport_lock.gd` | Viewport Pilot (cameras only, relative follow of the editor view) and the four Lock candidates (A to D). Only the adopted one will stay (stage 5). The outliner camera lock uses B with any camera node (a CineCamera too) |
 
 ## Concepts
@@ -395,6 +396,28 @@ one on the node tree when `ctx.in_editor` (see `demo/demo_register.gd`).
 The registry keeps what a project registers in static variables. Scripts run with `-s` should call
 `CineRegistry.clear()` before `quit()`: project callables left there crash the engine at exit (the
 editor plugin does this when it exits).
+
+## Updating
+
+The editor checks GitHub Releases of `toniqat/godot-sequencer` once, 5 seconds after it starts,
+without any message (network errors only print with `--verbose`). When the latest release is newer
+than `plugin.cfg`'s version, the toolbar shows an "Update" button: click it, confirm, and the
+release zip replaces `res://addons/cine_sequencer/` (files no longer in the release are deleted;
+local changes in the folder are lost) and the editor restarts, saving open scenes first.
+
+Turn the check off with the project setting `cine_sequencer/update_check` (the development
+project does). Unauthenticated GitHub API calls allow 60 an hour per IP, far more than one per
+editor start needs.
+
+Publishing a release (development repository): raise `version` in `plugin.cfg`, commit, then push
+a matching tag (PowerShell):
+
+```
+git tag v0.2.0; git push origin main v0.2.0
+```
+
+`.github/workflows/release.yml` checks the tag matches `plugin.cfg`, runs the headless tests and
+publishes `cine_sequencer-0.2.0.zip` (`addons/cine_sequencer/` and `LICENSE`).
 
 ## Export
 
