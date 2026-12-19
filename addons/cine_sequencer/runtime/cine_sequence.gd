@@ -18,8 +18,12 @@ const FORMAT_VERSION := 1
 ## Editor selection range (I / O; the runtime ignores it): keys in it can be selected, playback can
 ## loop over it. Vector2(-1, -1) = none.
 @export var selection_range: Vector2 = Vector2(-1, -1)
-## Editor track folders: [{name, color, items: [id...]}]. The runtime ignores it.
+## Editor outliner folders (stage 8): [{name: String, color: Color, items: [binding id...]}], top
+## level bindings grouped under a folder row, in this order. The runtime ignores it.
 @export var folders: Array = []
+## Editor colour labels (stage 8): binding or track id -> Color, a strip on the outliner row and a
+## tint on the timeline lane. The runtime ignores it.
+@export var labels: Dictionary = {}
 ## Editor outliner: bindings and tracks pinned to the top of the outliner, in display order. The
 ## runtime ignores it.
 @export var pins: Array = []

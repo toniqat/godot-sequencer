@@ -133,6 +133,13 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 - 바인딩 추가: 씬 트리에서 선택한 노드를 Possessable 로 / 파일 시스템의 씬을 Spawnable 로 / "빈 바인딩"(런타임
   오버라이드 전용, 미리보기 대역 지정) / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
 - 트랙 추가 메뉴는 `CineRegistry` 기반이라 프로젝트 트랙이 자동으로 뜬다. `binding_filter`로 대상에 맞는 것만.
+- Folders and colour labels (implemented, stage 8): a top level binding's row menu "Folder" puts it in a folder
+  (New Folder..., an existing one, No Folder); folder rows come after the master tracks, their bindings one level
+  deeper (still pinnable), collapsible, matched by the search text; the folder row menu renames, colours or
+  removes it (its bindings go back to the top level). `sequence.folders` (`[{name, color, items: [binding id]}]`).
+  "Colour Label" on binding, track and folder rows (a preset list): a strip at the row's left edge and a light
+  tint on its timeline lane (`sequence.labels`, id -> Color). Not done: dragging rows into a folder, master
+  tracks in folders.
 - 이름 변경, 순서 드래그, 색 라벨. Rename: double click, F2 on the selected row, or the row menu. Right click on the
   empty area under the rows opens the Add menu (the same entries as "+").
 - **상단 바**: 씬 독처럼 납작한 "+"(Add) 아이콘 버튼, 그 오른쪽에 검색창.

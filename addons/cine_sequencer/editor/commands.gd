@@ -1427,6 +1427,95 @@ func bake_reference(ref: CineReferenceTrack, tolerance := 0.001) -> Array:
 	return out
 
 
+# --- folders and colour labels (stage 8, DESIGN_EDITOR 4) --------------------------------------------
+
+## Sets the colour label of a binding or track (alpha 0 removes it), one undo step.
+func set_label(obj: Resource, color: Color) -> void:
+	if obj == null or obj.get("id") == null:
+		return
+	begin("Colour label")
+	touch(sequence)
+	var l: Dictionary = sequence.labels.duplicate()
+	if color.a <= 0.0:
+		l.erase(obj.id)
+	else:
+		l[obj.id] = color
+	sequence.labels = l
+	commit()
+
+
+## The folder a top level binding is in ("" for none).
+func folder_of(b: CineBinding) -> String:
+	for f in sequence.folders:
+		if (f.get("items", []) as Array).any(func(x): return String(x) == String(b.id)):
+			return str(f.get("name", ""))
+	return ""
+
+
+## Puts top level bindings in a folder (made when missing; "" takes them out of their folder),
+## one undo step. Child bindings stay with their parent.
+func set_folder(bs: Array, folder_name: String) -> void:
+	var ids: Array = []
+	for b in bs:
+		if b is CineBinding and sequence.bindings.has(b):
+			ids.append(String(b.id))
+	if ids.is_empty():
+		return
+	begin("Move to folder")
+	touch(sequence)
+	var out: Array = []
+	var found := false
+	for f in sequence.folders:
+		var nf: Dictionary = f.duplicate(true)
+		nf["items"] = (nf.get("items", []) as Array).filter(func(x): return not ids.has(String(x)))
+		if str(nf.get("name", "")) == folder_name:
+			found = true
+			for id in ids:
+				nf.items.append(StringName(id))
+		out.append(nf)
+	if not found and folder_name != "":
+		out.append({"name": folder_name, "color": Color(0, 0, 0, 0), "items": ids.map(func(x): return StringName(x))})
+	sequence.folders = out
+	commit()
+
+
+## A folder name not in use: base, base 2, base 3...
+func unique_folder_name(base := "Folder") -> String:
+	var names: Array = sequence.folders.map(func(f): return str(f.get("name", "")))
+	var n := base
+	var i := 2
+	while names.has(n):
+		n = "%s %d" % [base, i]
+		i += 1
+	return n
+
+
+## Changes a folder's name or colour (props: name, color), one undo step. A name in use is refused.
+func edit_folder(folder_name: String, props: Dictionary) -> bool:
+	if props.has("name") and str(props.name) != folder_name:
+		if str(props.name).strip_edges() == "" or sequence.folders.any(func(f): return str(f.get("name", "")) == str(props.name)):
+			return false
+	begin("Edit folder")
+	touch(sequence)
+	var out: Array = []
+	for f in sequence.folders:
+		var nf: Dictionary = f.duplicate(true)
+		if str(nf.get("name", "")) == folder_name:
+			nf.merge(props, true)
+		out.append(nf)
+	sequence.folders = out
+	commit()
+	return true
+
+
+## Removes a folder; its bindings go back to the top level.
+func remove_folder(folder_name: String) -> void:
+	begin("Remove folder")
+	touch(sequence)
+	sequence.folders = sequence.folders.filter(func(f): return str(f.get("name", "")) != folder_name)
+	commit()
+
+
 # --- time editing (stage 8, DESIGN_EDITOR 5.1) -----------------------------------------------------
 
 ## Every track of the sequence: master tracks, then the bindings' (children included).

@@ -294,7 +294,7 @@ func row_buttons(i: int) -> Array:
 			if b[0] != "pin" or Rows.can_pin(r):
 				out.append({"name": b[0], "rect": Rect2(x, by, btn_w, btn_h), "on": b[1], "enabled": true})
 			x += btn_step
-	if r.kind != "master":
+	if r.kind != "master" and r.kind != "folder":
 		var x := _right_x()
 		if obj != null and is_camera_row(r):
 			var locked: bool = host.camera_locked(r) if host.has_method("camera_locked") else false
@@ -344,7 +344,7 @@ func _has_arrow(r: Dictionary) -> bool:
 	match r.kind:
 		"binding":
 			return not r.binding.tracks.is_empty() or not r.binding.children.is_empty()
-		"master":
+		"master", "folder":
 			return true
 		"track":
 			return Rows.has_channels(r.track) or Rows.is_laned(r.track)
@@ -398,7 +398,7 @@ static func row_label(r: Dictionary) -> String:
 			return track_label(r.track)
 		"channel":
 			return r.label if r.label != "" else String(r.channel)
-		"group", "subtrack":
+		"group", "subtrack", "folder":
 			return r.label
 	return ""
 
@@ -651,6 +651,10 @@ func _draw_rows(pinned: bool) -> void:
 		draw_rect(rect, [pal.tier0, pal.tier1, pal.row][Rows.tier(r)])
 		if host.sel.row_selected(r):
 			draw_rect(rect, pal.selected_row)
+		# Colour label (stage 8): a strip at the left edge (a folder's colour, a binding's / track's).
+		var label_col := Rows.label_color(host.sequence, r)
+		if label_col.a > 0.0:
+			draw_rect(Rect2(rect.position.x, rect.position.y + 1.0, 3.0 * ui_scale, rect.size.y - 2.0), label_col)
 		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), pal.line)
 		var line_h := rect.size.y
 		if _has_arrow(r):

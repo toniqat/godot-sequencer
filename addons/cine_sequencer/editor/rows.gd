@@ -6,7 +6,7 @@ extends RefCounted
 ## "subtrack" row per section row (the top one wins when clips overlap).
 ## Pure data code (no editor API), unit tested. Editor only, no class_name.
 ##
-## A row: {kind: "master" | "binding" | "track" | "subtrack" | "group" | "channel",
+## A row: {kind: "master" | "folder" | "binding" | "track" | "subtrack" | "group" | "channel",
 ## binding: CineBinding or null, track: CineTrack or null, channel: StringName, depth: int,
 ## y: float, h: float, lanes: int, laned: bool, lane: int, group: String, label: String,
 ## channels: Array}
@@ -23,6 +23,10 @@ extends RefCounted
 ##
 ## Pinned rows come first (y from 0 to pinned_h) and do not scroll; the other rows start at
 ## pinned_h and scroll under them. screen_y() / row_at_screen() convert with the scroll offset.
+##
+## Folders (stage 8, sequence.folders): after the master tracks, one "folder" row per folder (label:
+## its name, folder: its dictionary) with its top level bindings one level deeper (top: true, they
+## can still be pinned); the bindings in no folder follow. Collapsed folders: collapsed["folder:<name>"].
 ##
 ## filter: the outliner's search text. When set, only rows whose text (label_fn(row), the stored
 ## binding name) holds it are kept, with the rows above them (opened for the time of the filter,
@@ -164,7 +168,7 @@ func _passes(r: Dictionary) -> bool:
 
 ## True when the row's track, its binding or a binding above it is in set.
 func _in_set(r: Dictionary, set: Array) -> bool:
-	if r.kind == "master":
+	if r.kind == "master" or r.kind == "folder":
 		return false
 	if r.track != null and set.has(r.track):
 		return true
@@ -181,7 +185,7 @@ func _in_set(r: Dictionary, set: Array) -> bool:
 ## Master header has none of its own (it stays above a master track that has).
 static func has_content(r: Dictionary, seq_len: float) -> bool:
 	match r.kind:
-		"master":
+		"master", "folder":
 			return false
 		"binding":
 			return _binding_content(r.binding, seq_len)
@@ -247,6 +251,8 @@ static func row_key(r: Dictionary) -> Variant:
 			return r.track
 		"master":
 			return &"__master"
+		"folder":
+			return folder_key(r.label)
 	return "%d|%s" % [r.track.get_instance_id(), sub_key(r)]
 
 
@@ -272,6 +278,8 @@ func row_open(r: Dictionary) -> bool:
 			return not collapsed.has(r.binding)
 		"master":
 			return not collapsed.has(&"__master")
+		"folder":
+			return not collapsed.has(folder_key(r.label))
 		"track":
 			if is_laned(r.track):
 				return not collapsed.has(r.track)
@@ -295,6 +303,8 @@ func toggle_row(r: Dictionary) -> void:
 			_set_flag(collapsed, r.binding, not open)
 		"master":
 			_set_flag(collapsed, &"__master", not open)
+		"folder":
+			_set_flag(collapsed, folder_key(r.label), not open)
 		"track":
 			if is_laned(r.track):
 				_set_flag(collapsed, r.track, not open)
@@ -344,11 +354,43 @@ func _build(seq: CineSequence) -> void:
 		if _open(&"__master", not collapsed.has(&"__master")):
 			for t in others:
 				_add_track(null, t, 1, false, false)
+	var in_folder := {}
+	for f in seq.folders:
+		for id in f.get("items", []):
+			in_folder[String(id)] = true
+	for f in seq.folders:
+		var key := folder_key(str(f.get("name", "")))
+		_add({"kind": "folder", "folder": f, "depth": 0, "h": binding_h, "lanes": 0, "label": str(f.get("name", ""))})
+		if not _open(key, not collapsed.has(key)):
+			continue
+		var ids: Array = (f.get("items", []) as Array).map(func(x): return String(x))
+		for b in seq.bindings:
+			if b != null and ids.has(String(b.id)):
+				_add_binding(b, 1, false, false, pins, true)
 	for b in seq.bindings:
-		_add_binding(b, 0, false, false, pins)
+		if b != null and not in_folder.has(String(b.id)):
+			_add_binding(b, 0, false, false, pins, true)
 
 
 var _pinned := false
+
+
+## The colour label of a row (Color(0, 0, 0, 0) for none): a folder's colour, the label of its
+## binding / track (sequence.labels by id). Rows under a labelled row do not repeat it.
+static func label_color(seq: CineSequence, r: Dictionary) -> Color:
+	if seq == null:
+		return Color(0, 0, 0, 0)
+	if r.kind == "folder" and r.folder != null:
+		return r.folder.get("color", Color(0, 0, 0, 0))
+	var obj: Resource = r.binding if r.kind == "binding" else (r.track if r.kind == "track" else null)
+	if obj != null:
+		return seq.labels.get(obj.id, Color(0, 0, 0, 0))
+	return Color(0, 0, 0, 0)
+
+
+## The collapsed key of a folder row.
+static func folder_key(folder_name: String) -> String:
+	return "folder:" + folder_name
 
 
 func _add_single(t: CineTrack, off: bool, frozen: bool) -> void:
@@ -358,13 +400,13 @@ func _add_single(t: CineTrack, off: bool, frozen: bool) -> void:
 
 
 ## pins: pinned objects; outside the pinned block they are left out of the list.
-func _add_binding(b: CineBinding, depth: int, off: bool, frozen: bool, pins: Array) -> void:
+func _add_binding(b: CineBinding, depth: int, off: bool, frozen: bool, pins: Array, top := false) -> void:
 	if b == null or (not _pinned and pins.has(b)):
 		return
 	off = off or not b.enabled
 	frozen = frozen or off or b.locked
 	_add({"kind": "binding", "binding": b, "depth": depth, "h": binding_h, "lanes": 0, "off": off,
-			"frozen": frozen})
+			"frozen": frozen, "top": top})
 	if not _open(b, not collapsed.has(b)):
 		return
 	for t in b.tracks:
@@ -437,7 +479,8 @@ func _add(r: Dictionary) -> void:
 
 
 const ROW_DEFAULTS := {"binding": null, "track": null, "channel": &"", "laned": false, "lane": -1,
-		"group": "", "label": "", "single": false, "merged": false, "off": false, "frozen": false, "pin_root": false}
+		"group": "", "label": "", "single": false, "merged": false, "off": false, "frozen": false, "pin_root": false,
+		"top": false, "folder": null}
 
 
 # --- structure helpers ----------------------------------------------------------------------------
@@ -529,6 +572,8 @@ func set_open(obj: Object, open: bool) -> void:
 ## Opens or closes every row of the sequence (the Master header included).
 func set_all_open(seq: CineSequence, open: bool) -> void:
 	_set_flag(collapsed, &"__master", not open)
+	for f in seq.folders:
+		_set_flag(collapsed, folder_key(str(f.get("name", ""))), not open)
 	for t in seq.master_tracks:
 		if t != null:
 			set_open(t, open)
@@ -733,7 +778,7 @@ static func tier(r: Dictionary) -> int:
 static func can_pin(r: Dictionary) -> bool:
 	if r.kind != "binding" and r.kind != "track":
 		return false
-	return int(r.depth) == 0 or (r.kind == "track" and r.binding == null)
+	return int(r.depth) == 0 or r.get("top", false) or (r.kind == "track" and r.binding == null)
 
 
 func row_at(y: float) -> int:

@@ -189,3 +189,54 @@ func test_scale_and_align() -> void:
 	near(tr.sections[1].end, 2.5, 1e-9, "end aligned")
 	near(tr.sections[2].end, 2.5, 1e-9, "end aligned")
 	near(tr.sections[2].start, 2.0, 1e-9, "length kept")
+
+
+# --- folders and colour labels (stage 8, DESIGN_EDITOR 4) -------------------------------------------
+
+const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
+
+
+func test_folders_and_labels() -> void:
+	var b := CineBuilder.new(4.0, 30)
+	var a1 := b.possess("a1", {path = "A1"})
+	var a2 := b.possess("a2", {path = "A2"})
+	var c1 := b.possess("c1", {path = "C1"})
+	b.transform(a1).pos_key(0.0, Vector3.ZERO)
+	var seq := b.build()
+	var cmd = Commands.new(ur, seq)
+	cmd.set_folder([a1, a2], "Actors")
+	eq(seq.folders.size(), 1, "folder made")
+	eq(cmd.folder_of(a2), "Actors", "a2 in it")
+	var rows = Rows.new()
+	rows.build(seq)
+	var kinds: Array = rows.rows.map(func(r): return "%s:%d" % [r.kind, r.depth])
+	eq(kinds, ["folder:0", "binding:1", "track:2", "binding:1", "binding:0"], "rows: folder, its bindings deeper, the rest")
+	ok(Rows.can_pin(rows.rows[1]), "a binding in a folder can be pinned")
+	rows.toggle_row(rows.rows[0])
+	rows.build(seq)
+	eq(rows.rows.size(), 2, "collapsed folder")
+	rows.collapsed.clear()
+	rows.filter = "c1"
+	rows.build(seq)
+	eq(rows.rows.map(func(r): return r.kind), ["binding"], "filter: the folder goes when nothing in it matches")
+	rows.filter = "actors"
+	rows.build(seq)
+	eq(rows.rows.size(), 4, "filter on the folder name keeps its rows")
+	rows.filter = ""
+	ok(cmd.edit_folder("Actors", {"name": "Cast", "color": Color.RED}), "rename")
+	ok(not cmd.edit_folder("Cast", {"name": ""}), "empty name refused")
+	eq(cmd.folder_of(a1), "Cast", "renamed")
+	cmd.set_folder([a1], "")
+	eq(cmd.folder_of(a1), "", "out of the folder")
+	cmd.remove_folder("Cast")
+	eq(seq.folders.size(), 0, "removed")
+	ur.undo()
+	eq(cmd.folder_of(a2), "Cast", "undo remove")
+	cmd.set_label(c1, Color.BLUE)
+	rows.build(seq)
+	var crow: Dictionary = rows.rows.filter(func(r): return r.binding == c1)[0]
+	eq(Rows.label_color(seq, crow), Color.BLUE, "label")
+	cmd.set_label(c1, Color(0, 0, 0, 0))
+	ok(not seq.labels.has(c1.id), "label removed")
+	ur.undo()
+	ok(seq.labels.has(c1.id), "undo")

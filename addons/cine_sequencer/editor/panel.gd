@@ -961,6 +961,8 @@ func class_icon(node: Object) -> Texture2D:
 ## track type's icon.
 func row_icon(r: Dictionary) -> Texture2D:
 	match r.kind:
+		"folder":
+			return _theme_icon("Folder")
 		"binding":
 			var b: CineBinding = r.binding
 			var n := node_of_binding(b)
@@ -2354,6 +2356,39 @@ func open_add_track_menu(binding: CineBinding, pos: Vector2) -> void:
 	_popup(pos)
 
 
+## Colour labels offered in the row menus (name, colour; alpha 0 = none).
+const LABEL_COLORS := [["None", Color(0, 0, 0, 0)], ["Red", Color(0.9, 0.3, 0.3)], ["Orange", Color(0.95, 0.6, 0.25)],
+		["Yellow", Color(0.9, 0.85, 0.3)], ["Green", Color(0.4, 0.8, 0.4)], ["Cyan", Color(0.35, 0.8, 0.85)],
+		["Blue", Color(0.4, 0.55, 0.95)], ["Purple", Color(0.7, 0.45, 0.9)], ["Grey", Color(0.6, 0.6, 0.6)]]
+
+
+func _fill_label_menu(m: PopupMenu, current: Color, apply: Callable) -> void:
+	for e in LABEL_COLORS:
+		var c: Color = e[1]
+		var id := _menu_check(m, e[0], current.is_equal_approx(c) or (current.a <= 0.0 and c.a <= 0.0), func(): apply.call(c))
+		if c.a > 0.0:
+			var img := Image.create(12, 12, false, Image.FORMAT_RGBA8)
+			img.fill(c)
+			m.set_item_icon(m.get_item_index(id), ImageTexture.create_from_image(img))
+
+
+## Folder submenu of a top level binding: the folders (checked: its own), New Folder, No Folder.
+func _fill_folder_menu(m: PopupMenu, b: CineBinding) -> void:
+	var cur := cmd.folder_of(b)
+	var bs: Array = [b]
+	for f in sequence.folders:
+		var fname := str(f.get("name", ""))
+		_menu_check(m, fname, fname == cur, func(): cmd.set_folder(bs, fname))
+	if not sequence.folders.is_empty():
+		m.add_separator()
+	_menu_add(m, "New Folder...", func():
+		_ask_number("New Folder", cmd.unique_folder_name(), func(txt):
+			var n: String = txt.strip_edges()
+			if n != "":
+				cmd.set_folder(bs, n)), false, "FolderCreate")
+	_menu_add(m, "No Folder", func(): cmd.set_folder(bs, ""), cur == "", "Clear")
+
+
 ## The row menu (outliner right click): a PopupMenu like the editor's own, an icon on every entry,
 ## shortcuts as accelerators, Pin / Lock / Enable as check items that keep it open.
 func open_row_menu(i: int, pos: Vector2) -> void:
@@ -2363,6 +2398,17 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 	match r.kind:
 		"master":
 			_fill_track_menu(_menu_sub(m, "Add master track", "Add"), null)
+		"folder":
+			var fname: String = r.label
+			_menu_add(m, "Rename Folder...", func():
+				_ask_number("Rename Folder", fname, func(txt):
+					if not cmd.edit_folder(fname, {"name": txt.strip_edges()}):
+						warn("Folder name in use or empty"))
+				, false, "Rename")
+			_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), r.folder.get("color", Color(0, 0, 0, 0)),
+					func(c): cmd.edit_folder(fname, {"color": c}))
+			m.add_separator()
+			_menu_add(m, "Remove Folder (keep its bindings)", func(): cmd.remove_folder(fname), false, "Remove")
 		"binding":
 			var b: CineBinding = r.binding
 			_fill_track_menu(_menu_sub(m, "Add track", "Add"), b)
@@ -2382,6 +2428,10 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_add(m, "Child binding from the scene selection", func(): _add_child_bindings(b), false, "Node")
 			_menu_add(m, "Move up", func(): cmd.move_binding(b, -1), false, "MoveUp")
 			_menu_add(m, "Move down", func(): cmd.move_binding(b, 1), false, "MoveDown")
+			if sequence.bindings.has(b):
+				_fill_folder_menu(_menu_sub(m, "Folder", "Folder"), b)
+			_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(b.id, Color(0, 0, 0, 0)),
+					func(c): cmd.set_label(b, c))
 			m.add_separator()
 			_add_flag_toggles(m, b, Rows.can_pin(r))
 			m.add_separator()
@@ -2411,6 +2461,8 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 				_menu_add(m, "Rename", func(): _rename_track(tr), false, "Rename")
 				_menu_add(m, "Move up", func(): cmd.move_track(tr, -1), false, "MoveUp")
 				_menu_add(m, "Move down", func(): cmd.move_track(tr, 1), false, "MoveDown")
+				_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(tr.id, Color(0, 0, 0, 0)),
+						func(c): cmd.set_label(tr, c))
 				m.add_separator()
 				_menu_add(m, "Delete track", func(): cmd.remove_track(tr), false, "Remove", KEY_DELETE)
 			else:

@@ -1444,6 +1444,9 @@ func _draw_rows(pinned: bool, font: Font, small: int, step: float) -> void:
 			col = col.lerp(pal.accent, 0.08)
 		if r.off:
 			col = col.lerp(pal.shade, 0.25)
+		var label_col: Color = Rows.label_color(host.sequence, r)
+		if label_col.a > 0.0:
+			col = col.lerp(Color(label_col, 1.0), 0.1)
 		draw_rect(Rect2(0, top, size.x, r.h), col)
 		if r.frozen and not r.off:
 			_draw_hatch(Rect2(0, top, size.x, r.h))
