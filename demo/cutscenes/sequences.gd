@@ -20,6 +20,10 @@ extends RefCounted
 ##
 ## build_duet(): cutscene B, made with the builder from the start: one camera with a continuous
 ## dolly, poses on two characters, two dialogue lines that wait for the player, a fade in and out.
+##
+## build_camera(): cutscene C, the camera rigs (DESIGN_CAMERA 4): a rail shot that watches the
+## hero's head with handheld noise, a hard cut to an orbit around the hero, an arc blend into a
+## two shot that frames hero and friend wherever they stand, an impulse when the friend waves.
 
 const Staging := preload("res://demo/cutscenes/staging.gd")
 const AnimationTrack := preload("res://demo/tracks/animation_track.gd")
@@ -120,4 +124,40 @@ static func build_duet() -> CineSequence:
 		.channel_key(&"alpha", length, 1.0)
 
 	b.event(5.4, &"hint", {on_skip = true})
+	return b.build()
+
+
+static func build_camera() -> CineSequence:
+	var length := 9.0
+	var b := CineBuilder.new(length, FPS)
+	var hero := _hero(b)
+	var friend := b.possess(&"friend", {path = "Friend", adapter = &"character", name = "Friend"})
+	var rail := b.possess(&"rail", {path = "CameraRail", name = "CameraRail"})
+	var cam_rail := b.spawn_camera(&"cam_rail", {fov = Staging.CAMERA_FOV})
+	var cam_orbit := b.spawn_camera(&"cam_orbit", {fov = Staging.CAMERA_FOV})
+	var cam_two := b.spawn_camera(&"cam_two", {fov = Staging.CAMERA_FOV})
+
+	# Shot 1: ride the rail, keep the hero's head a little right of centre, handheld.
+	b.rail(cam_rail, rail, 0.0, 3.4).channel_key(&"position", 0.0, 0.0, "smooth") \
+			.channel_key(&"position", 3.4, 1.0)
+	b.look_at(cam_rail, hero, 0.0, 3.4, {socket = "head"}).channel_key(&"screen.x", 0.0, 0.18) \
+			.channel_key(&"screen.y", 0.0, 0.12)
+	b.noise(cam_rail, 0.0, 3.4, "handheld_mild")
+	# Shot 2: a slow quarter turn around the hero's chest.
+	b.orbit(cam_orbit, hero, 3.4, 6.2, {socket = "chest"}).channel_key(&"yaw", 3.4, 200.0, "smooth") \
+			.channel_key(&"yaw", 6.2, 290.0).channel_key(&"pitch", 3.4, 12.0) \
+			.channel_key(&"distance", 3.4, 3.2).channel_key(&"height", 3.4, 0.2)
+	# Shot 3: the two of them, square to the line between them, the hero on the left.
+	b.framing(cam_two, [{binding = hero, socket = "chest", radius = 0.45},
+			{binding = friend, socket = "chest", radius = 0.45}], 6.2, length, {yaw_space = "line"}) \
+			.channel_key(&"yaw", 6.2, 18.0).channel_key(&"pitch", 6.2, 8.0) \
+			.channel_key(&"size", 6.2, 0.62).channel_key(&"screen.y", 6.2, 0.05) \
+			.channel_key(&"damping", 6.2, 0.35)
+
+	b.cut(0.0, cam_rail).from_game(0.6, "smooth")
+	b.cut(3.4, cam_orbit)
+	b.cut(6.2, cam_two).blend_in(0.9, "smooth").arc(&"auto").lock_prev().blend_out(0.8, "smooth")
+	_poses(b.track(hero, "Animation").track, length, [[0.8, "point", 0.4], [2.6, "idle", 0.4]])
+	_poses(b.track(friend, "Animation").track, length, [[6.6, "wave", 0.4], [8.0, "idle", 0.4]])
+	b.event(7.0, &"thud", {impulse = "impact_light", strength = 0.8})
 	return b.build()

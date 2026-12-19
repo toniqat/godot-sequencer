@@ -302,3 +302,20 @@ godot-sequencer/
   - Checked: unit tests 138 / 2316 checks on 4.7 (3 new: marker comment + tooltip, section scale + slip,
     selection range; I / O in the shortcut table). No editor probe capture this time.
   - Not checked: Godot 4.5, everything on a real screen: ROADMAP "U5".
+- 2026-12-20, 5단계 (카메라). 사용자 결정: 5 ~ 8단계를 이어서 진행, 0단계 GUI 확인 전이지만 Lock 은 B 방식 채택,
+  항목 묶음마다 커밋.
+  - 리그 (CAMERA 4.5): 리그 종류마다 트랙 하나(`Rig Rail` / `Rig Orbit` / `Rig Framing` / `Rig Look-at`), 결과는
+    `ctx.camera_rig` 로 Camera Cut 에 넘기고 카메라 노드는 키 값 유지 (설계 4 의 "CineRigTrack 하나 + 리그 종류"를 바꿈:
+    채널이 트랙 단위라서). Framing damping / dead / soft zone 은 재생 중에만, seek 로 리셋, 에디터는 Simulate.
+  - 컷 블렌드 (CAMERA 3.1): `arc` (바인딩 또는 auto), `lock_prev` (`CineEvaluator.read_binding_at` 로 앞 카메라만 블렌드
+    시작 시각에 평가해 보관).
+  - `CineCamera.roll`, DOF 출력 (`apply_dof`, `dof_sink`), 프러스텀 기즈모 (CAMERA 2.1).
+  - 뷰포트 (EDITOR 9.2.1, 9.3): Lock = B, 3D 뷰가 화면에 없으면 SubViewport 미리보기 창 자동 전환, 락 + Pilot, 락 중
+    클릭 선택 차단 (기즈모 숨김 API 는 없음), 툴바 View 메뉴 (가이드, 노이즈 / 쉐이크 표시, 미리보기 창, 대상 3D 뷰),
+    Simulate 토글.
+  - 데모 컷씬 C (`demo/sequences/camera.tres`): 레일 + 룩앳 + 핸드헬드, 오빗, 2인 프레이밍, arc + lock_prev 블렌드,
+    임펄스. 캐릭터 어댑터에 `socket_position`.
+  - Checked: unit tests 163 / 2458 checks on 4.7 (새 파일 `test_camera_rigs.gd`, `test_camera_cuts.gd`, 데모 C 시험);
+    골든 PASS; 데모 월드에서 A, B, C 끝까지 재생; headless 에디터 프로브 (락, 2D 화면에서 미리보기 창, View 옵션,
+    클릭 차단, 락 + Pilot 대상) 확인 후 삭제.
+  - Not checked: Godot 4.5 (이 PC 에 4.5 빌드 없음), 실제 화면의 동작: ROADMAP "5단계" GUI 항목.

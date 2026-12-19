@@ -50,6 +50,24 @@ func _init(character: Node3D) -> void:
 			joints[j] = n
 
 
+## Camera rig sockets (DESIGN_CAMERA 4): "head", "chest", "hips", "feet" or a joint name. World
+## position, or null when unknown.
+func socket_position(socket: String) -> Variant:
+	match socket.to_lower():
+		"head":
+			var h: Node3D = joints.get(&"Head")
+			return h.to_global(Vector3(0, 0.1, 0)) if h != null else null
+		"chest":
+			var t: Node3D = joints.get(&"Torso")
+			return t.to_global(Vector3(0, 0.4, 0)) if t != null else null
+		"hips":
+			return node.to_global(Vector3(0, 0.95, 0))
+		"feet":
+			return node.global_position
+	var j: Node3D = joints.get(StringName(socket))
+	return j.global_position if j != null else null
+
+
 static func has_pose(pose_name: String) -> bool:
 	return POSES.has(pose_name)
 

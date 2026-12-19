@@ -25,6 +25,26 @@ const DUET_LOOK := Vector3(2.45, 1.25, -0.35)
 const DUET_CAM_FOV := 40.0
 
 
+## Cutscene C: the camera rail (a Path3D "CameraRail" in the world) the first shot rides.
+const RAIL_POINTS := [Vector3(-1.8, 1.7, 3.6), Vector3(0.2, 1.5, 3.0), Vector3(2.2, 1.35, 2.4)]
+const CAMERA_FOV := 45.0
+
+
+## The camera rail of cutscene C, built by the world builder and the tests alike.
+static func make_rail() -> Path3D:
+	var path := Path3D.new()
+	path.name = "CameraRail"
+	var c := Curve3D.new()
+	for i in RAIL_POINTS.size():
+		var p: Vector3 = RAIL_POINTS[i]
+		var tangent := Vector3.ZERO
+		if i > 0 and i < RAIL_POINTS.size() - 1:
+			tangent = (RAIL_POINTS[i + 1] - RAIL_POINTS[i - 1]) * 0.25
+		c.add_point(p, -tangent, tangent)
+	path.curve = c
+	return path
+
+
 static func look(from: Vector3, at: Vector3) -> Transform3D:
 	return Transform3D(Basis(), from).looking_at(at, Vector3.UP)
 

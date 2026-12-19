@@ -22,46 +22,56 @@ albedo_color = Color(0.95, 0.75, 0.2, 1)
 [sub_resource type="BoxMesh" id="BoxMesh_c1jkl"]
 size = Vector3(0.24, 0.24, 0.24)
 
-[node name="DemoWorld" type="Node3D" unique_id=417628898]
+[sub_resource type="Curve3D" id="Curve3D_8bgw3"]
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -1.8, 1.7, 3.6, -1, 0.087500006, 0.29999995, 1, -0.087500006, -0.29999995, 0.2, 1.5, 3, 0, 0, 0, 0, 0, 0, 2.2, 1.35, 2.4),
+"tilts": PackedFloat32Array(0, 0, 0)
+}
+point_count = 3
+
+[node name="DemoWorld" type="Node3D" unique_id=758771303]
 script = ExtResource("1_jxkpg")
 
-[node name="Environment" type="WorldEnvironment" parent="." unique_id=169307556]
+[node name="Environment" type="WorldEnvironment" parent="." unique_id=835085807]
 environment = SubResource("Environment_qjnu7")
 
-[node name="Sun" type="DirectionalLight3D" parent="." unique_id=97824461]
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=2083182732]
 transform = Transform3D(0.81915206, -0.46984634, 0.32898995, 0, 0.57357645, 0.81915206, -0.57357645, -0.6710101, 0.46984634, 0, 0, 0)
 shadow_enabled = true
 
-[node name="Floor" type="MeshInstance3D" parent="." unique_id=307802596]
+[node name="Floor" type="MeshInstance3D" parent="." unique_id=713233579]
 material_override = SubResource("StandardMaterial3D_i768a")
 mesh = SubResource("PlaneMesh_knt8x")
 
-[node name="Item" type="MeshInstance3D" parent="." unique_id=500573115]
+[node name="Item" type="MeshInstance3D" parent="." unique_id=2081361078]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.6, 0.12, -1.2)
 material_override = SubResource("StandardMaterial3D_to4tr")
 mesh = SubResource("BoxMesh_c1jkl")
 
-[node name="Friend" type="Node3D" parent="." unique_id=1140557412 instance=ExtResource("2_p7ei4")]
+[node name="Friend" type="Node3D" parent="." unique_id=1583237240 instance=ExtResource("2_p7ei4")]
 transform = Transform3D(0.25881907, 0, 0.9659258, 0, 1, 0, -0.9659258, 0, 0.25881907, 3.3, 0, -0.1)
 script = ExtResource("3_fjy2i")
 
-[node name="GameCamera" type="Camera3D" parent="." unique_id=1599922589]
+[node name="CameraRail" type="Path3D" parent="." unique_id=231281860]
+curve = SubResource("Curve3D_8bgw3")
+
+[node name="GameCamera" type="Camera3D" parent="." unique_id=1489151033]
 transform = Transform3D(1, 0, 0, 0, 0.9524241, 0.30477569, 0, -0.30477569, 0.9524241, -2.5, 2.6, 6.8)
 current = true
 fov = 60.0
 
-[node name="CutsceneCamera" type="Camera3D" parent="." unique_id=836875155]
+[node name="CutsceneCamera" type="Camera3D" parent="." unique_id=1208854690]
 
-[node name="HUD" type="CanvasLayer" parent="." unique_id=292434646]
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1813212677]
 
-[node name="Fade" type="ColorRect" parent="HUD" unique_id=845325887]
+[node name="Fade" type="ColorRect" parent="HUD" unique_id=121717234]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 color = Color(0, 0, 0, 0)
 
-[node name="Dialogue" type="Label" parent="HUD" unique_id=36306237]
+[node name="Dialogue" type="Label" parent="HUD" unique_id=762540877]
 visible = false
 anchors_preset = 12
 anchor_top = 1.0

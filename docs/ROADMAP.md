@@ -10,9 +10,9 @@
 - "시험 프로젝트"는 이 저장소 루트의 Godot 프로젝트(`project.godot`), "데모"는 그 안의 `demo/` 폴더다. 데모는
   플러그인을 쓰는 게임 프로젝트의 역할을 한다: 플러그인은 `demo/`를 참조하지 않고, `demo/`가 확장 API 로 등록한다.
 
-## 0, 4단계 남은 항목: 사용자 GUI 확인
+## 0, 4, 5단계 남은 항목: 사용자 GUI 확인
 
-0 ~ 4단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
+0 ~ 5단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
 아래는 사람이 에디터 화면에서 마우스로 봐야 하는 항목이다. 코드는 준비되어 있고 headless 에디터에서 확인할 수 있는
 것은 확인했다. 절차는 `addons/cine_sequencer/README.md`의 "Editor checks" (Stage 0, Stage 4).
 
@@ -76,23 +76,21 @@ U5 (UX review, editing additions; implemented 2026-12-19, see the progress log):
       the motion stretches / shifts, one Ctrl+Z per drag (EDITOR 5)
 - [ ] Markers: the hover tooltip with a comment, the Color submenu, the toolbar Markers menu (EDITOR 3, 5)
 
+5단계 (camera; implemented 2026-12-20, see the progress log. Lock uses B on the user's decision):
+
+- [ ] Lock (B) while scrubbing: cut changes, blends (arc, lock_prev), rigs and noise show in the 3D view;
+      View > Show Noise and Shakes; a click in the locked view selects nothing (EDITOR 9.2)
+- [ ] Lock + Pilot flies the camera cut to now; with Auto Key the move keys it, one Ctrl+Z per drag (EDITOR 9.1)
+- [ ] The preview window opens on the 2D / Script screen while locked and closes on 3D; View > Preview Window;
+      it shows the scene's lighting (EDITOR 9.2)
+- [ ] Guides on the locked view: frame ratios, thirds, centre, safe frames, at 100 % and 200 % (EDITOR 9.3)
+- [ ] CineCamera gizmo: frustum, up triangle, focus plane; clicking the lines selects the camera (CAMERA 2)
+- [ ] Simulate: the two shot of demo `camera.tres` lags when an actor is moved while playing (CAMERA 4.5)
+- [ ] Rig tracks in the "+" menu of a camera binding only; their section fields in the inspector (Framing
+      targets as an array of dictionaries) (CAMERA 4.5)
+- [ ] Godot 4.5: unit tests (D10)
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
-
-## 5단계: 카메라
-
-- [x] 뷰포트 Pilot (오토키 연동) (EDITOR 9.1)
-- [x] 뷰포트 Lock (0단계 채택 방식), 실패 시 SubViewport 대체안 자동 전환, 락 + Pilot (EDITOR 9.2)
-- [x] 리그 트랙과 리그 4종: Rail, Orbit, Look-at, Framing (CAMERA 4). Framing 의 damping / seek 리셋, `ray_fn`
-- [x] 컷 블렌드 `arc` 옵션, `lock_prev` (CAMERA 3)
-- [x] 노이즈 프로파일(perlin / sine 레이어)과 프리셋, Shake 트랙 + 패턴, Impulse (CAMERA 5)
-- [x] Haptic 트랙, Shake 구간의 haptic 연결, godot-haptics 오토로드 출력 (CAMERA 5.5)
-- [x] `CineCamera` DOF 채널, 프러스텀 기즈모 (CAMERA 2)
-- [x] 가이드 오버레이: 비율 마스크, 3분할, 세이프 프레임 (EDITOR 9.3)
-- [ ] 카메라 단위 시험 (CAMERA 6)
-- [ ] 데모 컷씬 C: 컷 3개(레일 + 룩앳, 오빗, 프레이밍 2인) + 핸드헬드 노이즈 + 임펄스
-
-완료 기준: 카메라 락 상태로 스크럽하며 컷 전환 / 블렌드 / 리그 / 노이즈를 맞출 수 있음. Pilot 으로 카메라를 잡아 키를
-넣을 수 있음. Framing 시험 통과.
 
 ## 6단계: 커브 에디터
 

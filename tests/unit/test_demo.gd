@@ -1,6 +1,7 @@
 extends "res://tests/test_base.gd"
-## The demo project (ROADMAP stage 3): its tracks, adapter and registration, and the two demo
-## cutscenes: seek == play, dialogue holds, fade, the walk gate, skip, abort and scene change.
+## The demo project (ROADMAP stage 3): its tracks, adapter and registration, and the demo
+## cutscenes: seek == play, dialogue holds, fade, the walk gate, skip, abort and scene change; the
+## camera rigs of cutscene C (stage 5).
 
 const Register := preload("res://demo/demo_register.gd")
 const Rig := preload("res://demo/character/character_rig.gd")
@@ -37,6 +38,7 @@ func _world() -> Dictionary:
 	label.name = "Dialogue"
 	label.visible = false
 	hud.add_child(label)
+	world.add_child(Staging.make_rail())
 	return {"world": world, "hero": hero, "friend": friend, "fade": fade, "dialogue": label}
 
 
@@ -234,7 +236,7 @@ func test_builder_timer_seconds() -> void:
 
 func test_saved_sequences_reference_no_project_scripts() -> void:
 	# D11: a sequence file stores project tracks as data, never the project's scripts.
-	for path in ["res://demo/sequences/pickup.tres", "res://demo/sequences/duet.tres"]:
+	for path in ["res://demo/sequences/pickup.tres", "res://demo/sequences/duet.tres", "res://demo/sequences/camera.tres"]:
 		var text := FileAccess.get_file_as_string(path)
 		ok(text != "", path + " exists (demo/build_demo.gd)")
 		ok(not text.contains("demo/tracks") and not text.contains("demo_register"), path + " has no project script")
@@ -429,3 +431,74 @@ func test_editor_edit_reaches_the_run() -> void:
 	ok(absf(yaw0 - want) > 30.0, "hero starts facing elsewhere")
 	near(wrapf(w.hero.global_rotation_degrees.y - want, -180.0, 180.0), 0.0, 1e-3, "hero turned to the friend by its Transform track")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+# --- cutscene C: camera rigs ----------------------------------------------------------------------
+
+func _camera_player(w: Dictionary) -> Array:
+	var cam := Camera3D.new()
+	w.world.add_child(cam)
+	var p := _player(w, Sequences.build_camera())
+	p.output_camera = cam
+	return [p, cam]
+
+
+static func _screen(xf: Transform3D, fov: float, aspect: float, at: Vector3) -> Vector2:
+	var c := xf.affine_inverse() * at
+	var ty := tan(deg_to_rad(fov) * 0.5)
+	return Vector2(c.x / (-c.z * ty * aspect), c.y / (-c.z * ty))
+
+
+func test_camera_cutscene_shots() -> void:
+	var w := _world()
+	var r := _camera_player(w)
+	var p: CinePlayer = r[0]
+	var cam: Camera3D = r[1]
+	var rig := Rig.new(w.hero)
+	p.seek(2.0)
+	var aspect := p.context().aspect
+	var head: Vector3 = rig.socket_position("head")
+	var sp := _screen(cam.global_transform, cam.fov, aspect, head)
+	ok(sp.distance_to(Vector2(0.18, 0.12)) < 0.08, "rail shot: head near its screen spot (noise aside) " + str(sp))
+	eq(p.context().camera_binding, &"cam_rail", "first shot")
+	p.seek(4.8)
+	eq(p.context().camera_binding, &"cam_orbit", "second shot")
+	var chest: Vector3 = rig.socket_position("chest") + Vector3(0, 0.2, 0)   # the orbit's height
+	near((chest - cam.global_position).normalized().dot(-cam.global_transform.basis.z), 1.0, 1e-3, "orbit looks at the chest")
+	p.seek(8.0)
+	eq(p.context().camera_binding, &"cam_two", "two shot")
+	var a := _screen(cam.global_transform, cam.fov, aspect, rig.socket_position("chest"))
+	var f := _screen(cam.global_transform, cam.fov, aspect, Rig.new(w.friend).socket_position("chest"))
+	ok(absf(a.x) < 0.9 and absf(f.x) < 0.9 and absf(a.y) < 0.9 and absf(f.y) < 0.9, "both in frame %s %s" % [a, f])
+	ok(a.x < f.x, "hero on the left")
+	p.abort()
+
+
+func test_camera_cutscene_seek_equals_play() -> void:
+	var w := _world()
+	var r := _camera_player(w)
+	var p: CinePlayer = r[0]
+	var cam: Camera3D = r[1]
+	var states: Array = []
+	p.play()
+	var guard := 0
+	while p.is_active() and guard < 400:
+		states.append([p.time, cam.global_transform, cam.fov])
+		p.advance(DT)
+		guard += 1
+	ok(states.size() > 250, "played")
+	for c in tree.root.get_children():
+		tree.root.remove_child(c)
+		c.free()
+	w = _world()
+	r = _camera_player(w)
+	var q: CinePlayer = r[0]
+	cam = r[1]
+	# The two shot damps while playing (the actors stand still, so it changes nothing here); the
+	# impulse at 7.0 fires only when played through, so skip its frames.
+	for i in [3, 40, 90, 101, 130, 180, 190, 200, 240, 260]:
+		var s: Array = states[i]
+		q.seek(s[0])
+		near_xf(cam.global_transform, s[1], 1e-3, "camera at %.3f" % s[0])
+		near(cam.fov, s[2], 1e-3, "fov at %.3f" % s[0])
+	q.abort()

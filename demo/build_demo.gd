@@ -4,6 +4,7 @@ extends SceneTree
 ##   demo/world/demo_world.tscn       the demo world (floor, item, friend, cameras, HUD)
 ##   demo/sequences/pickup.tres       cutscene A, sequence version (cutscenes/sequences.gd)
 ##   demo/sequences/duet.tres         cutscene B
+##   demo/sequences/camera.tres       cutscene C (camera rigs)
 ## godot --headless --path . -s res://demo/build_demo.gd
 
 const Register := preload("res://demo/demo_register.gd")
@@ -21,6 +22,7 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute("res://demo/sequences")
 	ok = _save_seq(Sequences.build_pickup(), "res://demo/sequences/pickup.tres") and ok
 	ok = _save_seq(Sequences.build_duet(), "res://demo/sequences/duet.tres") and ok
+	ok = _save_seq(Sequences.build_camera(), "res://demo/sequences/camera.tres") and ok
 	# Project callables in the registry's static variables crash at exit otherwise.
 	CineRegistry.clear()
 	quit(0 if ok else 1)
@@ -166,6 +168,9 @@ func _make_world() -> Node3D:
 	friend.position = Staging.FRIEND_POS
 	friend.rotation_degrees = Vector3(0, Staging.FRIEND_YAW, 0)
 	root.add_child(friend)
+
+	var rail := Staging.make_rail()
+	root.add_child(rail)
 
 	var game_cam := Camera3D.new()
 	game_cam.name = "GameCamera"

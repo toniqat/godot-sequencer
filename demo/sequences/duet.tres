@@ -69,6 +69,7 @@ channels = {
 script = ExtResource("4_olsgb")
 id = &"t1"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_selx2")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_dn33w"]
 script = ExtResource("5_ekuuo")
@@ -105,6 +106,7 @@ script = ExtResource("3_xgveb")
 type = "Animation"
 id = &"t2"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_dn33w"), SubResource("Resource_d8qgj"), SubResource("Resource_7gq18")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_ciie5"]
 script = ExtResource("1_b8i1u")
@@ -171,6 +173,7 @@ script = ExtResource("3_xgveb")
 type = "Animation"
 id = &"t3"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_675h2"), SubResource("Resource_e7hut"), SubResource("Resource_dtl0q"), SubResource("Resource_7v6ox"), SubResource("Resource_uf3s1")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_jsiti"]
 script = ExtResource("1_b8i1u")
@@ -210,6 +213,7 @@ type = "Fade"
 id = &"t4"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_rxbpd")])
 completion = 1
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_1s7xc"]
 script = ExtResource("1_b8i1u")
@@ -248,6 +252,7 @@ type = "Dialogue"
 id = &"t5"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_ri410"), SubResource("Resource_luopt")])
 completion = 1
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_4snvp"]
 script = ExtResource("1_b8i1u")
@@ -285,6 +290,7 @@ script = ExtResource("7_67dml")
 property = NodePath("fov")
 id = &"t6"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_x6cvm")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_24pbf"]
 script = ExtResource("6_1g718")
@@ -385,6 +391,7 @@ params = {
 script = ExtResource("4_olsgb")
 id = &"t7"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_ogitl")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_kbhrl"]
 script = ExtResource("1_b8i1u")
@@ -405,6 +412,7 @@ params = {
 script = ExtResource("9_watv1")
 id = &"t8"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_t571m")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_chkbr"]
 script = ExtResource("5_ekuuo")
@@ -419,6 +427,7 @@ items = Array[Dictionary]([{
 script = ExtResource("10_5cth5")
 id = &"t9"
 sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_chkbr")])
+removed_channels = PackedStringArray()
 
 [resource]
 script = ExtResource("11_ouln8")

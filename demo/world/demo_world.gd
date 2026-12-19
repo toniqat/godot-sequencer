@@ -5,7 +5,8 @@ extends Node3D
 ##
 ## Command line (after --):
 ##   --cutscene=<list>   comma separated, played in order: pickup_code (cutscene A, code
-##                       version), pickup (A, sequence), duet (B, sequence). Default pickup,duet
+##                       version), pickup (A, sequence), duet (B, sequence), camera (C, camera
+##                       rigs). Default pickup,duet,camera
 ##   --start=<x>,<z>     where the hero starts (default Staging.HERO_START)
 ##   --mode=play|skip|abort|change_scene   skip / abort the playing sequence, or change the scene,
 ##                       at frame --at=<n> (default 40)
@@ -23,6 +24,7 @@ const CHARACTER := "res://demo/character/character.tscn"
 const SEQUENCES := {
 	"pickup": "res://demo/sequences/pickup.tres",
 	"duet": "res://demo/sequences/duet.tres",
+	"camera": "res://demo/sequences/camera.tres",
 }
 const _TOOLS := "res://addons/cine_tools/recorder/recorder.gd"
 
@@ -37,7 +39,7 @@ var recorder: Node
 
 var has_item := false
 var frame := 0
-var cutscenes: PackedStringArray = ["pickup", "duet"]
+var cutscenes: PackedStringArray = ["pickup", "duet", "camera"]
 var start := Staging.HERO_START
 var mode := "play"
 var at_frame := 40

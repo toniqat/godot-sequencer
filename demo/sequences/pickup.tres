@@ -76,6 +76,7 @@ script = ExtResource("3_xcdm2")
 type = "Animation"
 id = &"t1"
 sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_myegd"), SubResource("Resource_h33yb"), SubResource("Resource_jovi1"), SubResource("Resource_ont2w"), SubResource("Resource_ypej0"), SubResource("Resource_tc514")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_n6gig"]
 script = ExtResource("1_lw085")
@@ -114,6 +115,7 @@ script = ExtResource("5_5b0sh")
 property = NodePath("fov")
 id = &"t2"
 sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_xk3bg")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_a0y4m"]
 script = ExtResource("6_iad0n")
@@ -211,6 +213,7 @@ channels = {
 script = ExtResource("7_mqc84")
 id = &"t3"
 sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_vu8lh")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_kwd0s"]
 script = ExtResource("1_lw085")
@@ -241,6 +244,7 @@ params = {
 script = ExtResource("9_kh3oo")
 id = &"t4"
 sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_3kws1")])
+removed_channels = PackedStringArray()
 
 [sub_resource type="Resource" id="Resource_bgtri"]
 script = ExtResource("4_od6t2")
@@ -258,6 +262,7 @@ items = Array[Dictionary]([{
 script = ExtResource("10_a62m0")
 id = &"t5"
 sections = Array[ExtResource("4_od6t2")]([SubResource("Resource_bgtri")])
+removed_channels = PackedStringArray()
 
 [resource]
 script = ExtResource("11_kcflp")
