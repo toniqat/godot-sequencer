@@ -128,6 +128,24 @@ static func from_camera(cam: Camera3D) -> CineCameraState:
 	return s
 
 
+## Depth of field on CameraAttributesPractical from focus_distance and aperture (DESIGN_CAMERA 2):
+## aperture 0 turns both blurs off. The in-focus band around the focus distance narrows as the
+## aperture opens; blur amount = aperture. CinePlayer.dof_sink replaces this mapping.
+func apply_dof(attr: CameraAttributesPractical) -> void:
+	var on := aperture > 0.0
+	attr.dof_blur_far_enabled = on
+	attr.dof_blur_near_enabled = on
+	if not on:
+		return
+	var f := maxf(focus_distance, 0.01)
+	var band := f * 0.5 * (1.0 - clampf(aperture, 0.0, 1.0)) + f * 0.02
+	attr.dof_blur_far_distance = f + band
+	attr.dof_blur_far_transition = maxf(f * 0.5, 0.01)
+	attr.dof_blur_near_distance = maxf(f - band, 0.01)
+	attr.dof_blur_near_transition = maxf((f - band) * 0.5, 0.01)
+	attr.dof_blur_amount = clampf(aperture, 0.0, 1.0)
+
+
 func apply_to(cam: Camera3D) -> void:
 	if cam.is_inside_tree():
 		cam.global_transform = transform.orthonormalized()

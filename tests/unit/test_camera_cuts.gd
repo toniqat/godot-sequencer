@@ -122,3 +122,34 @@ func test_view_crossing() -> void:
 	a.transform = Transform3D(Basis.IDENTITY, Vector3(0, 0, 5))
 	b.transform = Transform3D(Basis.IDENTITY, Vector3(3, 0, 5))
 	ok(CineCameraState.view_crossing(a, b) == null, "parallel views: none")
+
+
+func test_roll_and_dof() -> void:
+	var b := CineBuilder.new(4.0, 30)
+	var ca := b.spawn_camera("a", {"roll": 30.0, "focus_distance": 4.0})
+	b.property(ca, "aperture").key(0.0, 0.0).key(2.0, 0.8)
+	b.cut(0.0, ca)
+	var own_attr := CameraAttributesPractical.new()
+	out_cam.attributes = own_attr
+	var p := _player(b.build())
+	p.seek(0.0)
+	near(rad_to_deg(out_cam.global_transform.basis.x.signed_angle_to(Vector3.RIGHT, Vector3.BACK)), -30.0, 1e-3, "roll")
+	ok(out_cam.attributes == own_attr, "aperture 0: the camera's attributes untouched")
+	p.seek(2.0)
+	var attr := out_cam.attributes as CameraAttributesPractical
+	ok(attr != null and attr != own_attr, "own attributes while DOF is used")
+	if attr != null:
+		ok(attr.dof_blur_far_enabled and attr.dof_blur_near_enabled, "blur on")
+		near(attr.dof_blur_amount, 0.8, 1e-4, "amount = aperture")
+		ok(attr.dof_blur_near_distance < 4.0 and attr.dof_blur_far_distance > 4.0, "focus inside the sharp band")
+	p.seek(0.5)
+	ok(attr != null and attr.dof_blur_far_enabled, "still ours at a small aperture")
+	p.stop()
+	ok(out_cam.attributes == own_attr, "put back when the player lets go")
+	var got: Array = []
+	var q := _player(b.build())
+	q.dof_sink = func(cam: Camera3D, st: CineCameraState): got.append(st.aperture)
+	q.seek(2.0)
+	ok(got.size() == 1 and is_equal_approx(got[0], 0.8), "dof_sink receives the state")
+	ok(out_cam.attributes == own_attr, "sink: attributes untouched")
+	q.abort()

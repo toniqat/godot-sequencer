@@ -86,7 +86,7 @@ U5 (UX review, editing additions; implemented 2026-12-19, see the progress log):
 - [x] 컷 블렌드 `arc` 옵션, `lock_prev` (CAMERA 3)
 - [x] 노이즈 프로파일(perlin / sine 레이어)과 프리셋, Shake 트랙 + 패턴, Impulse (CAMERA 5)
 - [x] Haptic 트랙, Shake 구간의 haptic 연결, godot-haptics 오토로드 출력 (CAMERA 5.5)
-- [ ] `CineCamera` DOF 채널, 프러스텀 기즈모 (CAMERA 2)
+- [x] `CineCamera` DOF 채널, 프러스텀 기즈모 (CAMERA 2)
 - [ ] 가이드 오버레이: 비율 마스크, 3분할, 세이프 프레임 (EDITOR 9.3)
 - [ ] 카메라 단위 시험 (CAMERA 6)
 - [ ] 데모 컷씬 C: 컷 3개(레일 + 룩앳, 오빗, 프레이밍 2인) + 핸드헬드 노이즈 + 임펄스

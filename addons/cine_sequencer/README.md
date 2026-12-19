@@ -13,7 +13,7 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 
 | Path | Role |
 |---|---|
-| `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel, and the toolbar "Float" button moves it to its own window (state kept in project metadata) |
+| `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel, and the toolbar "Float" button moves it to its own window (state kept in project metadata). Registers the `CineCamera` gizmo |
 | `runtime/` | Ships with the game. Every script is `@tool` (the editor preview runs the same code) |
 | `runtime/tracks/` | Built-in tracks |
 | `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track, noise / shake / impulse |
@@ -45,8 +45,8 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `tracks/event_track.gd` | `CineEventTrack` | Trigger keys and repeater sections; flags on_scrub, on_skip, editor, reverse |
 | `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion) |
 | `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
-| `camera/cine_camera.gd` | `CineCamera` | Cut camera (values only, renders nothing) |
-| `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp), arc blend around a pivot, `view_crossing` |
+| `camera/cine_camera.gd` | `CineCamera` | Cut camera (values only, renders nothing): fov, near, far, roll, focus distance, aperture |
+| `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp), arc blend around a pivot, `view_crossing`, `apply_dof` (depth of field on CameraAttributesPractical) |
 | `camera/camera_cut_track.gd` | `CineCameraCutTrack` | Cuts, cut blends (`arc`, `lock_prev`), gameplay camera blend in / out; reads each camera's rig result and adds its noise before blending |
 | `camera/cine_shake_layer.gd` | `CineShakeLayer` | One perlin / sine wave on one camera axis; `noise1(seed, x)` deterministic gradient noise |
 | `camera/cine_shake_offset.gd` | `CineShakeOffset` | Position / rotation / FOV offset in camera space, applied to a camera state |
@@ -83,6 +83,7 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
 | `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
+| `camera_gizmo.gd` | 3D view gizmo of `CineCamera`: frustum, up triangle, focus plane; the pick shape |
 | `thumbnails.gd` | Camera Cut thumbnails: renders what a cut's camera sees at a frame (scene at that time) in an offscreen `SubViewport` sharing the edited scene's world, one per editor frame once edits settle, and caches them |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
 | `float_window.gd` | Godot 4.5: the separate window the panel floats in. Editor style background, passes unused key presses to the main editor window so editor shortcuts keep working |

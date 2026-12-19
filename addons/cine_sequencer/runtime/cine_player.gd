@@ -58,6 +58,10 @@ var simulate_damping := false
 ## (from: Vector3, to: Vector3) -> Variant (hit point or null) for Framing's collide option, in
 ## place of a physics ray (a game with its own collision structure).
 var camera_ray: Callable
+## (camera: Camera3D, state: CineCameraState) replaces the default depth of field output
+## (CineCameraState.apply_dof on a CameraAttributesPractical the player puts on the output camera
+## while it holds it, the camera's own attributes are put back after).
+var dof_sink: Callable
 
 ## Current sequence time.
 var time := 0.0
@@ -78,6 +82,9 @@ var _made_camera := false
 var _prev_camera: Camera3D
 var _camera_taken := false
 var _last_cut: StringName = &""
+var _dof_taken := false
+var _dof_attr: CameraAttributesPractical
+var _prev_attributes: CameraAttributes
 ## Impulses received while playing: [{imp: Dictionary, at: wall seconds}].
 var _impulses: Array = []
 var _haptic_state: Dictionary = {}
@@ -712,15 +719,41 @@ func _write_camera() -> void:
 		if not in_editor and output_camera.is_inside_tree():
 			output_camera.make_current()
 	_ctx.camera_out.apply_to(output_camera)
+	_apply_dof(_ctx.camera_out)
 	if _ctx.camera_binding != _last_cut:
 		_last_cut = _ctx.camera_binding
 		cut.emit(_last_cut)
+
+
+## Depth of field: the sink, else our own attributes on the output camera from the first frame
+## with an aperture (a sequence without DOF leaves the camera's attributes alone).
+func _apply_dof(st: CineCameraState) -> void:
+	if dof_sink.is_valid():
+		dof_sink.call(output_camera, st)
+		return
+	if not _dof_taken:
+		if st.aperture <= 0.0:
+			return
+		_dof_taken = true
+		_prev_attributes = output_camera.attributes
+		if _prev_attributes is CameraAttributesPractical:
+			_dof_attr = _prev_attributes.duplicate()
+		else:
+			_dof_attr = CameraAttributesPractical.new()
+		output_camera.attributes = _dof_attr
+	st.apply_dof(_dof_attr)
 
 
 func _release_camera() -> void:
 	if not _camera_taken:
 		return
 	_camera_taken = false
+	if _dof_taken:
+		_dof_taken = false
+		if output_camera != null and is_instance_valid(output_camera) and output_camera.attributes == _dof_attr:
+			output_camera.attributes = _prev_attributes
+		_prev_attributes = null
+		_dof_attr = null
 	if _prev_camera != null and is_instance_valid(_prev_camera) and _prev_camera != output_camera \
 			and _prev_camera.is_inside_tree() and not in_editor:
 		_prev_camera.make_current()

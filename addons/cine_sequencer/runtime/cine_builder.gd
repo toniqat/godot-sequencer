@@ -107,14 +107,16 @@ func spawn(id: StringName, template: PackedScene, opts := {}) -> CineBinding:
 	return b
 
 
-## A spawnable CineCamera. opts: fov, transform (keys at 0 for position / rotation).
+## A spawnable CineCamera. opts: fov, transform (keys at 0 for position / rotation), roll,
+## focus_distance, aperture (keys at 0; aperture > 0 turns depth of field on).
 func spawn_camera(id: StringName, opts := {}) -> CineBinding:
 	var b := CineBinding.make(id, CineBinding.Kind.SPAWN)
 	b.spawn_class = &"CineCamera"
 	b.name = opts.get("name", String(id))
 	_add_binding(b, null)
-	if opts.has("fov"):
-		property(b, "fov").key(0.0, opts.fov)
+	for p in ["fov", "roll", "focus_distance", "aperture"]:
+		if opts.has(p):
+			property(b, p).key(0.0, opts[p])
 	if opts.has("transform"):
 		transform(b).xf_key(0.0, opts.transform)
 	return b

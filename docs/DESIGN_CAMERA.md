@@ -34,6 +34,21 @@ runtime/camera/
   플러그인이 갖고, 프로젝트가 `dof_sink` 콜백으로 대체할 수 있다).
 - 보통 스포너블 바인딩으로 만든다 (시퀀스가 카메라를 소유). 맵 씬에 놓은 `CineCamera`를 possess 할 수도 있다.
 
+### 2.1 Implementation notes (stage 5, done)
+
+- `CineCamera` properties `fov`, `near`, `far`, `roll` (degrees around the view axis, on top of
+  the rotation keys), `focus_distance`, `aperture` (0 = no depth of field). Key them with Property
+  tracks (`CineBuilder.spawn_camera` opts take them).
+- DOF output: `CineCameraState.apply_dof(CameraAttributesPractical)`. Aperture 0 turns both blurs
+  off; the sharp band around the focus distance is `0.5 * focus * (1 - aperture) + 0.02 * focus`
+  each side, transitions half the distance, blur amount = aperture. The player puts its own
+  attributes on the output camera from the first frame with an aperture (a copy of the camera's
+  practical attributes when it has some) and puts the camera's own back when it lets go.
+  `CinePlayer.dof_sink(camera, state)` replaces all of this.
+- Frustum gizmo (`editor/camera_gizmo.gd`): frustum to 1.5 m with the project window's aspect and
+  roll, an "up" triangle, and the focus plane when the aperture is open. The lines are the pick
+  shape, so a CineCamera can be clicked in the 3D view.
+
 ## 3. Camera Cut 트랙
 
 마스터 트랙. 구간 = 카메라 바인딩 id.

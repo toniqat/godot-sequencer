@@ -9,6 +9,7 @@ const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.
 const FloatWindow := preload("res://addons/cine_sequencer/editor/float_window.gd")
 const Updater := preload("res://addons/cine_sequencer/editor/updater.gd")
 const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
+const CameraGizmo := preload("res://addons/cine_sequencer/editor/camera_gizmo.gd")
 
 ## Project metadata section for the floating window state (4.5 only).
 const META_SECTION := "cine_sequencer"
@@ -21,6 +22,7 @@ var _button: Button
 var _dock: Node
 ## Godot 4.5: the separate window the panel is in while it floats. Null while it is in the bottom panel.
 var _float_win: Window
+var _camera_gizmo: EditorNode3DGizmoPlugin
 
 
 func _enter_tree() -> void:
@@ -35,6 +37,8 @@ func _enter_tree() -> void:
 	ProjectSettings.add_property_info({"name": Toolbar.DEBUG_SETTING, "type": TYPE_BOOL})
 	# Project tracks, adapters and eases, so previews and menus know them.
 	CineRegistry.load_project_registration()
+	_camera_gizmo = CameraGizmo.new()
+	add_node_3d_gizmo_plugin(_camera_gizmo)
 	_panel = SequencerPanel.new()
 	_panel.plugin = self
 	_panel.custom_minimum_size = Vector2(0, 260)
@@ -51,6 +55,9 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	if _camera_gizmo != null:
+		remove_node_3d_gizmo_plugin(_camera_gizmo)
+		_camera_gizmo = null
 	if _panel != null:
 		_panel.shutdown()
 		_remove_panel()
