@@ -27,6 +27,7 @@ const Shortcuts := preload("res://addons/cine_sequencer/editor/shortcuts.gd")
 const Overlay := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd")
 const PreviewWindow := preload("res://addons/cine_sequencer/editor/preview_window.gd")
 const MotionTrail := preload("res://addons/cine_sequencer/editor/motion_trail.gd")
+const Validator := preload("res://addons/cine_sequencer/editor/validator.gd")
 
 ## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
 ## and of the value type of a Property track.
@@ -144,6 +145,12 @@ var _cam_lock: Resource
 var view_opts := {"aspect": 0, "thirds": false, "cross": false, "safe": false, "shake": true,
 		"window": false, "viewport": 0}
 var _preview_win: Window
+## Sequence checks (DESIGN_EDITOR 12): the last messages, recomputed a second after an edit.
+var checks: Array = []
+var _checks_dirty := true
+var _checks_wait := 0.0
+var _check_popup: PopupPanel
+var _check_list: ItemList
 ## Motion Trail (View menu, DESIGN_EDITOR 9.3): the selected binding's path in the 3D view.
 var _trail := MotionTrail.new()
 var _trail_dirty := true
@@ -407,6 +414,11 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	thumbs.clear()
 	sequence = seq
 	_scene_player = scene_player
+	_checks_dirty = true
+	_checks_wait = 0.5
+	if seq == null:
+		checks = []
+		_toolbar.show_checks(0, 0)
 	cmd.sequence = seq
 	sel.clear(false)
 	rows.collapsed.clear()
@@ -723,6 +735,8 @@ func _on_edited() -> void:
 	preview.refresh()
 	thumbs.invalidate()
 	_trail_dirty = true
+	_checks_dirty = true
+	_checks_wait = 1.0
 
 
 func _on_history_changed() -> void:
@@ -914,6 +928,73 @@ func _process(_delta: float) -> void:
 	_check_gizmo_edits()
 	_sync_scene_nodes()
 	_update_trail(_delta)
+	_update_checks(_delta)
+
+
+# --- sequence checks (stage 8, DESIGN_EDITOR 12) ------------------------------------------------------
+
+func run_checks() -> Array:
+	if sequence == null:
+		checks = []
+	else:
+		var resolve := func(b: CineBinding) -> int:
+			if not preview.is_ready():
+				return -1
+			return 1 if preview.node_of(b.id) != null else 0
+		checks = Validator.check(sequence, resolve)
+	_toolbar.show_checks(Validator.count(checks, Validator.ERROR), Validator.count(checks, Validator.WARNING))
+	return checks
+
+
+func _update_checks(delta: float) -> void:
+	if not _checks_dirty or sequence == null or cmd.is_open() or preview.is_playing():
+		return
+	_checks_wait -= delta
+	if _checks_wait > 0.0:
+		return
+	_checks_dirty = false
+	run_checks()
+
+
+## The Check button: the messages in a list; picking one selects what it is about and moves the
+## playhead there.
+func open_check_list() -> void:
+	run_checks()
+	if _check_popup == null:
+		_check_popup = PopupPanel.new()
+		_check_list = ItemList.new()
+		_check_list.custom_minimum_size = Vector2(560, 220) * EditorInterface.get_editor_scale()
+		_check_list.item_selected.connect(_on_check_picked)
+		_check_popup.add_child(_check_list)
+		add_child(_check_popup)
+	_check_list.clear()
+	if checks.is_empty():
+		_check_list.add_item("No problems found", _theme_icon("StatusSuccess"), false)
+	for m in checks:
+		var icon := {"error": "StatusError", "warning": "StatusWarning"}.get(m.level, "NodeInfo")
+		_check_list.add_item(m.text, _theme_icon(icon))
+	var b: Button = _toolbar.check_btn
+	_check_popup.popup(Rect2i(Vector2i(b.get_screen_position() + Vector2(0, b.size.y)), Vector2i.ZERO))
+
+
+func _on_check_picked(i: int) -> void:
+	if i < 0 or i >= checks.size():
+		return
+	var m: Dictionary = checks[i]
+	if m.section != null:
+		sel.select_section(m.section)
+	elif m.marker != null:
+		sel.select_marker(m.marker)
+	else:
+		sel.clear(false)
+		sel.track = m.track
+		sel.binding = m.binding
+		sel.sub = ""
+	selection_changed()
+	if not is_nan(float(m.t)):
+		scrub(clampf(float(m.t), 0.0, sequence.length))
+	if m.section != null:
+		timeline.frame_range(m.section.start, m.section.end)
 
 
 # --- Motion Trail (stage 8, DESIGN_EDITOR 9.3) ----------------------------------------------------------
@@ -3605,6 +3686,9 @@ func save_sequences() -> void:
 			else:
 				continue
 		seq.authored = true
+		var found := Validator.check(seq)
+		if Validator.count(found, Validator.ERROR) > 0:
+			warn("%s: %d errors in the sequence checks (Check button)" % [seq.resource_path.get_file(), Validator.count(found, Validator.ERROR)])
 		var err := ResourceSaver.save(seq)
 		if err == OK:
 			_mtime[seq.resource_path] = FileAccess.get_modified_time(seq.resource_path)

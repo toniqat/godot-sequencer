@@ -52,6 +52,7 @@ var gates_btn: Button
 var sim_btn: Button
 var curves_btn: Button
 var ripple_btn: Button
+var check_btn: Button
 var sub_back_btn: Button
 var view_menu: MenuButton
 var markers_menu: MenuButton
@@ -119,6 +120,7 @@ func build() -> void:
 	add_child(lock_opt)
 	sim_btn = make_toggle(self, "Timer", "Simulate", "Simulation preview: camera rig damping (Look-at, Framing) shows while playing. Off: every frame shows the settled framing", func(on): panel.set_simulate(on))
 	curves_btn = make_toggle(self, "Curve", "Curves", "Curve editor: the selected tracks' channels as graphs over the timeline (keys, tangents, framing)", func(on): panel.set_curves(on))
+	check_btn = make_button(self, "StatusSuccess", "Check", "Sequence checks (missing nodes, cameras, sequences, ease presets, out of range sections, track checks). Click: the list", func(): panel.open_check_list())
 	ripple_btn = make_toggle(self, "ShiftRight", "Ripple", "Ripple: deleting or trimming a section moves the later sections of its track with it", func(on): panel.ripple = on)
 	view_menu = MenuButton.new()
 	_tag(view_menu, "GuiVisibilityVisible", "View")
@@ -219,6 +221,16 @@ func _crumb_label(box: Control) -> Label:
 	l.size_flags_vertical = Control.SIZE_FILL
 	box.add_child(l)
 	return l
+
+
+## The Check button: an error / warning / ok icon and the counts.
+func show_checks(errors: int, warnings: int) -> void:
+	if check_btn == null:
+		return
+	var icon := "StatusError" if errors > 0 else ("StatusWarning" if warnings > 0 else "StatusSuccess")
+	var text := "Check" if errors + warnings == 0 else "%d / %d" % [errors, warnings]
+	retag(check_btn, icon, text)
+	check_btn.tooltip_text = "Sequence checks: %d errors, %d warnings. Click: the list" % [errors, warnings]
 
 
 ## Inside a subsequence: shows the back button with the parent's name ("" hides it).

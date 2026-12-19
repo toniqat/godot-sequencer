@@ -565,6 +565,17 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
 headless 실행도 지원한다: `-s res://addons/cine_sequencer/editor/validate_cli.gd -- <dir>` (모든 시퀀스 검사, 오류
 있으면 종료 코드 1). 프로젝트의 다른 검사 도구(`nav_check` 등)와 같은 방식.
 
+Implemented (stage 8): the checks are `validator.gd` (pure, shared by both). In the editor a toolbar "Check" button
+(not a separate panel) shows an error / warning / ok icon and the counts; it is recomputed when a sequence opens and
+a second after an edit, and a click lists the messages (picking one selects its section / marker / track, moves the
+playhead and frames the section). Saving warns when a sequence has errors (it still saves). Bindings resolve through
+the preview in the editor; the CLI checks a sequence with a `preview_scene` against that scene's nodes (path, unique
+name, group, children under their parent), others without the scene check. Checks done: required possess binding
+not found (error) / lookup not found (warning), spawnable with nothing to spawn, unregistered track type, section or
+marker outside the sequence, unregistered ease names (section ease, cut blend curves, ease keys), Sub / Shot without
+a sequence or with a cycle, every track's `validate()` (camera cut camera missing, rigs, noise, shake), a gate no
+section holds (info).
+
 **영상 렌더** (`render_movie.gd`): Godot Movie Maker(`--write-movie <file> --fixed-fps <n>`)로 게임을 띄워 시퀀스를
 재생하고 파일로 쓴다. 플러그인은 실행 인자만 만든다: 프로젝트 설정 `cine_sequencer/render_args_template`
 (예: `--map={map} --cine={seq}`)을 프로젝트가 정의하고, 대화상자에서 해상도 / fps / 범위 / 출력 경로를 고른다.
