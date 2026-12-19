@@ -28,7 +28,8 @@ const Shortcuts := preload("res://addons/cine_sequencer/editor/shortcuts.gd")
 const TRACK_ICONS := {"Transform": "Transform3D", "Visibility": "GuiVisibilityVisible",
 		"Camera Cut": "Camera3D", "Event": "Signal", "Spawn": "Instance", "Attach": "BoneAttachment3D",
 		"Time": "Timer", "Reference": "Curve", "Noise": "NoiseTexture2D", "Shake": "CameraAttributesPractical",
-		"Haptic": "InputEventJoypadMotion"}
+		"Haptic": "InputEventJoypadMotion", "Rig Rail": "Path3D", "Rig Orbit": "ToolRotate",
+		"Rig Framing": "Camera3D", "Rig Look-at": "LookAtModifier3D"}
 const TYPE_ICONS := {TYPE_BOOL: "bool", TYPE_INT: "int", TYPE_FLOAT: "float", TYPE_STRING: "String",
 		TYPE_STRING_NAME: "StringName", TYPE_VECTOR2: "Vector2", TYPE_VECTOR3: "Vector3",
 		TYPE_VECTOR4: "Vector4", TYPE_COLOR: "Color"}
@@ -1202,6 +1203,11 @@ func set_stop_at_gates(on: bool) -> void:
 	preview.stop_at_gates = on
 
 
+## Toolbar "Simulate": rig damping plays in the preview (CinePlayer.simulate_damping).
+func set_simulate(on: bool) -> void:
+	preview.set_simulate(on)
+
+
 func set_show_frames(on: bool) -> void:
 	show_frames = on
 	_transport.update_time(time, sequence, show_frames, preview.is_playing())
@@ -1577,7 +1583,7 @@ func key_track(tr: CineTrack, row := 0) -> void:
 ## A new section of a track at t: the track type's section_defaults (register_track info) and the
 ## first choice of each enum field of the section (a clip starts with a pose, not an empty name).
 func add_section_at(tr: CineTrack, t: float, row := 0) -> CineSection:
-	var opts: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {}).duplicate()
+	var opts: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {}).duplicate(true)
 	for p in tr.key_properties(null, null):
 		var hs := str(p.get("hint_string", ""))
 		if int(p.get("hint", 0)) == PROPERTY_HINT_ENUM and hs != "" and not hs.begins_with("$") \
@@ -1649,9 +1655,29 @@ func _belongs_to_sequence(obj: Object) -> bool:
 	return false
 
 
+static func _has_rig(b: CineBinding) -> bool:
+	for tr in b.tracks:
+		if tr is CineRigTrack:
+			return true
+	return false
+
+
+## The camera lock on a rigged camera binding looks through preview.rig_view: its rig result.
+func _update_rig_view(ctx: CineContext) -> void:
+	if not _cam_lock is CineBinding or ctx == null or not _has_rig(_cam_lock):
+		return
+	var st: CineCameraState = ctx.camera_rig.get(_cam_lock.id)
+	if st == null:
+		st = CineRigTrack.state_of(ctx.target(_cam_lock.id))
+	var view := preview.rig_view_camera()
+	if st != null and view != null:
+		st.apply_to(view)
+
+
 func _on_evaluated(_t: float, ctx: CineContext) -> void:
 	# The outliner's value fields show the evaluated values.
 	outliner.queue_redraw()
+	_update_rig_view(ctx)
 	_eval_xf.clear()
 	for b in sequence.all_bindings():
 		if b.find_track("Transform") == null:
@@ -1944,8 +1970,8 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 			continue
 		if n == "Visibility" and (node is Node3D or node is CanvasItem):
 			continue
-		# Noise shakes a cut camera: camera bindings only.
-		if n == "Noise" and (binding == null or not (node is Camera3D or node is CineCamera
+		# Noise and the rigs drive a cut camera: camera bindings only.
+		if (n == "Noise" or n.begins_with("Rig ")) and (binding == null or not (node is Camera3D or node is CineCamera
 				or cmd.camera_bindings().has(binding))):
 			continue
 		var filt: Callable = info.get("binding_filter", Callable())
@@ -2291,6 +2317,10 @@ func _apply_camera_lock() -> void:
 	var target: Node3D = preview.lock_camera
 	if _cam_lock is CineBinding:
 		target = node_of_binding(_cam_lock) as Node3D
+		if target != null and _has_rig(_cam_lock):
+			# A rigged camera: the node keeps its keys, the view follows the rig result.
+			target = preview.rig_view_camera()
+			_update_rig_view(preview.context())
 	if target == null:
 		warn("Camera lock: the camera is not in the preview")
 		_cam_lock = null

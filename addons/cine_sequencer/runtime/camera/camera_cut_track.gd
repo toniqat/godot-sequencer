@@ -91,13 +91,16 @@ func camera_state(cam_id: StringName, ctx: CineContext) -> CineCameraState:
 	return _camera_state(cam_id, ctx, false)
 
 
-## The camera's value, plus its Noise tracks' offset this frame (ctx.camera_noise) when noise.
+## The camera's value (its rig tracks' result when it has one, ctx.camera_rig), plus its Noise
+## tracks' offset this frame (ctx.camera_noise) when noise.
 func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineCameraState:
 	var node := ctx.target(cam_id)
 	if node == null:
 		return null
 	var s: CineCameraState = null
-	if node.has_method("state"):
+	if ctx.camera_rig.has(cam_id):
+		s = (ctx.camera_rig[cam_id] as CineCameraState).copy()
+	elif node.has_method("state"):
 		s = node.state()
 	elif node is Camera3D:
 		s = CineCameraState.from_camera(node)

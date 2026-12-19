@@ -6,8 +6,8 @@ Unity Timeline. A sequence is a resource (`.tres`) with bindings, tracks, sectio
 as playing up to that point.
 
 Status: runtime core (stage 1) done, checked end to end by the demo project (`demo/`, stage 3).
-Timeline editor (stage 4) done: outliner, timeline, keying, undo, save. Camera tools (viewport
-lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
+Timeline editor (stage 4) done: outliner, timeline, keying, undo, save. Camera tools (stage 5):
+noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Korean).
 
 ## Folders
 
@@ -16,7 +16,8 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel, and the toolbar "Float" button moves it to its own window (state kept in project metadata) |
 | `runtime/` | Ships with the game. Every script is `@tool` (the editor preview runs the same code) |
 | `runtime/tracks/` | Built-in tracks |
-| `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track |
+| `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track, noise / shake / impulse |
+| `runtime/camera/rigs/` | Camera rig tracks (Rail, Orbit, Framing, Look-at) |
 | `editor/` | Editor only, excluded from export, no `class_name` (use `preload`) |
 
 ### runtime/
@@ -54,6 +55,11 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `camera/cine_impulse.gd` | `CineImpulse` | `emit(pos, pattern, strength, radius)`: one-off shocks to every playing player and to listeners |
 | `camera/noise_track.gd` | `CineNoiseTrack` | Handheld noise of a camera binding (channels amplitude, frequency) |
 | `camera/shake_track.gd` | `CineShakeTrack` | Master: authored shakes on the cut result (channel scale), optional haptic link |
+| `camera/rigs/cine_rig_track.gd` | `CineRigTrack` | Rig base: makes the camera value from its keys, blends by section weight, writes `ctx.camera_rig`; helpers for targets / sockets, level aiming, damping |
+| `camera/rigs/rig_rail_track.gd` | `CineRigRailTrack` | Rig Rail: ride a Path3D (position, offset, roll) |
+| `camera/rigs/rig_orbit_track.gd` | `CineRigOrbitTrack` | Rig Orbit: yaw / pitch / distance / height around a centre |
+| `camera/rigs/rig_framing_track.gd` | `CineRigFramingTrack` | Rig Framing: a target group at a screen position and size; damping, dead / soft zones, collide |
+| `camera/rigs/rig_look_at_track.gd` | `CineRigLookAtTrack` | Rig Look-at: turn to a target at a screen position, damping |
 | `tracks/haptic_track.gd` | `CineHapticTrack` | Master: continuous rumble (channels weak, strong) and one-shot pulse keys |
 | `cine_haptics.gd` | `CineHaptics` | Haptic output: `haptic_sink`, else the `Haptics` autoload (godot-haptics), else `Input`; throttles continuous rumble |
 
@@ -62,7 +68,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout (toolbar on top; left the outliner with "+", the filter and the time field above it and the transport under it; right the timeline with the range bar under it), menus, dialogs, shortcuts, snap options (kept in the editor's project metadata, `cine_sequencer` / `snap`), keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways). No sequence open: the toolbar, the transport, the range bar, "+" and the filter box are dimmed and the empty state shows (`_update_enabled`). `warn()`: status line + editor toast for refusals and errors. Key context menu (Properties, Interpolation, Tangents, Cut / Copy / Paste / Duplicate, Set Key Time... dialog, Snap to Frame, Delete). Sizes times the editor scale (`_editor_scale`: rows, timeline, outliner, outliner column) |
-| `toolbar.gd` | Options only, in UE order: save, sequence settings, auto key, snap toggle + snap menu (frames, keys and sections, markers, playhead, while scrubbing, playhead follows the dragged key), fps menu (show frames / seconds, the sequence's frame rate), Pilot, Lock (one toggle), stop at gates, the markers menu (`_fill_markers_menu`: jump to a marker); with the project setting `cine_sequencer/debug_tools` the stage 0 tools (spike menu, Lock A to D list), "Float" (4.5 only), "Update" (hidden until the updater finds a newer release), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons at the editor's button height (editor theme icons, the name is in the tooltip), text where the theme has no icon; the text controls get lower style box margins so the bar is no higher than the icon buttons (`_fit_height`). Static helpers `make_button`, `make_toggle`, `apply_icons` (shared with `transport.gd`). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float, Update and the status line |
+| `toolbar.gd` | Options only, in UE order: save, sequence settings, auto key, snap toggle + snap menu (frames, keys and sections, markers, playhead, while scrubbing, playhead follows the dragged key), fps menu (show frames / seconds, the sequence's frame rate), Pilot, Lock (one toggle), Simulate (rig damping in the preview), stop at gates, the markers menu (`_fill_markers_menu`: jump to a marker); with the project setting `cine_sequencer/debug_tools` the stage 0 tools (spike menu, Lock A to D list), "Float" (4.5 only), "Update" (hidden until the updater finds a newer release), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons at the editor's button height (editor theme icons, the name is in the tooltip), text where the theme has no icon; the text controls get lower style box margins so the bar is no higher than the icon buttons (`_fit_height`). Static helpers `make_button`, `make_toggle`, `apply_icons` (shared with `transport.gd`). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float, Update and the status line |
 | `transport.gd` | The footer under the outliner (UE order): to start, previous key, previous frame, play / pause, next frame, next key, to end, loop (no Stop button). Owns the current time field the panel puts in the outliner's header row. Previous / next key icons are drawn at runtime (`key_nav_icon`, the theme has none). `format_time` / `parse_time` for every time field |
 | `empty_state.gd` | What the timeline area shows while no sequence is open: "No sequence open", "New Sequence..." (the panel's `create_sequence`: a new `CineSequence` previewed on the edited scene, saved and opened), "Open...", the recent sequences in one row |
 | `palette.gd` | The colours of the drawn parts (`DEFAULTS`; `of(control)` maps the editor theme's `Editor` colours onto them: rows, text, accent, playhead, range, keys, shade). The outliner, the timeline and the range bar read it on `NOTIFICATION_THEME_CHANGED` |

@@ -46,6 +46,19 @@ var game_camera_at_start: CineCameraState
 ## Camera binding id -> CineShakeOffset of its Noise tracks this frame (the Camera Cut track adds
 ## it to that camera's value). Cleared before every evaluation.
 var camera_noise: Dictionary = {}
+## Camera binding id -> CineCameraState made by its rig tracks this frame (DESIGN_CAMERA 4). The
+## Camera Cut track uses it instead of the camera node's own value. Cleared before every
+## evaluation.
+var camera_rig: Dictionary = {}
+## Rig damping state ("<track id>/<binding>/<key>" -> value). Cleared by a seek.
+var rig_memory: Dictionary = {}
+## Damping shows in the editor preview only when this is on (the toolbar's simulation preview).
+var simulate := false
+## Width / height of the output picture, for rigs that place things on screen.
+var aspect := 16.0 / 9.0
+## (from: Vector3, to: Vector3) -> Variant: the first hit point (Vector3) or null. Framing's
+## collide option uses it; empty = a physics ray in the player's world (CinePlayer.camera_ray).
+var ray_fn: Callable
 ## Haptic level this frame (pad motors 0..1), summed by the Haptic and Shake tracks. Reset before
 ## every evaluation; the player sends it while playing forward.
 var haptic_weak := 0.0
@@ -53,6 +66,29 @@ var haptic_strong := 0.0
 ## Seconds time has held at gates since play started or the last seek. Noise keeps moving on it
 ## so a handheld camera does not freeze during a wait.
 var held_time := 0.0
+
+
+## True when rig damping runs this frame: playing forward with a step, and in the editor only
+## with the simulation preview on. Otherwise rigs show their converged value.
+func damping_active() -> bool:
+	return mode == Mode.PLAY and dt > 0.0 and (not in_editor or simulate)
+
+
+## First hit of a ray (ray_fn, else physics in the player's world excluding `exclude` RIDs), or
+## null.
+func cast_ray(from: Vector3, to: Vector3, exclude: Array[RID] = []) -> Variant:
+	if ray_fn.is_valid():
+		return ray_fn.call(from, to)
+	var world: World3D = null
+	if player is Node and player.is_inside_tree():
+		var vp: Viewport = player.get_viewport()
+		world = vp.find_world_3d() if vp != null else null
+	if world == null or world.direct_space_state == null:
+		return null
+	var q := PhysicsRayQueryParameters3D.create(from, to)
+	q.exclude = exclude
+	var hit := world.direct_space_state.intersect_ray(q)
+	return hit.get("position") if not hit.is_empty() else null
 
 
 func target(binding_id: StringName) -> Node:

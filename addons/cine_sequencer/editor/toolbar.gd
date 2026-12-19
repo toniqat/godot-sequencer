@@ -48,6 +48,7 @@ var snap_menu: MenuButton
 var fps_menu: MenuButton
 var autokey_btn: Button
 var gates_btn: Button
+var sim_btn: Button
 var markers_menu: MenuButton
 var pilot_btn: Button
 ## The Lock toggle users see, and the stage 0 lock candidates (only with DEBUG_SETTING).
@@ -111,6 +112,7 @@ func build() -> void:
 		lock_opt.add_item("Lock " + n if n == "Off" else n)
 	lock_opt.item_selected.connect(func(i): panel.set_lock(i))
 	add_child(lock_opt)
+	sim_btn = make_toggle(self, "Timer", "Simulate", "Simulation preview: camera rig damping (Look-at, Framing) shows while playing. Off: every frame shows the settled framing", func(on): panel.set_simulate(on))
 	_sep()
 	gates_btn = make_toggle(self, "Breakpoint", "Stop at gates", "Stop at gates: playback waits at gates (off: gates open at once)", func(on): panel.set_stop_at_gates(on))
 	markers_menu = MenuButton.new()

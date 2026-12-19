@@ -52,6 +52,12 @@ var haptic_sink: Callable
 ## not stop time unless stop_at_gates is on.
 var in_editor := false
 var stop_at_gates := false
+## Editor preview: rig damping (Look-at, Framing) shows while playing (the toolbar's simulation
+## preview). Off: the preview always shows the converged value. The game always damps.
+var simulate_damping := false
+## (from: Vector3, to: Vector3) -> Variant (hit point or null) for Framing's collide option, in
+## place of a physics ray (a game with its own collision structure).
+var camera_ray: Callable
 
 ## Current sequence time.
 var time := 0.0
@@ -391,6 +397,9 @@ func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 	_ctx.mode = mode
 	_update_origin()
 	_ctx.camera_noise.clear()
+	_ctx.camera_rig.clear()
+	_ctx.simulate = simulate_damping
+	_ctx.aspect = _output_aspect()
 	_ctx.haptic_weak = 0.0
 	_ctx.haptic_strong = 0.0
 	_evaluator.evaluate(t, _ctx)
@@ -403,6 +412,25 @@ func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 		CineHaptics.stop(self, _haptic_state)
 	if evaluated.get_connections().size() > 0:
 		evaluated.emit(t, _ctx)
+
+
+## Width / height of the picture the output camera renders to (16:9 when unknown).
+## The editor preview uses the project's window size (the editor's own viewport is not the game's).
+func _output_aspect() -> float:
+	if in_editor:
+		var w := float(ProjectSettings.get_setting("display/window/size/viewport_width", 1920))
+		var h := float(ProjectSettings.get_setting("display/window/size/viewport_height", 1080))
+		return w / h if w > 0.0 and h > 0.0 else 16.0 / 9.0
+	var vp: Viewport = null
+	if output_camera != null and output_camera.is_inside_tree():
+		vp = output_camera.get_viewport()
+	elif is_inside_tree():
+		vp = get_viewport()
+	if vp != null:
+		var sz := vp.get_visible_rect().size
+		if sz.x > 0.0 and sz.y > 0.0:
+			return sz.x / sz.y
+	return 16.0 / 9.0
 
 
 func _update_origin() -> void:
@@ -431,6 +459,7 @@ func _begin() -> bool:
 	_ctx.player = self
 	_ctx.in_editor = in_editor
 	_ctx.game_camera = game_camera
+	_ctx.ray_fn = camera_ray
 	_impulses.clear()
 	CineImpulse.add_receiver(self)
 	_update_origin()

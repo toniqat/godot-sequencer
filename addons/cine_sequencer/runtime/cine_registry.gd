@@ -18,6 +18,10 @@ const BUILTIN_TRACKS := {
 	"Noise": "res://addons/cine_sequencer/runtime/camera/noise_track.gd",
 	"Shake": "res://addons/cine_sequencer/runtime/camera/shake_track.gd",
 	"Haptic": "res://addons/cine_sequencer/runtime/tracks/haptic_track.gd",
+	"Rig Rail": "res://addons/cine_sequencer/runtime/camera/rigs/rig_rail_track.gd",
+	"Rig Orbit": "res://addons/cine_sequencer/runtime/camera/rigs/rig_orbit_track.gd",
+	"Rig Framing": "res://addons/cine_sequencer/runtime/camera/rigs/rig_framing_track.gd",
+	"Rig Look-at": "res://addons/cine_sequencer/runtime/camera/rigs/rig_look_at_track.gd",
 }
 
 const BUILTIN_INFO := {
@@ -35,6 +39,13 @@ const BUILTIN_INFO := {
 	"Shake": {"menu": "Camera/Shake", "order": 450, "master": true,
 			"section_defaults": {"preset": "impact_heavy", "strength": 1.0, "haptic": 0.0}},
 	"Haptic": {"menu": "Haptic", "order": 460, "master": true},
+	# Rigs: after Transform / Attach (they start from the keyed camera), before Noise and the cuts;
+	# position rigs before Look-at so Rail + Look-at combine.
+	"Rig Rail": {"menu": "Camera/Rig/Rail", "order": 250, "section_defaults": {"units": "ratio", "orient": "path"}},
+	"Rig Orbit": {"menu": "Camera/Rig/Orbit", "order": 250, "section_defaults": {"space": "world"}},
+	"Rig Framing": {"menu": "Camera/Rig/Framing", "order": 260,
+			"section_defaults": {"targets": [], "yaw_space": "world", "fit": "distance"}},
+	"Rig Look-at": {"menu": "Camera/Rig/Look-at", "order": 270},
 }
 
 static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}

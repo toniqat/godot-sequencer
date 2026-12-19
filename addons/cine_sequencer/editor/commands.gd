@@ -407,7 +407,7 @@ func add_track(binding: CineBinding, type_name: String, opts := {}) -> CineTrack
 	# A Shake section is one hit: the track starts empty (Enter adds one at the playhead).
 	if (not tr.channels().is_empty() or tr is CineEventTrack) and not tr is CineShakeTrack:
 		var s := CineSection.make(0.0, sequence.length)
-		var defaults: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {})
+		var defaults: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {}).duplicate(true)
 		for k in defaults:
 			if k in s:
 				s.set(k, defaults[k])

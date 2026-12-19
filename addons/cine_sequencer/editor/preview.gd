@@ -17,6 +17,10 @@ var player: CinePlayer
 var sequence: CineSequence
 var own_player := false
 var lock_camera: Camera3D
+## What the outliner's camera lock looks through for a rigged camera (its rig result), made on use.
+var rig_view: Camera3D
+## Rig damping while playing (the toolbar's Simulate).
+var simulate_damping := false
 ## Stop playback at gates (off: gates open as soon as they are reached).
 var stop_at_gates := false
 var loop := false
@@ -59,6 +63,7 @@ func open(seq: CineSequence, root: Node, scene_player: CinePlayer) -> void:
 		own_player = true
 		root.add_child(player)   # owned by the root only between saves (set_scene_owned)
 	player.in_editor = true
+	player.simulate_damping = simulate_damping
 	if lock_camera == null or not is_instance_valid(lock_camera) or lock_camera.get_parent() != root:
 		if lock_camera != null and is_instance_valid(lock_camera):
 			lock_camera.queue_free()
@@ -98,11 +103,33 @@ func close() -> void:
 	own_player = false
 
 
+func set_simulate(on: bool) -> void:
+	simulate_damping = on
+	if is_ready():
+		player.simulate_damping = on
+
+
+## The rig view camera, made under the scene root (no owner: never saved) when first asked for.
+func rig_view_camera() -> Camera3D:
+	if _root == null or not is_instance_valid(_root):
+		return null
+	if rig_view == null or not is_instance_valid(rig_view) or rig_view.get_parent() != _root:
+		if rig_view != null and is_instance_valid(rig_view):
+			rig_view.queue_free()
+		rig_view = Camera3D.new()
+		rig_view.name = "_CineRigView"
+		_root.add_child(rig_view)
+	return rig_view
+
+
 func shutdown() -> void:
 	close()
 	if lock_camera != null and is_instance_valid(lock_camera):
 		lock_camera.queue_free()
 	lock_camera = null
+	if rig_view != null and is_instance_valid(rig_view):
+		rig_view.queue_free()
+	rig_view = null
 	sequence = null
 
 
@@ -278,7 +305,7 @@ func set_scene_owned(on: bool) -> void:
 func is_preview_node(node: Node) -> bool:
 	if node == null:
 		return false
-	if node == lock_camera:
+	if node == lock_camera or (node == rig_view and rig_view != null):
 		return true
 	for n in _marked:
 		if is_instance_valid(n) and (n == node or n.is_ancestor_of(node)):

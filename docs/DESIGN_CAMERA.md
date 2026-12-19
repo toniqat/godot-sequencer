@@ -9,11 +9,11 @@ Unity의 Cinemachine과 UE의 Cine Camera / Rig Rail / Look-at Tracking / Camera
 runtime/camera/
   cine_camera.gd            CineCamera (Node3D): 컷 카메라. 실제 렌더는 하지 않고 값만 가진다
   cine_camera_state.gd      CineCameraState: transform, fov, near, far, focus_distance, aperture
-  cine_rig.gd               CineRig (기반): 리그가 카메라 상태를 만든다
-  rigs/rig_rail.gd          CineRigRail
-  rigs/rig_orbit.gd         CineRigOrbit
-  rigs/rig_framing.gd       CineRigFraming
-  rigs/rig_look_at.gd       CineRigLookAt
+  rigs/cine_rig_track.gd    CineRigTrack (기반): 리그가 카메라 상태를 만든다 (4.5)
+  rigs/rig_rail_track.gd    CineRigRailTrack
+  rigs/rig_orbit_track.gd   CineRigOrbitTrack
+  rigs/rig_framing_track.gd CineRigFramingTrack
+  rigs/rig_look_at_track.gd CineRigLookAtTrack
   cine_noise_profile.gd     CineNoiseProfile (Resource)
   cine_shake_pattern.gd     CineShakePattern (Resource)
   cine_impulse.gd           CineImpulse (런타임 API + 소스)
@@ -101,6 +101,42 @@ runtime/camera/
 - 위치는 키 / 다른 리그가 정하고, 회전만 대상을 향하게 한다. 채널 `target`, `screen`(화면에서 대상이 놓일 위치),
   `damping`, `roll`.
 - Rail + Look-at 조합이 가장 흔하다 (레일 위를 가면서 인물을 본다).
+
+### 4.5 Implementation notes (stage 5, done)
+
+As built. Where this differs from 4.1 to 4.4 above, this section wins.
+
+- One track type per rig, all on a camera binding (the "+" menu offers them only there):
+  `Rig Rail` (order 250), `Rig Orbit` (250), `Rig Framing` (260), `Rig Look-at` (270). Files
+  `runtime/camera/rigs/`: `cine_rig_track.gd` (`CineRigTrack`, base), `rig_rail_track.gd`,
+  `rig_orbit_track.gd`, `rig_framing_track.gd`, `rig_look_at_track.gd`. Look-at runs last, so
+  Rail + Look-at is two tracks on one camera.
+- A rig does not move the camera node. It starts from the camera's value (its keys, or the rig
+  tracks before it), blends its result by section weight (section ease) and writes
+  `ctx.camera_rig[binding]`; the Camera Cut track reads that before the node. Evaluation stays a
+  pure function of time and the node keeps its keyed transform. The outliner's camera lock on a
+  rigged camera looks through `_CineRigView` (an owner-less camera the preview updates with the
+  rig result).
+- Sockets: the binding's adapter `socket_position(name) -> Vector3` (world) when it has one, else a
+  node path under the bound node.
+- Rail: params `path` (binding of a Path3D), `units` ratio / meters, `orient` path / keys (no
+  `look_at` mode: add a Look-at track). Channels `position`, `offset.x/y/z` (rail frame), `roll`.
+- Orbit: params `center`, `socket`, `center_offset`, `space` world / target (yaw 0 in front of the
+  target). Channels `yaw`, `pitch`, `distance`, `height`, `look_offset.x/y/z`, `roll`.
+- Look-at: params `target`, `socket`, `offset`. Channels `screen.x/y`, `roll`, `damping`. The
+  aim is solved with a level horizon (a few yaw / pitch steps), vertical fov, aspect
+  `ctx.aspect` (the output viewport; the editor uses the project window size).
+- Framing: params `targets` [{binding, socket, weight, radius}], `yaw_space` world /
+  target_forward / line, `fit` distance / fov, `dead_zone`, `soft_zone` (Vector2, screen units),
+  `collide`, `collide_margin`. Channels `screen.x/y`, `size`, `yaw`, `pitch`, `distance` (fit
+  fov), `damping`. Size is measured at the view depth of the group centre.
+- Damping: only while playing forward (`ctx.damping_active()`: mode PLAY with a step; in the
+  editor only with the toolbar's "Simulate", `CinePlayer.simulate_damping`). A seek clears the
+  state (`ctx.rig_memory`), so a scrub shows the converged value. The dead / soft zones act only
+  while damping.
+- Collide: `CinePlayer.camera_ray` (`(from, to) -> Vector3 or null`), else a physics ray in the
+  player's world that excludes targets that are collision objects.
+- Builder: `rig()`, `rail()`, `orbit()`, `look_at()`, `framing()`.
 
 ## 5. 노이즈와 쉐이크
 

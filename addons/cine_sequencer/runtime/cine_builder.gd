@@ -256,6 +256,59 @@ func noise(camera: CineBinding, start: float, end: float, profile: Variant, opts
 	return TrackHandle.new(self, tr).section(start, end, o)
 
 
+## A rig section on a camera (DESIGN_CAMERA 4). type_name: "Rig Rail", "Rig Orbit", "Rig Framing",
+## "Rig Look-at". params go to the section params; section fields (ease_in...) are taken from
+## params too. Key the channels with channel_key(), e.g. rail position:
+##   b.rig(cam, "Rig Rail", 0.0, 4.0, {path = &"rail"}).channel_key(&"position", 0.0, 0.0) \
+##       .channel_key(&"position", 4.0, 1.0)
+func rig(camera: CineBinding, type_name: String, start: float, end: float, params := {}) -> SectionHandle:
+	var tr: CineTrack = camera.find_track(type_name)
+	if tr == null:
+		tr = CineRegistry.create_track(type_name)
+		assert(tr is CineRigTrack, "CineBuilder.rig: not a rig track: " + type_name)
+		camera.add_track(tr)
+	var o: Dictionary = CineRegistry.track_info(type_name).get("section_defaults", {}).duplicate(true)
+	o.merge(params, true)
+	return TrackHandle.new(self, tr).section(start, end, o)
+
+
+## Rail rig: the camera rides the Path3D of binding `path` (position keys from 0 to 1 by default).
+func rail(camera: CineBinding, path: CineBinding, start: float, end: float, params := {}) -> SectionHandle:
+	var o := params.duplicate()
+	o["path"] = path.id
+	return rig(camera, "Rig Rail", start, end, o)
+
+
+## Orbit rig around binding `center` (key yaw / pitch / distance / height).
+func orbit(camera: CineBinding, center: CineBinding, start: float, end: float, params := {}) -> SectionHandle:
+	var o := params.duplicate()
+	o["center"] = center.id
+	return rig(camera, "Rig Orbit", start, end, o)
+
+
+## Look-at rig: the camera turns to binding `target`.
+func look_at(camera: CineBinding, target: CineBinding, start: float, end: float, params := {}) -> SectionHandle:
+	var o := params.duplicate()
+	o["target"] = target.id
+	return rig(camera, "Rig Look-at", start, end, o)
+
+
+## Framing rig over targets: CineBinding or {binding: CineBinding or id, socket, weight, radius}.
+func framing(camera: CineBinding, targets: Array, start: float, end: float, params := {}) -> SectionHandle:
+	var ts: Array = []
+	for t in targets:
+		if t is CineBinding:
+			ts.append({"binding": t.id})
+		else:
+			var d: Dictionary = t.duplicate()
+			if d.get("binding") is CineBinding:
+				d["binding"] = d.binding.id
+			ts.append(d)
+	var o := params.duplicate()
+	o["targets"] = ts
+	return rig(camera, "Rig Framing", start, end, o)
+
+
 ## A one-shot vibration at t on the master Haptic track. what: a kind name (CineHaptics.KINDS) or
 ## a Dictionary {weak, strong, ms}.
 func haptic_pulse(t: float, what: Variant) -> Dictionary:
