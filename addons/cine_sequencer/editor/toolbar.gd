@@ -50,6 +50,7 @@ var fps_menu: MenuButton
 var autokey_btn: Button
 var gates_btn: Button
 var sim_btn: Button
+var curves_btn: Button
 var view_menu: MenuButton
 var markers_menu: MenuButton
 var pilot_btn: Button
@@ -115,6 +116,7 @@ func build() -> void:
 	lock_opt.item_selected.connect(func(i): panel.set_lock(i))
 	add_child(lock_opt)
 	sim_btn = make_toggle(self, "Timer", "Simulate", "Simulation preview: camera rig damping (Look-at, Framing) shows while playing. Off: every frame shows the settled framing", func(on): panel.set_simulate(on))
+	curves_btn = make_toggle(self, "Curve", "Curves", "Curve editor: the selected tracks' channels as graphs over the timeline (keys, tangents, framing)", func(on): panel.set_curves(on))
 	view_menu = MenuButton.new()
 	_tag(view_menu, "GuiVisibilityVisible", "View")
 	view_menu.tooltip_text = "Camera view: guides over the locked view (frame, thirds, centre, safe frames), noise and shakes, the preview window, the 3D view to lock"

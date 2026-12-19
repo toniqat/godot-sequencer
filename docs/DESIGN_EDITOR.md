@@ -18,7 +18,7 @@ editor/
   timeline_view.gd             룰러, 재생 헤드, 키 레인, 구간 막대, 마커. _draw 한 장 + 자체 히트 테스트
   rows.gd                      아웃라이너와 타임라인이 같이 쓰는 행 배치
   node_info.gd                 인스펙터가 보여 주는 속성 이름 / 그룹 (Property 트랙 이름, "Property" 메뉴)
-  curve_editor.gd
+  curve_view.gd                커브 에디터 (타임라인 레인 위에 겹쳐 그림, 툴바 Curves)
   selection.gd                 선택 상태 (키, 구간, 마커, 트랙 / 바인딩)와 클립보드
   commands.gd                  모든 편집 명령 (Undo / Redo 는 여기만 통한다)
   key_ops.gd                   채널 / 아이템 키 조작 (모든 필드를 지키며 이동, 삽입, 삭제)
@@ -472,6 +472,18 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
   녹화한 조밀한 키를 다듬는 데 필요).
 - 타임라인과 선택 / 헤드 / 줌을 공유한다.
 - 이징 프리셋으로 충분한 동안은 필요가 낮다. 그래서 로드맵에서 타임라인과 카메라 뒤(6단계)에 둔다.
+- Implemented (stage 6): `editor/curve_view.gd`, a Control over the timeline's lanes (the timeline keeps
+  the ruler, the marker strip, the playhead and the time zoom; the outliner stays on the left to pick
+  rows). The toolbar toggle "Curves" shows it. Curves: the float channels of the focused row (a binding:
+  all its tracks but Reference, a track: its channels, a group / channel row: those) and of the selected
+  channel keys, one curve per section holding the channel; X / Y / Z (and R / G / B) suffixes take the
+  axis colours. Selection is the panel's `sel.keys` with a channel name, so the inspector proxy and the
+  key shortcuts (Delete, copy / paste, nudge) work on curve keys too. Ease keys draw their curve without
+  handles; the curve menu's "Convert Ease to Bezier" turns them into weighted cubic segments
+  (`CineChannel.ease_to_cubic`). Value snap: Ctrl during a key drag (the grid's half step). Reduce keys:
+  three tolerances relative to each channel's value range (fine 0.2 %, medium 1 %, coarse 4 %).
+  "Linearize" is the Linear interpolation item. Not done: a value snap toggle in the toolbar, curve
+  view state saved per sequence.
 
 ## 11. Takes 와 컷 썸네일 (D6)
 

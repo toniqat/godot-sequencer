@@ -119,6 +119,12 @@ func set_tangent_mode(i: int, mode: int) -> void:
 	tangent_modes[i] = mode
 
 
+## Index of the key at time t (-1 when none).
+func _index_at(t: float) -> int:
+	var i := _find_insert(t)
+	return i if i < times.size() and absf(times[i] - t) < _EPS else -1
+
+
 func _find_insert(t: float) -> int:
 	var lo := 0
 	var hi := times.size()
@@ -299,3 +305,159 @@ static func _solve_bezier_x(a: float, b: float, c: float, d: float, x: float) ->
 			hi = s
 		s = (lo + hi) * 0.5
 	return s
+
+
+# --- curve tools (editor curve view, recording bake) ----------------------------------------------
+
+## Turns the ease segment from key i to i + 1 into the weighted cubic segment that follows it most
+## closely: for a grid of handle lengths, the two control heights by least squares on samples of
+## the ease; the best pair wins. Key i gets its out slope and weight, key i + 1 its in slope and
+## weight, as broken user tangents; the other sides keep their slopes. Returns false when the
+## segment is not an ease segment.
+func ease_to_cubic(i: int) -> bool:
+	if i < 0 or i >= times.size() - 1 or interps[i] != Interp.EASE:
+		return false
+	var v0 := values[i]
+	var v1 := values[i + 1]
+	var dt := times[i + 1] - times[i]
+	if dt <= _EPS:
+		return false
+	var keep_in := _slope_in(i)
+	var keep_out := _slope_out(i + 1)
+	var n := 40
+	var target := PackedFloat64Array()
+	for k in n + 1:
+		target.append(CineRegistry.apply_ease(eases[i], float(k) / n))
+	# Normalised segment (x and y in 0..1): handles (a, p) and (1 - b, q).
+	var best := [INF, 1.0 / 3.0, 1.0 / 3.0, 0.0, 1.0]
+	var steps := 12
+	for ia in range(1, steps + 1):
+		for ib in range(1, steps + 1):
+			var ha := float(ia) / steps
+			var hb := float(ib) / steps
+			var a11 := 0.0
+			var a12 := 0.0
+			var a22 := 0.0
+			var r1 := 0.0
+			var r2 := 0.0
+			var ss := PackedFloat64Array()
+			for k in n + 1:
+				var x := float(k) / n
+				var sv := _solve_bezier_x(0.0, ha, 1.0 - hb, 1.0, x)
+				ss.append(sv)
+				var is_ := 1.0 - sv
+				var b1 := 3.0 * is_ * is_ * sv
+				var b2 := 3.0 * is_ * sv * sv
+				var rest := target[k] - sv * sv * sv
+				a11 += b1 * b1
+				a12 += b1 * b2
+				a22 += b2 * b2
+				r1 += b1 * rest
+				r2 += b2 * rest
+			var det := a11 * a22 - a12 * a12
+			if absf(det) < 1e-12:
+				continue
+			var p := (r1 * a22 - r2 * a12) / det
+			var q := (a11 * r2 - a12 * r1) / det
+			var err := 0.0
+			for k in n + 1:
+				err = maxf(err, absf(_bezier(0.0, p, q, 1.0, ss[k]) - target[k]))
+			if err < best[0]:
+				best = [err, ha, hb, p, q]
+	var ha: float = best[1]
+	var hb: float = best[2]
+	var dv := v1 - v0
+	interps[i] = Interp.CUBIC
+	eases[i] = ""
+	tangent_modes[i] = TangentMode.BREAK
+	tan_in[i] = keep_in
+	tan_out[i] = float(best[3]) * dv / (ha * dt)
+	weight_out[i] = ha * dt
+	tangent_modes[i + 1] = TangentMode.BREAK
+	tan_in[i + 1] = (1.0 - float(best[4])) * dv / (hb * dt)
+	tan_out[i + 1] = keep_out
+	weight_in[i + 1] = hb * dt
+	return true
+
+
+## Few keys whose curve stays within `tolerance` of the samples: starts from the first and last
+## sample and adds the worst sample as a key until every sample is within the tolerance. Each key
+## is cubic with a user tangent from the samples' slope there (one sided at the ends), so straight
+## runs need no extra keys. times must be sorted.
+static func fit(t_in: PackedFloat64Array, v_in: PackedFloat64Array, tolerance: float) -> CineChannel:
+	var c := CineChannel.make()
+	var n := t_in.size()
+	if n == 0:
+		return c
+	var put := func(k: int) -> void:
+		var lo := maxi(k - 1, 0)
+		var hi := mini(k + 1, n - 1)
+		var span := t_in[hi] - t_in[lo]
+		var m := 0.0 if span <= _EPS else (v_in[hi] - v_in[lo]) / span
+		var j := c.add_key(t_in[k], v_in[k], Interp.CUBIC)
+		c.set_tangents(j, m, m)
+	put.call(0)
+	if n > 1:
+		put.call(n - 1)
+	for _guard in n:
+		var worst := tolerance
+		var at := -1
+		for k in n:
+			var e := absf(c.sample(t_in[k]) - v_in[k])
+			if e > worst:
+				worst = e
+				at = k
+		if at < 0:
+			break
+		put.call(at)
+	return c
+
+
+## Reduces the keys between local times a and b (inclusive) to the fewest that stay within
+## `tolerance` of the curve as it is now (sampled at every key and between keys). Keys outside
+## [a, b] are untouched. Returns the number of keys removed.
+func reduce_range(a: float, b: float, tolerance: float) -> int:
+	var first := -1
+	var last := -1
+	for i in times.size():
+		if times[i] >= a - _EPS and times[i] <= b + _EPS:
+			if first < 0:
+				first = i
+			last = i
+	if first < 0 or last - first < 2:
+		return 0
+	var ts := PackedFloat64Array()
+	var vs := PackedFloat64Array()
+	for i in range(first, last):
+		var t0 := times[i]
+		var t1 := times[i + 1]
+		for s in 4:
+			var t := lerpf(t0, t1, s / 4.0)
+			ts.append(t)
+			vs.append(sample(t))
+	ts.append(times[last])
+	vs.append(values[last])
+	var keep_last_interp := interps[last]
+	# The sides facing out of the range keep their slopes, so the curve outside does not change.
+	var outer_in := _slope_in(first)
+	var outer_out := _slope_out(last)
+	var before := last - first + 1
+	var f := fit(ts, vs, tolerance)
+	for i in range(last, first - 1, -1):
+		remove_key(i)
+	for k in f.key_count():
+		var j := add_key(f.times[k], f.values[k], f.interps[k])
+		tangent_modes[j] = f.tangent_modes[k]
+		tan_in[j] = f.tan_in[k]
+		tan_out[j] = f.tan_out[k]
+	var fi := _index_at(f.times[0])
+	var li := _index_at(f.times[f.key_count() - 1])
+	if fi >= 0:
+		tangent_modes[fi] = TangentMode.BREAK
+		tan_in[fi] = outer_in
+	if li >= 0:
+		# The last kept key goes on into the keys after b as before.
+		interps[li] = keep_last_interp
+		tangent_modes[li] = TangentMode.BREAK
+		tan_out[li] = outer_out
+	return before - f.key_count()

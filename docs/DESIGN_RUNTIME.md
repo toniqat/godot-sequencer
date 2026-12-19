@@ -169,6 +169,14 @@ addons/cine_sequencer/
 커브 에디터에서 `ease` 키는 곡선으로 그려지지만 핸들이 없다. "베지어로 변환" 명령으로 `cubic`으로 바꿀 수 있다
 (근사, 되돌리기 가능).
 
+- Implemented (stage 6): `CineChannel.ease_to_cubic(i)` searches a grid of handle lengths (weighted tangents) and
+  fits the two control heights by least squares on samples of the preset; the result is within 1 % of the
+  value span for the in_out cubic / sine and quad presets (`tests/unit/test_curves.gd`). The sides of the two
+  keys that face other segments keep their slopes. `CineChannel.fit(times, values, tolerance)` builds few keys
+  from dense samples (greedy: add the worst sample until all are within the tolerance; each key cubic with a
+  user tangent from the samples' slope), `reduce_range(a, b, tolerance)` runs it on the keys between a and b
+  (the outer sides of the range ends keep their slopes). Recording bake (TOOLS 3.5) uses `fit`.
+
 Vector3, Color, Transform 은 성분별 채널로 나눈다. 회전은 오일러 채널로 저장하되, 구간 옵션 `quat_interp`가 켜져
 있으면 평가 때 인접 키를 쿼터니언 slerp 한다 (짐벌 문제 회피. 기존 코드의 `slerp` 카메라 회전과 맞추는 용도).
 

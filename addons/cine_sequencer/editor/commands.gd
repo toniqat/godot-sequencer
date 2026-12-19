@@ -1175,6 +1175,174 @@ func set_interp(keys: Array, interp: int, ease_name := "",
 	commit()
 
 
+# --- curve view (DESIGN_EDITOR 10) -----------------------------------------------------------------
+
+## The float channel and key index of a channel key (k.channel set), or {} when it has none.
+static func curve_key(k: Dictionary) -> Dictionary:
+	if k.item or k.channel == &"":
+		return {}
+	var c: CineChannel = (k.section as CineSection).channels.get(k.channel)
+	if c == null or c.is_discrete():
+		return {}
+	var i := KeyOps.find_key(c, float(k.t))
+	return {"c": c, "i": i} if i >= 0 else {}
+
+
+## Moves channel keys (k.channel set) by dt seconds of sequence time and by a value step (live):
+## dv maps a CineChannel to its step (the curve view's normalized display steps each channel by
+## its own scale). Returns the keys at their new times (frozen tracks' keys unchanged).
+func move_curve_keys_live(keys: Array, dt: float, dv: Dictionary) -> Array:
+	revert()
+	var free := _free_keys(keys)
+	var per := {}   # CineChannel -> [section, [local times]]
+	for k in free:
+		var c: CineChannel = (k.section as CineSection).channels.get(k.channel) if not k.item and k.channel != &"" else null
+		if c == null or c.is_discrete():
+			continue
+		touch(k.section)
+		touch(c)
+		if not per.has(c):
+			per[c] = [k.section, []]
+		per[c][1].append(float(k.t))
+	for c in per:
+		var sec: CineSection = per[c][0]
+		var dl := dt * sec.rate
+		var moved := KeyOps.move_keys(c, per[c][1], dl)
+		var step: float = dv.get(c, 0.0)
+		if step != 0.0:
+			for t in moved:
+				var i := KeyOps.find_key(c, float(t))
+				if i >= 0:
+					c.values[i] += step
+	var out: Array = []
+	for k in keys:
+		var nk: Dictionary = k.duplicate()
+		if free.has(k) and not k.item and k.channel != &"":
+			nk.t = float(k.t) + dt * (k.section as CineSection).rate
+		out.append(nk)
+	live()
+	return out
+
+
+## Sets one side of a key's tangent (side -1: in, 1: out) to a slope in value per second (live).
+## A key on auto becomes user (both sides follow), a broken key or `split` changes that side only
+## (the key becomes broken). weight >= 0 sets that side's weight (seconds, weighted tangents).
+func set_tangent_live(k: Dictionary, side: int, slope: float, weight := -1.0, split := false) -> void:
+	revert()
+	if frozen(k.track):
+		return
+	var ck := curve_key(k)
+	if ck.is_empty():
+		return
+	var c: CineChannel = ck.c
+	var i: int = ck.i
+	touch(c)
+	var broken := split or c.tangent_modes[i] == CineChannel.TangentMode.BREAK
+	if broken:
+		c.set_tangent_mode(i, CineChannel.TangentMode.BREAK)
+		if side < 0:
+			c.tan_in[i] = slope
+		else:
+			c.tan_out[i] = slope
+	else:
+		c.set_tangents(i, slope, slope, false)
+	if weight >= 0.0:
+		if side < 0:
+			c.weight_in[i] = weight
+		else:
+			c.weight_out[i] = weight
+	# A tangent only shows on a cubic segment: make the segments next to the key cubic.
+	if side > 0 and i < c.key_count() - 1:
+		c.interps[i] = CineChannel.Interp.CUBIC
+	elif side < 0 and i > 0:
+		c.interps[i - 1] = CineChannel.Interp.CUBIC
+	live()
+
+
+## Adds a key on a channel at sequence time t with a value (cubic auto). One undo step. Returns the
+## selection key, or {} on a frozen track.
+func add_curve_key(tr: CineTrack, s: CineSection, channel_name: StringName, t: float, value: float) -> Dictionary:
+	if frozen(tr):
+		return {}
+	begin("Add key")
+	touch(s)
+	var c := s.channels.get(channel_name) as CineChannel
+	if c == null:
+		c = s.ensure_channel(channel_name)
+	touch(c)
+	var lt := KeyOps.to_local(s, t)
+	c.add_key(lt, value, CineChannel.Interp.CUBIC)
+	commit()
+	return Selection.key(tr, s, lt, channel_name)
+
+
+## Runs fn(channel, index) on the float channel keys of a selection, one undo step.
+func _each_curve_key(keys: Array, action_name: String, fn: Callable) -> void:
+	begin(action_name)
+	for k in _free_keys(keys):
+		for c in key_channels(k):
+			if c.is_discrete():
+				continue
+			var i := KeyOps.find_key(c, float(k.t))
+			if i < 0:
+				continue
+			touch(c)
+			fn.call(c, i)
+	commit()
+
+
+## Flat user tangents, the segments around the keys cubic (UE "Flatten").
+func flatten_keys(keys: Array) -> void:
+	_each_curve_key(keys, "Flatten tangents", func(c: CineChannel, i: int):
+		c.set_tangents(i, 0.0, 0.0, false)
+		if i < c.key_count() - 1:
+			c.interps[i] = CineChannel.Interp.CUBIC
+		if i > 0:
+			c.interps[i - 1] = CineChannel.Interp.CUBIC)
+
+
+## Weighted tangents on / off: on gives each side an explicit weight (a third of its segment, so
+## the curve does not change), off goes back to the default.
+func set_weighted(keys: Array, on: bool) -> void:
+	_each_curve_key(keys, "Weighted tangents" if on else "Unweighted tangents", func(c: CineChannel, i: int):
+		var n := c.key_count()
+		c.weight_in[i] = ((c.times[i] - c.times[i - 1]) / 3.0 if i > 0 else 0.0) if on else 0.0
+		c.weight_out[i] = ((c.times[i + 1] - c.times[i]) / 3.0 if i < n - 1 else 0.0) if on else 0.0)
+
+
+## "Convert to Bezier": ease segments from the selected keys become cubic (DESIGN_RUNTIME 3.6).
+func convert_to_bezier(keys: Array) -> void:
+	_each_curve_key(keys, "Convert to Bezier", func(c: CineChannel, i: int): c.ease_to_cubic(i))
+
+
+## Reduces the keys of each channel between its first and last selected key to the fewest within
+## `tolerance` (value units; relative: a fraction of each channel's value range). Returns the
+## number of keys removed.
+func reduce_keys(keys: Array, tolerance: float, relative := false) -> int:
+	var spans := {}   # CineChannel -> Vector2(local a, local b)
+	for k in _free_keys(keys):
+		for c in key_channels(k):
+			if c.is_discrete():
+				continue
+			var t := float(k.t)
+			spans[c] = Vector2(minf(spans[c].x, t), maxf(spans[c].y, t)) if spans.has(c) else Vector2(t, t)
+	begin("Reduce keys")
+	var removed := 0
+	for c in spans:
+		touch(c)
+		var tol := tolerance
+		if relative:
+			var lo := INF
+			var hi := -INF
+			for v in (c as CineChannel).values:
+				lo = minf(lo, v)
+				hi = maxf(hi, v)
+			tol *= maxf(hi - lo, 1e-6)
+		removed += (c as CineChannel).reduce_range(spans[c].x, spans[c].y, tol)
+	commit()
+	return removed
+
+
 ## Deletes keys, sections and markers of a selection in one action.
 func delete_selection(sel) -> void:
 	begin("Delete")

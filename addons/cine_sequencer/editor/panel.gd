@@ -11,6 +11,7 @@ const RangeBar := preload("res://addons/cine_sequencer/editor/range_bar.gd")
 const EmptyState := preload("res://addons/cine_sequencer/editor/empty_state.gd")
 const Outliner := preload("res://addons/cine_sequencer/editor/outliner.gd")
 const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
+const CurveView := preload("res://addons/cine_sequencer/editor/curve_view.gd")
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
 const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
@@ -78,6 +79,8 @@ var autokey := false
 ## Playback loops over the selection range (UX review E1). Not saved.
 var loop_selection := false
 var timeline: TimelineView
+## The curve editor over the timeline lanes (DESIGN_EDITOR 10), shown by the toolbar's Curves toggle.
+var curve_view: CurveView
 var outliner: Outliner
 var thumbs: Thumbnails
 
@@ -224,6 +227,16 @@ func _ready() -> void:
 	_empty.host = self
 	_empty.build()
 	timeline.add_child(_empty)
+	curve_view = CurveView.new()
+	curve_view.host = self
+	curve_view.tl = timeline
+	curve_view.visible = false
+	curve_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	curve_view.offset_top = timeline.head_h
+	timeline.add_child(curve_view)
+	timeline.draw.connect(func():
+		if curve_view.visible:
+			curve_view.queue_redraw())
 	_vscroll = VScrollBar.new()
 	_vscroll.value_changed.connect(func(v):
 		timeline.set_scroll_y(v)
@@ -827,6 +840,7 @@ func _refresh_view() -> void:
 	timeline.queue_redraw()
 	outliner.queue_redraw()
 	_refresh_proxy_values()
+	curves_changed()
 
 
 ## Dims the toolbar, the "+" button and the filter box while no sequence is open.
@@ -1052,6 +1066,7 @@ func _fix_lookups(list: Array, base: Node) -> bool:
 func selection_changed() -> void:
 	timeline.queue_redraw()
 	outliner.queue_redraw()
+	curves_changed()
 	if sel.is_empty():
 		return
 	proxy.setup(cmd, sel)
@@ -1078,6 +1093,7 @@ func row_clicked(i: int) -> void:
 			EditorInterface.inspect_object(r.binding, "", true)
 	timeline.queue_redraw()
 	outliner.queue_redraw()
+	curves_changed()
 
 
 func section_double_clicked(s: CineSection) -> void:
@@ -1224,6 +1240,59 @@ func set_simulate(on: bool) -> void:
 	preview.set_simulate(on)
 
 
+# --- curve view (DESIGN_EDITOR 10) ---------------------------------------------------------------------
+
+## Shows the curve editor over the timeline lanes (on) or the lanes (off).
+func set_curves(on: bool) -> void:
+	curve_view.visible = on
+	if _toolbar.curves_btn.button_pressed != on:
+		_toolbar.curves_btn.set_pressed_no_signal(on)
+	curves_changed()
+	if on:
+		curve_view.frame_all(false)
+		curve_view.grab_focus()
+
+
+## Rebuilds the curve list from the selection (focused row, selected channel keys).
+func curves_changed() -> void:
+	if curve_view == null or not curve_view.visible:
+		return
+	if sequence == null:
+		curve_view.set_curves([])
+		return
+	curve_view.set_curves(CurveView.curves_for(sel, sequence))
+
+
+## The curve view's right click menu at a screen position.
+func open_curve_menu(pos: Vector2) -> void:
+	_menu_reset(_menu)
+	var keys := sel.keys.filter(func(k): return not k.item)
+	var none := keys.is_empty()
+	var Interp := CineChannel.Interp
+	var TM := CineChannel.TangentMode
+	_menu_add(_menu, "Cubic (Auto)", func(): cmd.set_interp(keys, Interp.CUBIC, "", TM.AUTO), none, "CurveAuto")
+	_menu_add(_menu, "Cubic (User)", func(): cmd.set_interp(keys, Interp.CUBIC, "", TM.USER), none, "CurveIn")
+	_menu_add(_menu, "Cubic (Break)", func(): cmd.set_interp(keys, Interp.CUBIC, "", TM.BREAK), none, "CurveOut")
+	_menu_add(_menu, "Linear", func(): cmd.set_interp(keys, Interp.LINEAR), none, "CurveLinear")
+	_menu_add(_menu, "Constant", func(): cmd.set_interp(keys, Interp.CONSTANT), none, "CurveConstant")
+	_menu.add_separator()
+	_menu_add(_menu, "Flatten Tangents", func(): cmd.flatten_keys(keys), none)
+	_menu_add(_menu, "Weighted Tangents", func(): cmd.set_weighted(keys, true), none)
+	_menu_add(_menu, "Unweighted Tangents", func(): cmd.set_weighted(keys, false), none)
+	_menu_add(_menu, "Convert Ease to Bezier", func(): cmd.convert_to_bezier(keys), none)
+	_menu.add_separator()
+	for e in [["Reduce Keys (Fine)", 0.002], ["Reduce Keys (Medium)", 0.01], ["Reduce Keys (Coarse)", 0.04]]:
+		var tol: float = e[1]
+		_menu_add(_menu, e[0], func():
+			var n := cmd.reduce_keys(keys, tol, true)
+			log_line("Reduce keys: %d removed" % n), keys.size() < 3)
+	_menu.add_separator()
+	_menu_add(_menu, "Frame Selection", curve_view.frame_selection, none, null, KEY_F)
+	_menu_add(_menu, "Frame All", curve_view.frame_all, false, null, KEY_A)
+	_menu_check(_menu, "Normalized View", curve_view.normalized, func(): curve_view.set_normalized(not curve_view.normalized))
+	_popup(pos)
+
+
 func set_show_frames(on: bool) -> void:
 	show_frames = on
 	_transport.update_time(time, sequence, show_frames, preview.is_playing())
@@ -1293,9 +1362,15 @@ func handle_key(e: InputEventKey) -> bool:
 		"frame_range":
 			frame_play_range()
 		"frame_all":
-			timeline.frame_range(0.0, sequence.length)
+			if curve_view.visible:
+				curve_view.frame_all()
+			else:
+				timeline.frame_range(0.0, sequence.length)
 		"frame_selection":
-			frame_selection()
+			if curve_view.visible:
+				curve_view.frame_selection()
+			else:
+				frame_selection()
 		"zoom_out":
 			_zoom_key(1.0 / KEY_ZOOM)
 		"zoom_in":
