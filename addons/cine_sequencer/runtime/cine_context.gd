@@ -8,6 +8,8 @@ enum Mode { PLAY, SEEK, SKIP }
 
 var sequence: CineSequence
 var player: Node
+## The evaluator running this playback (tracks that read another time use it: lock_prev).
+var evaluator: CineEvaluator
 ## Editor preview. The one place editor specific branches read from (DESIGN_RUNTIME 4.1).
 var in_editor := false
 var origin := Transform3D.IDENTITY
@@ -50,6 +52,9 @@ var camera_noise: Dictionary = {}
 ## Camera Cut track uses it instead of the camera node's own value. Cleared before every
 ## evaluation.
 var camera_rig: Dictionary = {}
+## Camera Cut lock_prev: cut section -> the previous camera's state at that section's start.
+## Cleared by a seek.
+var cut_freeze: Dictionary = {}
 ## Rig damping state ("<track id>/<binding>/<key>" -> value). Cleared by a seek.
 var rig_memory: Dictionary = {}
 ## Damping shows in the editor preview only when this is on (the toolbar's simulation preview).

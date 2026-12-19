@@ -5,6 +5,10 @@ extends CineTrack
 ## current camera; params.blend_in blends from the previous section's camera. The first section
 ## can blend in from the game camera (params.from_game) and the last one out to it
 ## (params.blend_out). Writes the result to ctx.camera_out (DESIGN_CAMERA 3).
+##
+## Blend options of a section: arc (blend around a point instead of a straight line: a binding id,
+## or "auto" for where the two cameras look; keeps that point framed through the blend) and
+## lock_prev (the previous camera is frozen at its value at this section's start while blending).
 
 
 func wants_target() -> bool:
@@ -24,6 +28,8 @@ func key_properties(_section: CineSection, key: Variant) -> Array:
 		{"name": "camera", "type": TYPE_STRING_NAME, "hint": PROPERTY_HINT_ENUM_SUGGESTION, "hint_string": "$cameras"},
 		{"name": "blend_in", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,10,0.01,or_greater,suffix:s"},
 		{"name": "blend_curve", "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "$eases"},
+		{"name": "arc", "type": TYPE_STRING_NAME, "hint": PROPERTY_HINT_ENUM_SUGGESTION, "hint_string": "$bindings"},
+		{"name": "lock_prev", "type": TYPE_BOOL},
 		{"name": "from_game", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,10,0.01,or_greater,suffix:s"},
 		{"name": "blend_out", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0,10,0.01,or_greater,suffix:s"},
 		{"name": "blend_out_curve", "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "$eases"},
@@ -53,10 +59,20 @@ func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> vo
 	var curve: String = sec.params.get("blend_curve", "linear")
 	if cur > 0 and blend_in > 0.0 and t < sec.start + blend_in:
 		var prev: CineSection = cuts[cur - 1]
-		var prev_state := _camera_state(prev.params.get("camera", &""), ctx)
+		var prev_id: StringName = prev.params.get("camera", &"")
+		var prev_state: CineCameraState
+		if sec.params.get("lock_prev", false) and ctx.evaluator != null and prev_id != cam_id:
+			prev_state = _frozen(sec, prev_id, ctx)
+		else:
+			prev_state = _camera_state(prev_id, ctx)
 		if prev_state != null:
 			var w := CineRegistry.apply_ease(curve, clampf((t - sec.start) / blend_in, 0.0, 1.0))
-			state = CineCameraState.blend(prev_state, state, w)
+			var arc := StringName(sec.params.get("arc", &""))
+			if arc != &"":
+				state = CineCameraState.blend_arc(prev_state, state, w, _arc_pivot(arc, prev_state, state, ctx),
+						ctx.aspect)
+			else:
+				state = CineCameraState.blend(prev_state, state, w)
 	if cur == 0:
 		var from_game: float = sec.params.get("from_game", 0.0)
 		if from_game > 0.0 and t < sec.start + from_game:
@@ -74,6 +90,26 @@ func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> vo
 				state = CineCameraState.blend(state, g, w)
 	ctx.camera_out = state
 	ctx.camera_binding = cam_id
+
+
+## The previous camera's value at the section start (lock_prev), read once and kept until a seek.
+func _frozen(sec: CineSection, prev_id: StringName, ctx: CineContext) -> CineCameraState:
+	var st: Variant = ctx.cut_freeze.get(sec)
+	if st == null:
+		st = ctx.evaluator.read_binding_at(prev_id, sec.start, ctx, func(): return _camera_state(prev_id, ctx))
+		ctx.cut_freeze[sec] = st
+	return st as CineCameraState
+
+
+## Arc blend pivot: a binding's position, or "auto" (where the two views come closest), or null.
+static func _arc_pivot(arc: StringName, a: CineCameraState, b: CineCameraState, ctx: CineContext) -> Variant:
+	if arc == &"auto":
+		return CineCameraState.view_crossing(a, b)
+	return CineRigTrack.target_point(ctx, arc)
+
+
+func seeked(_target: Object, ctx: CineContext) -> void:
+	ctx.cut_freeze.clear()
 
 
 func _sorted() -> Array:

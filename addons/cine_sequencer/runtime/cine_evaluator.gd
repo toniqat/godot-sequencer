@@ -80,6 +80,68 @@ func evaluate(t: float, ctx: CineContext) -> void:
 	ctx.current_binding = &""
 
 
+## Reads something at another time: evaluates only the tracks of one binding (and the bindings
+## under it, no Event tracks) at t_other, calls read() and returns its result, then evaluates them
+## again at the current time and puts back this frame's rig / noise results and rig damping state.
+## The Camera Cut track's lock_prev uses it to read a camera at its blend start.
+func read_binding_at(binding_id: StringName, t_other: float, ctx: CineContext, read: Callable) -> Variant:
+	var ids := {}
+	var picked: Array = []
+	for e in entries:
+		for b in e.chain:
+			if b.id == binding_id:
+				picked.append(e)
+				for c in e.chain.slice(e.chain.find(b)):
+					ids[c.id] = true
+				break
+	var saved_time := ctx.time
+	var saved_binding := ctx.current_binding
+	var saved_mode := ctx.mode
+	var memory := ctx.rig_memory.duplicate()
+	var rig := {}
+	var noise := {}
+	for id_ in ids:
+		if ctx.camera_rig.has(id_):
+			rig[id_] = ctx.camera_rig[id_]
+		if ctx.camera_noise.has(id_):
+			noise[id_] = ctx.camera_noise[id_]
+	ctx.mode = CineContext.Mode.SEEK
+	_eval_entries(picked, ids, t_other, ctx)
+	var result: Variant = read.call()
+	_eval_entries(picked, ids, saved_time, ctx)
+	for id_ in ids:
+		ctx.camera_rig.erase(id_)
+		ctx.camera_noise.erase(id_)
+	ctx.camera_rig.merge(rig, true)
+	ctx.camera_noise.merge(noise, true)
+	ctx.rig_memory = memory
+	ctx.time = saved_time
+	ctx.mode = saved_mode
+	ctx.current_binding = saved_binding
+	return result
+
+
+func _eval_entries(picked: Array, ids: Dictionary, t: float, ctx: CineContext) -> void:
+	ctx.time = t
+	for id_ in ids:
+		ctx.camera_rig.erase(id_)
+		ctx.camera_noise.erase(id_)
+	for e in picked:
+		var track: CineTrack = e.track
+		if track is CineEventTrack or not is_on(e) or track.is_missing():
+			continue
+		if ctx.in_editor and not track.eval_in_editor:
+			continue
+		var target: Object = ctx.track_target(track, e.binding)
+		if target == null and track.wants_target():
+			continue
+		var active := track.active_at(t)
+		if active.is_empty() and not track.always_evaluate():
+			continue
+		ctx.current_binding = e.binding
+		track.evaluate(t, active, target, ctx)
+
+
 ## While time holds at t (a gate), a section starting exactly at t has not started: it begins
 ## when the gate opens, so it does not overwrite what game code does during the wait. Sections
 ## with pre extrapolation are active before their start anyway and stay.

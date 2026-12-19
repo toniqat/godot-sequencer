@@ -464,6 +464,7 @@ func _begin() -> bool:
 	CineImpulse.add_receiver(self)
 	_update_origin()
 	_evaluator = CineEvaluator.new(sequence)
+	_ctx.evaluator = _evaluator
 	var ok := true
 	for b in sequence.bindings:
 		if not _resolve(b, null):

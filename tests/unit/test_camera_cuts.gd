@@ -1,0 +1,124 @@
+extends "res://tests/test_base.gd"
+## Camera cut blends (DESIGN_CAMERA 3, 6): the blend formula, arc blends, lock_prev.
+
+const DT := 1.0 / 30.0
+
+var out_cam: Camera3D
+
+
+func before_each() -> void:
+	out_cam = add_node(Camera3D.new(), "OutCam")
+
+
+func _player(seq: CineSequence) -> CinePlayer:
+	var p := make_player(seq)
+	p.output_camera = out_cam
+	return p
+
+
+static func _looking(from: Vector3, at: Vector3) -> Transform3D:
+	return Transform3D(Basis.looking_at(at - from, Vector3.UP), from)
+
+
+func test_blend_midpoint_formula() -> void:
+	var xa := _looking(Vector3(0, 1, 5), Vector3.ZERO)
+	var xb := _looking(Vector3(4, 2, 0), Vector3(0, 1, 0))
+	var b := CineBuilder.new(4.0, 30)
+	var ca := b.spawn_camera("a", {"transform": xa, "fov": 40.0})
+	var cb := b.spawn_camera("b", {"transform": xb, "fov": 70.0})
+	b.cut(0.0, ca)
+	b.cut(2.0, cb).blend_in(1.0)
+	var p := _player(b.build())
+	p.seek(2.5)
+	var want := Transform3D(Basis(xa.basis.get_rotation_quaternion().slerp(xb.basis.get_rotation_quaternion(), 0.5)),
+			xa.origin.lerp(xb.origin, 0.5))
+	near_xf(out_cam.global_transform, want, 1e-4, "lerp / slerp at the middle")
+	near(out_cam.fov, 55.0, 1e-3, "fov lerp")
+	p.abort()
+
+
+func _arc_seq(arc: Variant) -> CineSequence:
+	var b := CineBuilder.new(4.0, 30)
+	var h := b.possess("hero", {"path": "Hero"})
+	var ca := b.spawn_camera("a", {"transform": _looking(Vector3(0, 0, 5), Vector3.ZERO)})
+	var cb := b.spawn_camera("b", {"transform": _looking(Vector3(5, 0, 0), Vector3.ZERO)})
+	b.cut(0.0, ca)
+	var c := b.cut(2.0, cb).blend_in(2.0)
+	if arc is String and arc == "hero":
+		c.arc(h)
+	elif arc != null:
+		c.arc(arc)
+	return b.build()
+
+
+func test_arc_blend_keeps_distance_and_framing() -> void:
+	add_node(Node3D.new(), "Hero")
+	for arc in ["hero", &"auto"]:
+		var p := _player(_arc_seq(arc))
+		for t in [2.5, 3.0, 3.5]:
+			p.seek(t)
+			var xf := out_cam.global_transform
+			near(xf.origin.length(), 5.0, 1e-3, "%s: on the circle at %.1f" % [arc, t])
+			near((-xf.origin).normalized().dot(-xf.basis.z), 1.0, 1e-4, "%s: the pivot stays centred at %.1f" % [arc, t])
+		p.abort()
+	var q := _player(_arc_seq(null))
+	q.seek(3.0)
+	ok(q.context() != null and out_cam.global_position.length() < 4.0, "the straight blend cuts the corner")
+	q.abort()
+
+
+func _lock_seq(lock: bool) -> CineSequence:
+	var b := CineBuilder.new(4.0, 30)
+	var ca := b.spawn_camera("a")
+	b.transform(ca).pos_key(0.0, Vector3(0, 0, 5)).pos_key(4.0, Vector3(8, 0, 5))
+	var cb := b.spawn_camera("b", {"transform": Transform3D(Basis.IDENTITY, Vector3(0, 3, 5))})
+	b.cut(0.0, ca)
+	var c := b.cut(2.0, cb).blend_in(2.0)
+	if lock:
+		c.lock_prev()
+	return b.build()
+
+
+func test_lock_prev_freezes_previous_camera() -> void:
+	var p := _player(_lock_seq(true))
+	p.seek(3.0)
+	near_v3(out_cam.global_position, Vector3(4, 0, 5).lerp(Vector3(0, 3, 5), 0.5), 1e-4,
+			"blends from camera a frozen at the cut start")
+	var a := p.context().target(&"a") as Node3D
+	near_v3(a.global_position, Vector3(6, 0, 5), 1e-4, "camera a itself is at its value now")
+	p.abort()
+	var q := _player(_lock_seq(false))
+	q.seek(3.0)
+	near_v3(out_cam.global_position, Vector3(6, 0, 5).lerp(Vector3(0, 3, 5), 0.5), 1e-4, "without: a keeps moving")
+	q.abort()
+
+
+func test_lock_prev_seek_equals_play() -> void:
+	var p := _player(_lock_seq(true))
+	p.play()
+	while p.is_playing() and p.time < 3.2:
+		p.advance(DT)
+	var played := out_cam.global_transform
+	var t := p.time
+	p.abort()
+	var q := _player(_lock_seq(true))
+	q.seek(t)
+	near_xf(out_cam.global_transform, played, 1e-5, "seek == play")
+	q.seek(0.5)
+	q.seek(t)
+	near_xf(out_cam.global_transform, played, 1e-5, "again after a seek elsewhere")
+	q.abort()
+
+
+func test_view_crossing() -> void:
+	var a := CineCameraState.new()
+	a.transform = _looking(Vector3(0, 0, 5), Vector3(1, 0, 0))
+	var b := CineCameraState.new()
+	b.transform = _looking(Vector3(5, 0, 0), Vector3(1, 0, 0))
+	var p: Variant = CineCameraState.view_crossing(a, b)
+	ok(p is Vector3, "crossing found")
+	if p is Vector3:
+		near_v3(p, Vector3(1, 0, 0), 1e-4, "where both look")
+	a.transform = Transform3D(Basis.IDENTITY, Vector3(0, 0, 5))
+	b.transform = Transform3D(Basis.IDENTITY, Vector3(3, 0, 5))
+	ok(CineCameraState.view_crossing(a, b) == null, "parallel views: none")

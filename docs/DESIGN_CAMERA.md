@@ -56,6 +56,18 @@ runtime/camera/
 - 컷이 바뀌는 프레임에 `CinePlayer.cut` 시그널. 프로젝트는 이걸로 가림 처리(occlusion fade)나 TAA 히스토리 리셋을
   한다.
 
+### 3.1 Implementation notes: arc, lock_prev (stage 5, done)
+
+- `arc` (section param): a binding id (the pivot is that node) or `auto` (the middle of the
+  closest points of the two view rays; none when they are parallel or meet behind a camera, then
+  the straight blend). The position moves on the sphere around the pivot (direction slerp,
+  distance lerp); the pivot's screen position moves straight from camera A's to camera B's with a
+  level horizon, roll lerped (`CineCameraState.blend_arc`).
+- `lock_prev` (on the incoming section): the previous camera's value at this section's start is
+  read once by evaluating only that camera binding's tracks at that time
+  (`CineEvaluator.read_binding_at`, which then evaluates them again at the current time and puts
+  back this frame's rig / noise results) and kept in `ctx.cut_freeze` until a seek. Seek == play.
+
 ## 4. 리그
 
 리그는 `CineCamera`에 붙는 구간 트랙(`CineRigTrack`)이다. 구간 동안 그 리그가 카메라 상태를 만들고, 구간 밖에서는

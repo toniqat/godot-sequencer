@@ -525,6 +525,16 @@ class CutHandle:
 			section.params["blend_curve"] = curve
 		return self
 
+	## Blend around a point: a binding (CineBinding or id) or &"auto" (where both cameras look).
+	func arc(around: Variant = &"auto") -> CutHandle:
+		section.params["arc"] = around.id if around is CineBinding else StringName(around)
+		return self
+
+	## Freeze the previous camera at its value at this cut's start while blending.
+	func lock_prev(on := true) -> CutHandle:
+		section.params["lock_prev"] = on
+		return self
+
 	func blend_out(seconds: float, curve := "") -> CutHandle:
 		section.params["blend_out"] = seconds
 		if curve != "":

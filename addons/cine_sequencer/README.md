@@ -34,7 +34,7 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `cine_ease.gd` | `CineEase` | Default easing presets |
 | `cine_registry.gd` | `CineRegistry` | Track types, adapters, eases, samplers, time sources; runs the project's register script |
 | `cine_context.gd` | `CineContext` | Per playback state handed to tracks |
-| `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order |
+| `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order; `read_binding_at` reads one binding at another time |
 | `cine_player.gd` | `CinePlayer` | The player node |
 | `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains |
 | `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
@@ -46,8 +46,8 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion) |
 | `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
 | `camera/cine_camera.gd` | `CineCamera` | Cut camera (values only, renders nothing) |
-| `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp) |
-| `camera/camera_cut_track.gd` | `CineCameraCutTrack` | Cuts, cut blends, gameplay camera blend in / out; adds each camera's noise before blending |
+| `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp), arc blend around a pivot, `view_crossing` |
+| `camera/camera_cut_track.gd` | `CineCameraCutTrack` | Cuts, cut blends (`arc`, `lock_prev`), gameplay camera blend in / out; reads each camera's rig result and adds its noise before blending |
 | `camera/cine_shake_layer.gd` | `CineShakeLayer` | One perlin / sine wave on one camera axis; `noise1(seed, x)` deterministic gradient noise |
 | `camera/cine_shake_offset.gd` | `CineShakeOffset` | Position / rotation / FOV offset in camera space, applied to a camera state |
 | `camera/cine_noise_profile.gd` | `CineNoiseProfile` | Layers of waves (handheld noise); built-in presets `preset(name)` |
