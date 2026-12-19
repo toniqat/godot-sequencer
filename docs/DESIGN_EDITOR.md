@@ -632,4 +632,7 @@ Differences from UE kept on purpose: Ctrl + D copies one frame later (a copy on 
 A frames all (not a UE key), End is unused (UE: fit the range to the shots).
 
 Added in stage 8: Ctrl + / splits, Ctrl + , / Ctrl + . trim the start / end to the playhead (5.1).
-Planned for stage 8: registering the table in `EditorSettings` so it can be rebound.
+Rebinding (stage 8): every action is an editor shortcut `cine_sequencer/<action>` (Editor Settings > Shortcuts, its
+label from `Shortcuts.ACTIONS`), registered with `EditorSettings.add_shortcut` when the editor has it (checked with
+`has_method`: it is in 4.7; on a version without it the table above stays fixed). A rebound action answers to its
+new keys only; the rest keep the table (`Shortcuts.action_with`). Still only while the panel has focus.

@@ -323,6 +323,8 @@ func setup_editor() -> void:
 		_connected_ur = true
 		plugin.get_undo_redo().history_changed.connect(_on_history_changed)
 		EditorInterface.get_inspector().property_edited.connect(_on_inspector_edited)
+		_register_shortcuts()
+		EditorInterface.get_editor_settings().settings_changed.connect(_read_shortcuts)
 		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_check_disk)
 		plugin.scene_changed.connect(_on_scene_changed)
 		EditorInterface.get_selection().selection_changed.connect(_on_scene_selection_changed)
@@ -1000,6 +1002,37 @@ func _on_check_picked(i: int) -> void:
 		scrub(clampf(float(m.t), 0.0, sequence.length))
 	if m.section != null:
 		timeline.frame_range(m.section.start, m.section.end)
+
+
+# --- shortcuts in EditorSettings (stage 8, DESIGN_EDITOR 13) -------------------------------------------
+
+## Actions rebound in Editor Settings > Shortcuts: action -> [InputEventKey].
+var _custom_keys := {}
+
+
+## Registers every action as an editor shortcut "cine_sequencer/<action>" (rebindable in Editor
+## Settings > Shortcuts) when the editor can (EditorSettings.add_shortcut); then reads them.
+func _register_shortcuts() -> void:
+	var es := EditorInterface.get_editor_settings()
+	if not es.has_method("add_shortcut"):
+		return
+	for a in Shortcuts.ACTIONS:
+		var path: String = Shortcuts.SETTING_PREFIX + a[0]
+		if not es.call("has_shortcut", path):
+			es.call("add_shortcut", path, Shortcuts.default_shortcut(a[0]))
+	_read_shortcuts()
+
+
+func _read_shortcuts() -> void:
+	var es := EditorInterface.get_editor_settings()
+	if not es.has_method("get_shortcut"):
+		return
+	_custom_keys = Shortcuts.custom_from(func(action: String) -> Variant:
+		var path := Shortcuts.SETTING_PREFIX + action
+		if not es.call("has_shortcut", path):
+			return null
+		var sc: Shortcut = es.call("get_shortcut", path)
+		return sc.events if sc != null else [])
 
 
 # --- live link (stage 8, TOOLS 5) ---------------------------------------------------------------------
@@ -1892,7 +1925,7 @@ func handle_key(e: InputEventKey) -> bool:
 	if sequence == null:
 		return false
 	var cubic := CineChannel.Interp.CUBIC
-	match Shortcuts.action_of(e):
+	match Shortcuts.action_with(e, _custom_keys):
 		"play":
 			toggle_play()
 		"step_back":

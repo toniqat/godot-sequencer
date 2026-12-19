@@ -2132,3 +2132,42 @@ func test_selection_range() -> void:
 	var back: CineSequence = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	eq(back.selection_range, Vector2(1.0, 2.0), "saved")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+# --- shortcuts in EditorSettings (stage 8, DESIGN_EDITOR 13) -----------------------------------------
+
+func test_shortcut_actions_agree_with_the_table() -> void:
+	var Shortcuts = load("res://addons/cine_sequencer/editor/shortcuts.gd")
+	var names := {}
+	for a in Shortcuts.ACTIONS:
+		ok(not names.has(a[0]), "one entry per action: " + a[0])
+		names[a[0]] = true
+		for k in a[2]:
+			var e: InputEventKey = Shortcuts.key_event(k[0], k[1])
+			# What the editor sends for Ctrl: ctrl_pressed.
+			var ctrl := e.command_or_control_autoremap
+			e.command_or_control_autoremap = false
+			e.ctrl_pressed = ctrl
+			eq(Shortcuts.action_of(e), a[0], "default key of " + a[0])
+		eq(Shortcuts.default_shortcut(a[0]).events.size(), a[2].size(), "shortcut events " + a[0])
+
+
+func test_rebound_shortcuts() -> void:
+	var Shortcuts = load("res://addons/cine_sequencer/editor/shortcuts.gd")
+	var defaults := func(action: String) -> Variant: return Shortcuts.default_shortcut(action).events
+	eq(Shortcuts.custom_from(defaults), {}, "nothing rebound")
+	var split_on_k: InputEventKey = Shortcuts.key_event(KEY_K, "")
+	var custom: Dictionary = Shortcuts.custom_from(func(action: String) -> Variant:
+		return [split_on_k] if action == "split" else Shortcuts.default_shortcut(action).events)
+	eq(custom.keys(), ["split"], "split rebound")
+	var k := InputEventKey.new()
+	k.keycode = KEY_K
+	eq(Shortcuts.action_with(k, custom), "split", "the new key")
+	var old := InputEventKey.new()
+	old.keycode = KEY_SLASH
+	old.ctrl_pressed = true
+	eq(Shortcuts.action_with(old, custom), "", "the old key no longer splits")
+	var space := InputEventKey.new()
+	space.keycode = KEY_SPACE
+	eq(Shortcuts.action_with(space, custom), "play", "the others keep the table")
+	eq(Shortcuts.custom_from(func(a): return null), {}, "not registered: none")
