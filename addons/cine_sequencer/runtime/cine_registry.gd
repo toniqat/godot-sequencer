@@ -22,6 +22,8 @@ const BUILTIN_TRACKS := {
 	"Rig Orbit": "res://addons/cine_sequencer/runtime/camera/rigs/rig_orbit_track.gd",
 	"Rig Framing": "res://addons/cine_sequencer/runtime/camera/rigs/rig_framing_track.gd",
 	"Rig Look-at": "res://addons/cine_sequencer/runtime/camera/rigs/rig_look_at_track.gd",
+	"Sub": "res://addons/cine_sequencer/runtime/tracks/sub_track.gd",
+	"Shot": "res://addons/cine_sequencer/runtime/tracks/shot_track.gd",
 }
 
 const BUILTIN_INFO := {
@@ -46,6 +48,9 @@ const BUILTIN_INFO := {
 	"Rig Framing": {"menu": "Camera/Rig/Framing", "order": 260,
 			"section_defaults": {"targets": [], "yaw_space": "world", "fit": "distance"}},
 	"Rig Look-at": {"menu": "Camera/Rig/Look-at", "order": 270},
+	# Subsequences: the track itself does nothing, its child's tracks keep their own order.
+	"Sub": {"menu": "Subsequence", "order": -500, "master": true},
+	"Shot": {"menu": "Shot", "order": -500, "master": true},
 }
 
 static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}

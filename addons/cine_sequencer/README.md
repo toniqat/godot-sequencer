@@ -33,10 +33,10 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `cine_marker.gd` | `CineMarker` | Label, gate, loop gate; colour and an editor comment |
 | `cine_ease.gd` | `CineEase` | Default easing presets |
 | `cine_registry.gd` | `CineRegistry` | Track types, adapters, eases, samplers, time sources; runs the project's register script |
-| `cine_context.gd` | `CineContext` | Per playback state handed to tracks |
-| `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order; `read_binding_at` reads one binding at another time |
+| `cine_context.gd` | `CineContext` | Per playback state handed to tracks; `bid()` maps a subsequence's binding ids to their scoped / mapped ids (`target`, `adapter` go through it) |
+| `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order (order, depth, index); `read_binding_at` reads one binding at another time. Subsequences: Sub / Shot children flattened under `Scope`s (child time, origin * offset, scoped ids, own captured state), `gate_markers` / `hold_sections` / `skip_events` in root time, `to_root`, cycle refusal |
 | `cine_player.gd` | `CinePlayer` | The player node |
-| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains |
+| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections |
 | `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
 | `tracks/transform_track.gd` | `CineTransformTrack` | Location, rotation (euler, optional quaternion slerp), scale, relative to the player origin |
 | `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
@@ -45,6 +45,8 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `tracks/event_track.gd` | `CineEventTrack` | Trigger keys and repeater sections; flags on_scrub, on_skip, editor, reverse |
 | `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion) |
 | `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
+| `tracks/sub_track.gd` | `CineSubTrack` | Master track: sections play another sequence (`sequence` or `takes` / `take_index`, `loop`, `binding_map`, `offset`, clip_in / rate); `sequence_of`, `child_time`, `has_cycle`, `would_cycle` |
+| `tracks/shot_track.gd` | `CineShotTrack` | A Sub track whose child Camera Cut tracks drive the output (shots, takes) |
 | `camera/cine_camera.gd` | `CineCamera` | Cut camera (values only, renders nothing): fov, near, far, roll, focus distance, aperture |
 | `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp), arc blend around a pivot, `view_crossing`, `apply_dof` (depth of field on CameraAttributesPractical) |
 | `camera/camera_cut_track.gd` | `CineCameraCutTrack` | Cuts, cut blends (`arc`, `lock_prev`), gameplay camera blend in / out; reads each camera's rig result and adds its noise before blending |

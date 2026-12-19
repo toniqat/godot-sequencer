@@ -24,8 +24,12 @@ var mode: Mode = Mode.PLAY
 var holding := false
 ## Binding of the track being evaluated (&"" for master tracks).
 var current_binding: StringName = &""
-## binding id -> Node (the resolved or spawned node)
+## binding id -> Node (the resolved or spawned node). Ids of a subsequence's bindings are scoped
+## ("<track id>@<section index>/<child id>").
 var targets: Dictionary = {}
+## While a subsequence's track evaluates: its binding ids -> the ids they play under (see bid()).
+## Empty at the root.
+var id_map: Dictionary = {}
 ## binding id -> Object returned by the binding's adapter factory
 var adapters: Dictionary = {}
 ## binding id -> spawned instance (kept even while removed from the tree by a Spawn track)
@@ -99,15 +103,22 @@ func cast_ray(from: Vector3, to: Vector3, exclude: Array[RID] = []) -> Variant:
 	return hit.get("position") if not hit.is_empty() else null
 
 
+## The id a binding id names in this context: inside a subsequence its scoped (or mapped) id. Tracks
+## that hold other bindings' ids (camera cuts, rigs, attach) look them up through this.
+func bid(binding_id: StringName) -> StringName:
+	return id_map.get(binding_id, binding_id)
+
+
 func target(binding_id: StringName) -> Node:
-	return targets.get(binding_id)
+	return targets.get(bid(binding_id))
 
 
 ## The adapter object of a binding, or the node itself when it has no adapter.
 func adapter(binding_id: StringName) -> Object:
-	if adapters.has(binding_id):
-		return adapters[binding_id]
-	return targets.get(binding_id)
+	var id := bid(binding_id)
+	if adapters.has(id):
+		return adapters[id]
+	return targets.get(id)
 
 
 ## What a track writes to: the adapter for tracks that want it (project tracks, Event method

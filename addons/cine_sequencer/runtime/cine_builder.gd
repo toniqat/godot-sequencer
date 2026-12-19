@@ -205,6 +205,36 @@ func _fix_cuts() -> void:
 		_cuts[i].end = _cuts[i + 1].start if i + 1 < _cuts.size() else sequence.length
 
 
+# --- subsequences ---------------------------------------------------------------------------------
+
+## A Sub section playing child from start to end (DESIGN_RUNTIME 5). opts: clip_in, rate, loop,
+## binding_map ({child id: parent id}), offset (Transform3D), post / pre (CineSection.Extrap).
+func sub(start: float, end: float, child: CineSequence, opts := {}) -> CineSection:
+	return _sub_section("Sub", start, end, child, opts)
+
+
+## A Shot section (a Sub section whose child's camera cuts drive the output). opts as sub(), plus
+## takes (Array of CineSequence; child is then ignored) and take_index.
+func shot(start: float, end: float, child: CineSequence, opts := {}) -> CineSection:
+	return _sub_section("Shot", start, end, child, opts)
+
+
+func _sub_section(type_name: String, start: float, end: float, child: CineSequence, opts: Dictionary) -> CineSection:
+	var tr := _master(type_name)
+	var s := CineSection.make(start, end)
+	s.clip_in = float(opts.get("clip_in", 0.0))
+	s.rate = float(opts.get("rate", 1.0))
+	s.pre = opts.get("pre", CineSection.Extrap.NONE)
+	s.post = opts.get("post", CineSection.Extrap.NONE)
+	if child != null:
+		s.params["sequence"] = child
+	for k in ["loop", "binding_map", "offset", "takes", "take_index"]:
+		if opts.has(k):
+			s.params[k] = opts[k]
+	tr.add_section(s)
+	return s
+
+
 # --- markers and events --------------------------------------------------------------------------
 
 func marker(name: StringName, t: float, kind: CineMarker.Kind = CineMarker.Kind.LABEL,

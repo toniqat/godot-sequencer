@@ -321,6 +321,19 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 - **Takes**: 샷 구간은 `takes: Array[CineSequence]`와 `take_index`를 가진다. 에디터에서 "새 테이크"는 현재 테이크를
   파일로 복제(`<name>_t02.tres`)하고 목록에 추가한다. 런타임은 `take_index`의 것만 로드한다.
 - 순환 참조는 로드 시 검사해 거부한다.
+- Implemented (stage 7): `CineSubTrack` ("Sub") and `CineShotTrack` ("Shot"), master tracks. Section params:
+  `sequence`, `takes` / `take_index`, `loop`, `binding_map`, `offset`; time = the section's local time
+  (`clip_in`, `rate`), held at the child's end unless `loop`. The evaluator flattens a child's tracks into the
+  parent's entries under a `Scope` (sorted by order, then depth, so a child runs after the parent's tracks of the
+  same order). While a child track evaluates, the context holds the child time (and prev time: events fire by the
+  parent's clock, both sides of a loop wrap), `origin * offset`, the id map (`ctx.bid`: child ids ->
+  `"<track id>@<section index>/<child id>"`, or the parent's id through `binding_map`) and the scope's own `pre`
+  (child track ids can equal the parent's). The player resolves unmapped child bindings under the scoped ids
+  (`CinePlayer.bind` takes them too). Child gates and hold sections stop the parent at their root time (first
+  pass only when looping); skip fires the child's on_skip events. A Shot's child Camera Cut runs where it has a
+  cut and wins over the parent's; a plain Sub's child cuts are ignored. A sequence that reaches itself is skipped
+  with an error (`has_cycle`, `would_cycle` for the editor). Not done: a child's Time tracks (only the root's
+  play rate applies), the editor rendering scopes as nested rows.
 
 ## 6. 확장 API (범용성의 핵심, D1)
 

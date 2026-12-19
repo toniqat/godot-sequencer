@@ -89,7 +89,7 @@ func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> vo
 				var w := CineRegistry.apply_ease(out_curve, clampf((t - (sec.end - blend_out)) / blend_out, 0.0, 1.0))
 				state = CineCameraState.blend(state, g, w)
 	ctx.camera_out = state
-	ctx.camera_binding = cam_id
+	ctx.camera_binding = ctx.bid(cam_id)
 
 
 ## The previous camera's value at the section start (lock_prev), read once and kept until a seek.
@@ -134,8 +134,9 @@ func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineC
 	if node == null:
 		return null
 	var s: CineCameraState = null
-	if ctx.camera_rig.has(cam_id):
-		s = (ctx.camera_rig[cam_id] as CineCameraState).copy()
+	var rid := ctx.bid(cam_id)
+	if ctx.camera_rig.has(rid):
+		s = (ctx.camera_rig[rid] as CineCameraState).copy()
 	elif node.has_method("state"):
 		s = node.state()
 	elif node is Camera3D:
@@ -143,8 +144,8 @@ func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineC
 	elif node is Node3D:
 		s = CineCameraState.new()
 		s.transform = node.global_transform if node.is_inside_tree() else node.transform
-	if s != null and noise and ctx.show_shake and ctx.camera_noise.has(cam_id):
-		s = (ctx.camera_noise[cam_id] as CineShakeOffset).apply(s)
+	if s != null and noise and ctx.show_shake and ctx.camera_noise.has(rid):
+		s = (ctx.camera_noise[rid] as CineShakeOffset).apply(s)
 	return s
 
 

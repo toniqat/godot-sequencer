@@ -85,6 +85,6 @@ func validate(section: CineSection, ctx: CineContext) -> Array:
 	var id_: StringName = section.params.get("path", &"")
 	if id_ == &"":
 		return [{"level": "error", "text": "Rail section has no path binding"}]
-	if ctx != null and ctx.targets.has(id_) and not ctx.target(id_) is Path3D:
+	if ctx != null and ctx.targets.has(ctx.bid(id_)) and not ctx.target(id_) is Path3D:
 		return [{"level": "error", "text": "Rail path '%s' is not a Path3D" % id_}]
 	return []

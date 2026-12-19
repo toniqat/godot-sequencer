@@ -256,21 +256,13 @@ func skip() -> void:
 	if _ctx == null or sequence == null:
 		return
 	was_skipped = true
-	for m in sequence.markers:
-		if m != null:
-			_ctx.gates_open[m.name] = true
-	for s in _hold_sections:
-		_ctx.gates_open[s.hold_gate] = true
+	for m in _evaluator.gate_markers():
+		_ctx.gates_open[m.name] = true
+	for h in _hold_sections:
+		_ctx.gates_open[h[0].hold_gate] = true
 	_waiting.clear()
 	var end_t := sequence.length if _range_end < 0.0 else _range_end
-	var pending: Array = []
-	for e in _evaluator.entries:
-		if e.track is CineEventTrack and CineEvaluator.is_on(e):
-			var target: Object = _ctx.track_target(e.track, e.binding)
-			for p in e.track.skip_items(time, end_t):
-				pending.append([p[0], p[1], target])
-	pending.sort_custom(func(a, b): return a[0] < b[0])
-	for p in pending:
+	for p in _evaluator.skip_events(time, end_t, _ctx):
 		_ctx.fire(p[1], p[2])
 	time = end_t
 	_ctx.mode = CineContext.Mode.SKIP
@@ -314,13 +306,23 @@ func restore_all_captured() -> void:
 		return
 	for i in range(_evaluator.entries.size() - 1, -1, -1):
 		var e: Dictionary = _evaluator.entries[i]
-		var track: CineTrack = e.track
-		if not _ctx.pre.has(track.id):
-			continue
-		var target: Object = _ctx.track_target(e.track, e.binding)
-		if target == null or (target is Node and not is_instance_valid(target)):
-			continue
-		track.restore(target, _ctx.pre[track.id], _ctx)
+		_evaluator.enter_scope(e, _ctx)
+		_restore_entry(e, false)
+		_evaluator.leave_scope(_ctx)
+
+
+## Restores one entry's captured state (inside its scope). only_restore: tracks whose completion is
+## RESTORE only.
+func _restore_entry(e: Dictionary, only_restore: bool) -> void:
+	var track: CineTrack = e.track
+	if only_restore and track.completion != CineTrack.Completion.RESTORE:
+		return
+	if not _ctx.pre.has(track.id):
+		return
+	var target: Object = _ctx.track_target(e.track, e.binding)
+	if target == null or (target is Node and not is_instance_valid(target)):
+		return
+	track.restore(target, _ctx.pre[track.id], _ctx)
 
 
 ## Advances the clock by dt seconds and evaluates. Called from _process; call it directly for
@@ -338,8 +340,8 @@ func advance(dt: float) -> void:
 	var held := false
 	var gates_active := not in_editor or stop_at_gates
 	if gates_active and to > from:
-		for m in sequence.markers:
-			if m == null or not m.is_gate() or _ctx.is_gate_open(m.name):
+		for m: CineMarker in _evaluator.gate_markers():
+			if _ctx.is_gate_open(m.name):
 				continue
 			if m.kind == CineMarker.Kind.GATE:
 				if m.time >= from and m.time <= to:
@@ -361,11 +363,13 @@ func advance(dt: float) -> void:
 				_eval(from - _EPS, to, CineContext.Mode.PLAY)
 				_flush_gates()
 				return
-		for s in _hold_sections:
+		for h in _hold_sections:
+			var s: CineSection = h[0]
+			var end_at: float = h[1]
 			if _ctx.is_gate_open(s.hold_gate):
 				continue
-			if s.end >= from and s.end <= to:
-				to = s.end
+			if end_at >= from and end_at <= to:
+				to = end_at
 				held = true
 				_reach_gate(s.hold_gate)
 	time = to
@@ -480,6 +484,11 @@ func _begin() -> bool:
 	for b in sequence.bindings:
 		if not _resolve(b, null):
 			ok = false
+	# Subsequences: the child bindings that are not mapped to a parent binding, under scoped ids.
+	for sc in _evaluator.scopes:
+		for b in sc.seq.bindings:
+			if not _resolve(b, null, sc):
+				ok = false
 	if not ok:
 		_free_spawned()
 		_ctx = null
@@ -487,17 +496,15 @@ func _begin() -> bool:
 	# Pre-animated state, used by restore and as the blend base.
 	for e in _evaluator.entries:
 		var track: CineTrack = e.track
+		_evaluator.enter_scope(e, _ctx)
 		var target: Object = _ctx.track_target(e.track, e.binding)
 		_ctx.current_binding = e.binding
 		var st: Variant = track.capture(target, _ctx)
 		if st != null:
 			_ctx.pre[track.id] = st
+		_evaluator.leave_scope(_ctx)
 	_ctx.current_binding = &""
-	_hold_sections.clear()
-	for e in _evaluator.entries:
-		for s in e.track.sections:
-			if s != null and s.hold_until_done and s.hold_gate != &"":
-				_hold_sections.append(s)
+	_hold_sections = _evaluator.hold_sections()
 	var vp := get_viewport() if is_inside_tree() else null
 	var cur: Camera3D = vp.get_camera_3d() if vp != null else null
 	if cur != null and cur != output_camera:
@@ -519,25 +526,31 @@ func _lookup_base() -> Node:
 	return get_parent()
 
 
-func _resolve(b: CineBinding, parent_node: Node) -> bool:
+## Resolves a binding (and its children) under its id: the scoped id in a subsequence. A child
+## binding mapped to a parent binding (binding_map) takes the parent's node.
+func _resolve(b: CineBinding, parent_node: Node, scope: CineEvaluator.Scope = null) -> bool:
 	if b == null:
 		return true
-	var node: Node = _overrides.get(b.id)
-	if node == null and b.kind == CineBinding.Kind.SPAWN:
-		node = _spawn(b)
+	var id := CineEvaluator.scoped_id(scope, b.id)
+	var mapped := scope != null and scope.mapped.has(b.id)
+	var node: Node = _overrides.get(id)
+	if mapped:
+		node = _ctx.targets.get(id)
+	elif node == null and b.kind == CineBinding.Kind.SPAWN:
+		node = _spawn(b, id)
 	elif node == null:
 		node = _lookup(b, parent_node)
 		if node == null and in_editor and b.preview_template != null:
-			node = _spawn_stand_in(b)
+			node = _spawn_stand_in(b, id)
 	if node == null and b.required:
-		push_error("CinePlayer: required binding '%s' did not resolve" % b.id)
+		push_error("CinePlayer: required binding '%s' did not resolve" % id)
 		return false
-	if node != null:
-		_ctx.targets[b.id] = node
-		_make_adapter(b, node)
+	if node != null and not mapped:
+		_ctx.targets[id] = node
+		_make_adapter(b, node, id)
 	var ok := true
 	for c in b.children:
-		if not _resolve(c, node):
+		if not _resolve(c, node, scope):
 			ok = false
 	return ok
 
@@ -553,14 +566,14 @@ func _lookup(b: CineBinding, parent_node: Node) -> Node:
 	return null
 
 
-func _make_adapter(b: CineBinding, node: Node) -> void:
+func _make_adapter(b: CineBinding, node: Node, id: StringName = &"") -> void:
 	if b.adapter == &"":
 		return
 	var f := CineRegistry.adapter_factory(b.adapter)
 	if not f.is_valid():
 		push_warning("CinePlayer: adapter '%s' is not registered" % b.adapter)
 		return
-	_ctx.adapters[b.id] = f.call(node, _ctx)
+	_ctx.adapters[id if id != &"" else b.id] = f.call(node, _ctx)
 
 
 func _instance_spawn(b: CineBinding) -> Node:
@@ -573,28 +586,28 @@ func _instance_spawn(b: CineBinding) -> Node:
 	return null
 
 
-func _spawn(b: CineBinding) -> Node:
-	var inst: Node = _prepared.get(b.id)
-	_prepared.erase(b.id)
+func _spawn(b: CineBinding, id: StringName) -> Node:
+	var inst: Node = _prepared.get(id)
+	_prepared.erase(id)
 	if inst == null:
 		inst = _instance_spawn(b)
 	if inst == null:
 		push_warning("CinePlayer: spawn binding '%s' has nothing to spawn" % b.id)
 		return null
-	inst.name = String(b.id)
+	inst.name = String(id).validate_node_name()
 	var parent := spawn_root if spawn_root != null else self
-	_ctx.spawned[b.id] = inst
-	_ctx.spawn_parents[b.id] = parent
+	_ctx.spawned[id] = inst
+	_ctx.spawn_parents[id] = parent
 	parent.add_child(inst)
 	return inst
 
 
-func _spawn_stand_in(b: CineBinding) -> Node:
+func _spawn_stand_in(b: CineBinding, id: StringName) -> Node:
 	var inst := b.preview_template.instantiate()
-	inst.name = String(b.id) + "_preview"
+	inst.name = (String(id) + "_preview").validate_node_name()
 	var parent := spawn_root if spawn_root != null else self
-	_ctx.spawned[b.id] = inst
-	_ctx.spawn_parents[b.id] = parent
+	_ctx.spawned[id] = inst
+	_ctx.spawn_parents[id] = parent
 	parent.add_child(inst)
 	if inst is Node3D:
 		inst.global_transform = _ctx.origin * b.preview_transform
@@ -627,13 +640,9 @@ func _free_spawned(finishing := false) -> void:
 func _restore_tracks() -> void:
 	for i in range(_evaluator.entries.size() - 1, -1, -1):
 		var e: Dictionary = _evaluator.entries[i]
-		var track: CineTrack = e.track
-		if track.completion != CineTrack.Completion.RESTORE or not _ctx.pre.has(track.id):
-			continue
-		var target: Object = _ctx.track_target(e.track, e.binding)
-		if target == null or (target is Node and not is_instance_valid(target)):
-			continue
-		track.restore(target, _ctx.pre[track.id], _ctx)
+		_evaluator.enter_scope(e, _ctx)
+		_restore_entry(e, true)
+		_evaluator.leave_scope(_ctx)
 
 
 func _release_adapters() -> void:

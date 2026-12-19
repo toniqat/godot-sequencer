@@ -4,11 +4,47 @@ extends RefCounted
 ## Evaluates a sequence at a time: every track in evaluation order (DESIGN_RUNTIME 4.2), given its
 ## active sections. Pure: the result depends on t (and the context captured at play start), not
 ## on what was evaluated before, except for the documented exceptions (events, damping).
+##
+## Subsequences (DESIGN_RUNTIME 5): the tracks of a Sub / Shot section's child sequence are
+## flattened into the entries under a Scope (the section, its child, the binding id mapping, the
+## child's own captured state). Entries sort by (order, depth, index), so a child's tracks run
+## after the parent's tracks of the same order (a Shot's cuts after the parent's cuts). While a
+## child entry evaluates, the context holds the scope's values: time and prev_time in child time,
+## origin * offset, the id map (ctx.bid) and the scope's pre dictionary.
+
+
+## One Sub / Shot section being played.
+class Scope:
+	extends RefCounted
+	var track: CineSubTrack
+	var section: CineSection
+	var index := 0
+	var seq: CineSequence
+	var parent: Scope
+	var depth := 1
+	var prefix := ""
+	## Child binding id -> the id it plays under (scoped, or the parent's id when mapped).
+	var id_map: Dictionary = {}
+	## Child binding ids mapped to a parent binding (binding_map): not resolved on their own.
+	var mapped: Dictionary = {}
+	## Captured pre-animated state of the child's tracks (track id -> state).
+	var pre: Dictionary = {}
+	## The entry of the Sub / Shot track (its enabled state gates the whole scope).
+	var owner_entry: Dictionary = {}
+	## Child Camera Cut tracks run (every scope up the chain is a Shot).
+	var cuts := false
+	## Gate markers of the child in root time (first pass).
+	var gates: Array[CineMarker] = []
+
 
 var sequence: CineSequence
-## [{track: CineTrack, binding: StringName, chain: Array[CineBinding] (the binding and its
-## parents), order: int}] sorted by order, stable.
+## [{track: CineTrack, binding: StringName (scoped), chain: Array[CineBinding] (the binding and its
+## parents), chain_ids: Array (their scoped ids), order: int, depth: int, idx: int, scope: Scope or
+## null}] sorted by order, depth, index.
 var entries: Array = []
+var scopes: Array = []
+
+var _saved: Array = []
 
 
 func _init(seq: CineSequence = null) -> void:
@@ -19,81 +55,281 @@ func _init(seq: CineSequence = null) -> void:
 func build(seq: CineSequence) -> void:
 	sequence = seq
 	entries.clear()
+	scopes.clear()
 	var idx := [0]
-	for b in seq.bindings:
-		_add_binding(b, [], idx)
-	for t in seq.master_tracks:
-		if t != null:
-			entries.append({"track": t, "binding": &"", "chain": [], "order": t.get_order(), "idx": idx[0]})
-			idx[0] += 1
+	_add_seq(seq, null, [seq], idx)
 	entries.sort_custom(func(a, b):
 		if a.order != b.order:
 			return a.order < b.order
+		if a.depth != b.depth:
+			return a.depth < b.depth
 		return a.idx < b.idx)
 
 
-func _add_binding(b: CineBinding, parents: Array, idx: Array) -> void:
+func _add_seq(seq: CineSequence, scope: Scope, stack: Array, idx: Array) -> void:
+	for b in seq.bindings:
+		_add_binding(b, [], [], idx, scope)
+	for t in seq.master_tracks:
+		if t == null:
+			continue
+		var e := {"track": t, "binding": &"", "chain": [], "chain_ids": [], "order": t.get_order(),
+				"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope}
+		entries.append(e)
+		idx[0] += 1
+		if t is CineSubTrack:
+			for i in t.sections.size():
+				_add_scope(e, t, i, scope, stack, idx)
+
+
+func _add_scope(owner: Dictionary, t: CineSubTrack, i: int, parent: Scope, stack: Array, idx: Array) -> void:
+	var s: CineSection = t.sections[i]
+	var child := CineSubTrack.sequence_of(s)
+	if child == null:
+		return
+	if stack.has(child):
+		push_error("CineSequencer: '%s' plays itself through a Sub / Shot track: skipped" % child.resource_path)
+		return
+	child.migrate()
+	child.ensure_ids()
+	var sc := Scope.new()
+	sc.track = t
+	sc.section = s
+	sc.index = i
+	sc.seq = child
+	sc.parent = parent
+	sc.depth = parent.depth + 1 if parent != null else 1
+	sc.prefix = (parent.prefix if parent != null else "") + "%s@%d/" % [t.id, i]
+	sc.owner_entry = owner
+	sc.cuts = t.promotes_cuts() and (parent == null or parent.cuts)
+	var bmap: Dictionary = s.params.get("binding_map", {})
+	for b in child.all_bindings():
+		var to: Variant = bmap.get(b.id, bmap.get(String(b.id)))
+		if to != null and str(to) != "":
+			sc.id_map[b.id] = scoped_id(parent, StringName(str(to)))
+			sc.mapped[b.id] = true
+		else:
+			sc.id_map[b.id] = StringName(sc.prefix + String(b.id))
+	scopes.append(sc)
+	stack.append(child)
+	_add_seq(child, sc, stack, idx)
+	stack.pop_back()
+	for m in child.markers:
+		if m == null or not m.is_gate():
+			continue
+		var at := to_root(sc, m.time)
+		if is_nan(at):
+			continue
+		var g := CineMarker.new()
+		g.name = m.name
+		g.kind = m.kind
+		g.time = at
+		var lf := to_root(sc, m.loop_from)
+		g.loop_from = lf if not is_nan(lf) else at
+		sc.gates.append(g)
+
+
+func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope) -> void:
 	if b == null:
 		return
+	var id := scoped_id(scope, b.id)
 	var chain := parents.duplicate()
 	chain.append(b)
+	var ids := parent_ids.duplicate()
+	ids.append(id)
 	for t in b.tracks:
 		if t != null:
-			entries.append({"track": t, "binding": b.id, "chain": chain, "order": t.get_order(), "idx": idx[0]})
+			entries.append({"track": t, "binding": id, "chain": chain, "chain_ids": ids, "order": t.get_order(),
+					"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope})
 			idx[0] += 1
 	for c in b.children:
-		_add_binding(c, chain, idx)
+		_add_binding(c, chain, ids, idx, scope)
 
 
-## True when the entry's track and every binding above it are enabled. Read at evaluation time,
-## so a toggle in the editor shows without rebuilding.
+## The id a binding of a scope plays under (the id itself at the root).
+static func scoped_id(scope: Scope, id: StringName) -> StringName:
+	if scope == null:
+		return id
+	return scope.id_map.get(id, id)
+
+
+## True when the entry's track and every binding above it are enabled (and, in a subsequence, the
+## Sub / Shot track that plays it). Read at evaluation time, so a toggle in the editor shows without
+## rebuilding.
 static func is_on(e: Dictionary) -> bool:
 	if not e.track.enabled:
 		return false
 	for b in e.chain:
 		if not b.enabled:
 			return false
+	var sc: Scope = e.get("scope")
+	if sc != null and not is_on(sc.owner_entry):
+		return false
 	return true
 
+
+# --- time mapping ---------------------------------------------------------------------------------
+
+## Root time of a child time of a scope (the first pass when looping), NAN when the section does not
+## reach it.
+static func to_root(scope: Scope, t_local: float) -> float:
+	var s := scope.section
+	if absf(s.rate) < 1e-9:
+		return NAN
+	var pt := s.start + (t_local - s.clip_in) / s.rate
+	if pt < s.start - 1e-6 or pt > s.end + 1e-6:
+		return NAN
+	return to_root(scope.parent, pt) if scope.parent != null else pt
+
+
+## Child time of a scope at root time t, following the sections' local time without extrapolation
+## or clamping (skip ranges).
+static func linear_local(scope: Scope, t: float) -> float:
+	var pt := linear_local(scope.parent, t) if scope.parent != null else t
+	return scope.section.local_time(pt)
+
+
+## {active, lt, lprev, wrapped, origin} of a scope at root time t (prev: the root's prev_time).
+func _scope_state(scope: Scope, t: float, prev: float, origin: Transform3D, cache: Dictionary) -> Dictionary:
+	if cache.has(scope):
+		return cache[scope]
+	var pt := t
+	var pp := prev
+	var po := origin
+	var off := {"active": false}
+	if scope.parent != null:
+		var ps := _scope_state(scope.parent, t, prev, origin, cache)
+		if not ps.active:
+			cache[scope] = off
+			return off
+		pt = ps.lt
+		pp = ps.lprev
+		po = ps.origin
+	var s := scope.section
+	var raw := s.active_local_time(pt)
+	if is_nan(raw):
+		cache[scope] = off
+		return off
+	var lt := CineSubTrack.child_time(s, scope.seq, raw)
+	var rawp := s.local_time(pp)
+	var lprev := rawp
+	var wrapped := false
+	var span := scope.seq.length
+	if s.params.get("loop", false) and span > 1e-6:
+		var cyc := floorf(raw / span)
+		var cycp := floorf(rawp / span)
+		if raw > rawp and cyc > cycp:
+			wrapped = true
+			lprev = fposmod(rawp, span)
+		else:
+			lprev = rawp - cyc * span
+	else:
+		lprev = minf(rawp, span)
+	var offset: Variant = s.params.get("offset")
+	var st := {"active": true, "lt": lt, "lprev": lprev, "wrapped": wrapped,
+			"origin": po * offset if offset is Transform3D else po}
+	cache[scope] = st
+	return st
+
+
+# --- evaluation -----------------------------------------------------------------------------------
 
 ## Evaluates every track at sequence time t. ctx.prev_time / ctx.mode decide which events fire.
 func evaluate(t: float, ctx: CineContext) -> void:
 	ctx.time = t
+	var root_prev := ctx.prev_time
+	var root_origin := ctx.origin
+	var root_pre := ctx.pre
+	var cache := {}
 	for e in entries:
 		var track: CineTrack = e.track
 		if not is_on(e) or track.is_missing():
 			continue
 		if ctx.in_editor and not track.eval_in_editor:
 			continue
-		var target: Object = null
-		if e.binding != &"":
-			target = ctx.track_target(track, e.binding)
-			if target == null and track.wants_target():
-				continue
-		var active := track.active_at(t)
-		if ctx.holding and not active.is_empty():
-			active = not_started_at_hold(active, t)
-		if active.is_empty() and not track.always_evaluate():
+		var sc: Scope = e.scope
+		if sc == null:
+			_run(e, t, ctx)
 			continue
-		ctx.current_binding = e.binding
-		track.evaluate(t, active, target, ctx)
+		if track is CineCameraCutTrack and not sc.cuts:
+			continue
+		var st := _scope_state(sc, t, root_prev, root_origin, cache)
+		if not st.active:
+			continue
+		ctx.origin = st.origin
+		ctx.id_map = sc.id_map
+		ctx.pre = sc.pre
+		var saved_cam := ctx.camera_out
+		var saved_cam_id := ctx.camera_binding
+		if st.wrapped and track is CineEventTrack:
+			# Both sides of the loop wrap: to the end, then from the start.
+			ctx.prev_time = st.lprev
+			ctx.time = sc.seq.length
+			_run(e, sc.seq.length, ctx)
+			ctx.prev_time = -1e-6
+		else:
+			ctx.prev_time = st.lprev
+		ctx.time = st.lt
+		_run(e, st.lt, ctx)
+		if track is CineCameraCutTrack and ctx.camera_out == null:
+			# A shot without a cut here leaves the parent's cut as it was.
+			ctx.camera_out = saved_cam
+			ctx.camera_binding = saved_cam_id
+		ctx.time = t
+		ctx.prev_time = root_prev
+		ctx.origin = root_origin
+		ctx.id_map = {}
+		ctx.pre = root_pre
 	ctx.current_binding = &""
+
+
+func _run(e: Dictionary, t: float, ctx: CineContext) -> void:
+	var track: CineTrack = e.track
+	var target: Object = null
+	if e.binding != &"":
+		target = ctx.track_target(track, e.binding)
+		if target == null and track.wants_target():
+			return
+	var active := track.active_at(t)
+	if ctx.holding and not active.is_empty():
+		active = not_started_at_hold(active, t)
+	if active.is_empty() and not track.always_evaluate():
+		return
+	ctx.current_binding = e.binding
+	track.evaluate(t, active, target, ctx)
+
+
+## Puts the context in an entry's scope for work outside evaluate (capture, restore, seeked): the
+## id map and the captured state dictionary. Pair with leave_scope.
+func enter_scope(e: Dictionary, ctx: CineContext) -> void:
+	_saved = [ctx.id_map, ctx.pre]
+	var sc: Scope = e.get("scope")
+	if sc != null:
+		ctx.id_map = sc.id_map
+		ctx.pre = sc.pre
+
+
+func leave_scope(ctx: CineContext) -> void:
+	if _saved.size() == 2:
+		ctx.id_map = _saved[0]
+		ctx.pre = _saved[1]
+	_saved = []
 
 
 ## Reads something at another time: evaluates only the tracks of one binding (and the bindings
 ## under it, no Event tracks) at t_other, calls read() and returns its result, then evaluates them
 ## again at the current time and puts back this frame's rig / noise results and rig damping state.
-## The Camera Cut track's lock_prev uses it to read a camera at its blend start.
+## The Camera Cut track's lock_prev uses it to read a camera at its blend start. t_other is in the
+## time of the calling track (a child's time inside a subsequence; the binding is the child's).
 func read_binding_at(binding_id: StringName, t_other: float, ctx: CineContext, read: Callable) -> Variant:
+	var want := ctx.bid(binding_id)
 	var ids := {}
 	var picked: Array = []
 	for e in entries:
-		for b in e.chain:
-			if b.id == binding_id:
-				picked.append(e)
-				for c in e.chain.slice(e.chain.find(b)):
-					ids[c.id] = true
-				break
+		var at: int = e.chain_ids.find(want)
+		if at >= 0:
+			picked.append(e)
+			for c in e.chain_ids.slice(at):
+				ids[c] = true
 	var saved_time := ctx.time
 	var saved_binding := ctx.current_binding
 	var saved_mode := ctx.mode
@@ -154,22 +390,73 @@ static func not_started_at_hold(active: Array, t: float) -> Array:
 ## Calls seeked() on every track (after a discontinuous jump).
 func notify_seeked(ctx: CineContext) -> void:
 	for e in entries:
+		enter_scope(e, ctx)
 		var target: Object = ctx.track_target(e.track, e.binding)
 		ctx.current_binding = e.binding
 		e.track.seeked(target, ctx)
+		leave_scope(ctx)
 	ctx.current_binding = &""
 
 
-## Every (track, binding) pair, for capture / restore.
+## Every (track, binding) pair, for capture / restore (wrap each in enter_scope / leave_scope).
 func each_track() -> Array:
 	return entries
 
 
-## Sequence clock scale at t from master Time tracks with scope "sequence".
+## Sequence clock scale at t from the root's master Time tracks with scope "sequence".
 func time_scale_at(t: float) -> float:
 	var s := 1.0
 	for e in entries:
 		var tr: CineTrack = e.track
-		if tr is CineTimeTrack and is_on(e) and tr.scope == "sequence":
+		if e.scope == null and tr is CineTimeTrack and is_on(e) and tr.scope == "sequence":
 			s *= tr.scale_at(t)
 	return s
+
+
+## Gate markers in root time: the root's own, then the children's (first pass).
+func gate_markers() -> Array:
+	var out: Array = []
+	if sequence != null:
+		for m in sequence.markers:
+			if m != null and m.is_gate():
+				out.append(m)
+	for sc in scopes:
+		out.append_array(sc.gates)
+	return out
+
+
+## Sections that hold time at their end until their gate opens: [[section, end in root time]].
+func hold_sections() -> Array:
+	var out: Array = []
+	for e in entries:
+		for s in e.track.sections:
+			if s == null or not s.hold_until_done or s.hold_gate == &"":
+				continue
+			var end_t: float = s.end if e.scope == null else to_root(e.scope, s.end)
+			if not is_nan(end_t):
+				out.append([s, end_t])
+	return out
+
+
+## Event items with on_skip between root times from and to: [[root time, item, target], ...] by
+## time.
+func skip_events(from: float, to: float, ctx: CineContext) -> Array:
+	var pending: Array = []
+	for e in entries:
+		if not e.track is CineEventTrack or not is_on(e):
+			continue
+		var target: Object = ctx.track_target(e.track, e.binding)
+		var sc: Scope = e.scope
+		if sc == null:
+			for p in e.track.skip_items(from, to):
+				pending.append([p[0], p[1], target])
+			continue
+		var a := clampf(linear_local(sc, from), 0.0, sc.seq.length)
+		var b := clampf(linear_local(sc, to), 0.0, sc.seq.length)
+		if b <= a:
+			continue
+		for p in e.track.skip_items(a, b):
+			var rt := to_root(sc, float(p[0]))
+			pending.append([rt if not is_nan(rt) else to, p[1], target])
+	pending.sort_custom(func(x, y): return x[0] < y[0])
+	return pending
