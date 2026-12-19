@@ -1,7 +1,7 @@
 # cine_tools
 
-Development only add-on for `cine_sequencer`: Take Recorder and golden tests (live link and
-editor buttons come later, see `docs/ROADMAP.md`). It depends on `cine_sequencer` only and is
+Development only add-on for `cine_sequencer`: Take Recorder and golden tests (the live link is in
+`cine_sequencer` itself: `runtime/cine_live.gd`, `editor/live_editor.gd`). It depends on `cine_sequencer` only and is
 excluded from export as a whole (`addons/cine_tools/*` in the export filter). Scripts here have no
 `class_name`: `preload` them.
 

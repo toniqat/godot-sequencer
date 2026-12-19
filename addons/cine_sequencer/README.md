@@ -5,9 +5,47 @@ Unity Timeline. A sequence is a resource (`.tres`) with bindings, tracks, sectio
 `CinePlayer` node evaluates it as a pure function of time, so seeking anywhere gives the same result
 as playing up to that point.
 
-Status: runtime core (stage 1) done, checked end to end by the demo project (`demo/`, stage 3).
-Timeline editor (stage 4) done: outliner, timeline, keying, undo, save. Camera tools (stage 5):
-noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Korean).
+Status: stages 1 to 8 of `docs/ROADMAP.md` are done: runtime core, demo project, timeline editor,
+camera tools (noise, shake, impulse, haptics, rigs), curve editor, subsequences / shots / takes, and
+the polish stage (time editing, folders, Motion Trail, checks, movie render, live link, rebindable
+shortcuts, Audio and AnimationPlayer tracks, copies). Some editor features are checked only
+headless so far: see "Editor checks" at the end. Plan and design notes: `docs/` (Korean; a Korean
+summary of this manual is `docs/MANUAL.md`).
+
+## Quick start: a new cutscene
+
+1. Enable the plugin (Project Settings > Plugins > Cine Sequencer). Open the scene the cutscene plays
+   in.
+2. Open the "Sequencer" bottom panel and click "New Sequence..." (with no sequence open the timeline
+   offers it): pick a file such as `res://cutscenes/intro.tres`. The sequence is previewed on the
+   edited scene from now on.
+3. Add what moves: select nodes in the Scene dock, then "+" > the selection (possessed bindings,
+   found again by their path at play time); or "+" > a scene file (a spawnable, made at play start
+   and freed at the end); or an empty binding (filled from code with `player.bind(id, node)`).
+4. Animate: select a binding's node, move it in the 3D view and press S (key the transform) at
+   different playhead times, or turn Auto key on and just move it. "+" on the binding row adds
+   other tracks (any inspector property, Visibility, Attach, Event, Audio, Animation Player,
+   project tracks). Right click keys to change their interpolation (1 to 6) or open the curve view.
+5. Cameras: "+" > "Camera (at the editor view)" adds a `CineCamera` and a cut at the playhead. Pilot
+   (Shift+P) flies the selected camera with the editor view; Lock (Shift+C) looks through the cut
+   result. Blend cuts from the cut's right click menu; add Noise / Shake / rigs from "+".
+6. Game hooks: markers (M) as gates where the sequence waits for game code (`open_gate`), events
+   (Event track keys) that call game code by name.
+7. Check (the toolbar's Check button, or the CLI below) and save (Ctrl+S).
+8. Play it in the game:
+
+```gdscript
+var player := CinePlayer.new()
+player.sequence = load("res://cutscenes/intro.tres")
+add_child(player)
+player.event.connect(func(name, args): ...)     # the sequence's events
+await player.play()
+player.queue_free()
+```
+
+   While the game runs from the editor, the toolbar's Live button links the panel to it: edits
+   reload in the game and the playhead seeks it (set `CineLive.on_start` in the game so "Live:
+   Start in the Game" can start a cutscene by its path).
 
 ## Folders
 
@@ -353,6 +391,44 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
 | Ctrl+T, Ctrl+Shift+T, Ctrl+F | Focus the time field (outliner top bar), switch frames / seconds, focus the row filter |
 | Shift+C, Shift+P | Viewport lock, Pilot |
 
+## Stage 8 tools
+
+- **Time editing** (section and ruler menus, shortcuts above): split the sections under the
+  playhead, trim their start / end to it, align sections to the playhead, scale the selected keys'
+  times around the playhead ("Scale Key Times..."), insert time at a ruler point or delete the
+  selection range's time (everything later moves). The toolbar's Ripple toggle makes trims and
+  section deletes move the later sections of the same track.
+- **Folders and colour labels**: a top level binding's row menu > Folder groups bindings; Colour
+  Label tints binding, track and folder rows.
+- **Copies**: track row menu > Duplicate track / Copy track, binding row menu > Duplicate binding
+  (with its children and tracks, new ids) / Copy its tracks / Paste tracks, master row > Paste
+  tracks. View menu > "Save a Copy of the Sequence..." saves another file and opens it.
+- **Subsequences, shots and takes**: a Sub / Shot section plays another sequence; double click it to
+  edit that sequence in place (the back button returns), its menu sets the sequence and makes /
+  switches / deletes takes.
+- **Motion Trail** (View menu): the selected binding's path in the 3D view, with its keys as dots
+  you can drag.
+- **Check**: the toolbar's Check button counts errors / warnings (missing nodes, unknown eases,
+  cuts without a camera, sound clips without a sound, subsequence cycles...) and lists them; picking one selects it. It runs by itself a
+  moment after edits, saving with errors warns. Headless, for CI (exit code 1 on errors):
+
+```
+<godot> --headless --path . -s res://addons/cine_sequencer/editor/validate_cli.gd -- res://cutscenes
+```
+
+- **Render Movie** (View menu): runs the game with Godot's Movie Maker from the project setting
+  `cine_sequencer/render_args_template` (`{seq}`, `{name}`, `{scene}`, `{start}`, `{end}`, `{fps}` are
+  filled in; the game must start that cutscene and quit at its end) and writes `user://movies/<name>.avi`
+  unless the dialog names another file.
+- **Live link**: see the Quick start.
+- **Shortcuts** can be rebound in Editor Settings > Shortcuts > `cine_sequencer`.
+- **Audio track** (master, or on a binding): a section plays a sound (`stream`, `bus`, channel
+  `volume_db`, ease in / out fade, `clip_in` = where in the sound it starts). On a binding it plays
+  through the node when it is an AudioStreamPlayer (2D / 3D), else through a player added under it.
+  Sounds play only during playback (a seek or a scrub is silent).
+- **Animation Player track** (on a binding to an AnimationPlayer or its parent): a section plays an
+  animation by name, evaluated by time, so scrubbing and seeking show the right pose.
+
 ## Camera shake and haptics
 
 - **Noise** (track on a camera binding, "+ > Camera > Noise"): handheld movement of that camera,
@@ -403,6 +479,20 @@ Interpolation names: `""` / `"linear"`, `"constant"`, `"cubic"`, or any register
 chains.
 
 ### Porting a code cutscene exactly
+
+The procedure (`addons/cine_tools/README.md` has the commands):
+
+1. **Record the code version.** Add the Take Recorder to the scene (only when the tools folder
+   exists), list what to sample (actors' transforms, the camera, faded properties) and mark the
+   events, then run once with `--fixed-fps 30 -- --cine-record=<name>`. You get
+   `<name>.golden.json` and a Reference sequence (`_ref/<name>.ref.tres`).
+2. **Write the builder.** Port the `await` chain to `CineBuilder` calls with the same eases
+   (register the project's own ease functions under the same names), using `then_timer()` for
+   timers (below). Or start from the Reference sequence in the editor ("Bake to Keys").
+3. **Record the sequence version** the same way (`recorder.record_player(player, name, sources)`).
+4. **Compare** with the golden diff (`golden/diff.gd`, `--align markers` when parts depend on
+   the game): fix the port until the report shows no channel over its tolerance.
+5. Keep the comparison as a test, so later edits that change the motion are caught.
 
 Record the code version first (`addons/cine_tools`), then port and compare with the golden diff.
 At a fixed frame rate Godot's timers do not wait exactly their nominal time:

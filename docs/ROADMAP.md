@@ -10,9 +10,9 @@
 - "시험 프로젝트"는 이 저장소 루트의 Godot 프로젝트(`project.godot`), "데모"는 그 안의 `demo/` 폴더다. 데모는
   플러그인을 쓰는 게임 프로젝트의 역할을 한다: 플러그인은 `demo/`를 참조하지 않고, `demo/`가 확장 API 로 등록한다.
 
-## 0, 4 ~ 7단계 남은 항목: 사용자 GUI 확인
+## 0, 4 ~ 8단계 남은 항목: 사용자 GUI 확인
 
-0 ~ 7단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
+0 ~ 8단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
 아래는 사람이 에디터 화면에서 마우스로 봐야 하는 항목이다. 코드는 준비되어 있고 headless 에디터에서 확인할 수 있는
 것은 확인했다. 절차는 `addons/cine_sequencer/README.md`의 "Editor checks" (Stage 0, Stage 4).
 
@@ -111,23 +111,26 @@ U5 (UX review, editing additions; implemented 2026-12-19, see the progress log):
 - [ ] "+" > Subsequence / Shot, then Set Sequence... (a cycle is refused with a toast)
 - [ ] View > Cut Thumbnails off / on
 
+8단계 (polish; implemented 2026-12-20, see the progress log):
+
+- [ ] Split / trim at the playhead (Ctrl+/ , Ctrl+`,` / `.`), Ripple toggle, Insert Time / Delete the Selection
+      Range's Time from the ruler menu, Scale Key Times..., Align: on a real screen, one Ctrl+Z each (EDITOR 5.1)
+- [ ] Folders and colour labels: the folder row, collapse, the strip and lane tint in light and dark themes
+      (EDITOR 4)
+- [ ] Motion Trail: the path and key dots over the 3D view, dragging a dot moves the key, one Ctrl+Z (EDITOR 9.3)
+- [ ] Check button count, its list, picking an entry selects it; the warning on save with errors (EDITOR 12)
+- [ ] Render Movie on a real (non headless) run: the AVI plays the cutscene from start to end (EDITOR 12)
+- [ ] Live link with the demo running from the editor: edits reload, scrubbing seeks, play / pause follow, the
+      tooltip state, "Live: Start in the Game" (TOOLS 5)
+- [ ] Editor Settings > Shortcuts > `cine_sequencer`: rebind one action, the panel follows (EDITOR 13)
+- [ ] Audio track: a clip sounds while playing, silent on scrub, fades; Animation Player track scrubs the pose
+      (RUNTIME 3.5)
+- [ ] Duplicate / copy / paste tracks and bindings, Save a Copy of the Sequence (EDITOR 4)
+- [ ] Godot 4.5: `EditorSettings.add_shortcut` and the stage 8 tests (D10)
+- [ ] Manual: make a new cutscene from scratch following only `addons/cine_sequencer/README.md` "Quick start"
+      and put it in the game (the stage 8 completion criterion)
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
-
-## 8단계: 다듬기
-
-- [ ] 편집 편의: 구간 분할 / 트림 / 리플, 시간 삽입 / 삭제, 키 시간 스케일, 정렬 (EDITOR 5.1)
-- [ ] 트랙 폴더, 색 라벨, 검색 필터 (EDITOR 4). Pin / Lock / Enable toggles done
-- [ ] Motion Trail: 궤적 표시, 키 점 드래그 (EDITOR 9.3)
-- [ ] 검증 패널 + headless CLI (EDITOR 12)
-- [ ] 영상 렌더 (EDITOR 12)
-- [ ] 라이브 링크 (TOOLS 5)
-- [ ] 단축키와 `EditorSettings` 등록 (EDITOR 13)
-- [ ] Audio 트랙, AnimationPlayer 트랙 (RUNTIME 3.5)
-- [ ] 트랙 / 바인딩 복사, 시퀀스 복제
-- [ ] 사용 설명서: `addons/cine_sequencer/README.md`(영어), 한국어 요약 `docs/MANUAL.md`, 코드 컷씬을 시퀀스로 옮기는
-      절차 안내(녹화 -> 빌더 -> 골든 비교)
-
-완료 기준: 설명서만 보고 새 컷씬 하나를 처음부터 만들어 게임에 넣을 수 있음.
 
 ## 후보 기능 (로드맵 밖)
 

@@ -15,6 +15,7 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | `DESIGN_CAMERA.md` | 컷, 블렌드, 리그(레일 / 오빗 / 프레이밍 / 룩앳), 노이즈, 쉐이크, 임펄스 | 카메라 작업 전 |
 | `DESIGN_EDITOR.md` | 패널, 타임라인, 커브, 뷰포트 락 / Pilot, 미리보기 상태 복구, 편의 기능 | 에디터 UI 작업 전 |
 | `TOOLS.md` | 별도 애드온 `cine_tools`: Take Recorder, 골든 테스트, 라이브 링크 | 도구 작업 전 |
+| `MANUAL.md` | 사용 설명서 한국어 요약 (원문: `addons/cine_sequencer/README.md`) | 플러그인을 쓸 때 |
 
 같은 내용을 두 문서에 쓰지 않습니다. `ROADMAP.md`는 "무엇을"만 쓰고 "어떻게"는 설계 문서의 절을 가리킵니다
 (예: `(RUNTIME 4.2)`).
@@ -351,3 +352,29 @@ godot-sequencer/
     시간 / id 변환, 편집 반영, 데모 샷) 확인 후 삭제.
   - Not checked: Godot 4.5, 실제 화면: ROADMAP "7단계" GUI 항목. 자식 시퀀스의 Time 트랙(재생 속도)은 적용하지
     않는다 (루트의 것만).
+- 2026-12-20, 8단계 (다듬기). 묶음마다 커밋.
+  - 편집 편의 (EDITOR 5.1): 구간 분할 / 트림 (리플), 리플 삭제, 시간 삽입 / 삭제, 키 시간 스케일, 정렬. 분할은 채널을
+    자체 키 배열로 복사한다 (`Resource.duplicate()` 는 packed 배열을 공유해 사본 편집이 원본을 바꿨다).
+  - 아웃라이너 폴더 / 색 라벨 (`sequence.folders`, `sequence.labels`), Motion Trail (`editor/motion_trail.gd`,
+    `read_binding_at` 으로 궤적, 키 점 드래그).
+  - 검사 (`editor/validator.gd`, 툴바 Check, 편집 뒤 자동, `validate_cli.gd` 는 에러면 종료 코드 1). 프로젝트 전체
+    시퀀스 7개: 에러 0, 경고 0.
+  - 영상 렌더 (`editor/render_movie.gd`, 프로젝트 설정 템플릿으로 Movie Maker 실행). headless 실행은 프레임을 못 잡아
+    (빈 파일) 실제 렌더는 GUI 확인으로 남김.
+  - 라이브 링크 (`runtime/cine_live.gd`, `editor/live_editor.gd`): 디버거 메시지로 reload / seek / play / pause /
+    start, 게임은 상태를 초당 10번 보냄. 데모는 `CineLive.on_start` 를 정한다.
+  - 단축키 50개를 `cine_sequencer/<action>` 에디터 단축키로 등록 (`add_shortcut` 은 `has_method` 로 확인), 다시
+    지정한 키는 그 키로만 동작.
+  - Audio / Animation Player 트랙 (RUNTIME 3.5), 트랙 훅 `paused` / `ended`, `CineContext.track_state`. 해제된 노드를
+    대상으로 찾던 문제(세션 끝의 정리 중)를 `CineContext.target` / `adapter` 에서 막음.
+  - 복사: 트랙 / 바인딩 복제, 트랙 복사 / 붙여넣기, 시퀀스 사본 저장 (다른 파일, 자식 파일은 공유).
+  - 설명서: `addons/cine_sequencer/README.md` 에 Quick start, Stage 8 tools, 코드 컷씬 옮기는 절차. 한국어 요약
+    `docs/MANUAL.md`.
+  - Checked: unit tests 208 / 3004 checks on 4.7 (새 파일 `test_time_edit.gd`, `test_validate.gd`,
+    `test_render_movie.gd`, `test_live.gd`, `test_audio_anim.gd`, `test_copy.gd`); 골든 PASS; 데모 월드 끝까지 재생
+    (DONE frames=818); headless 에디터 시작에 스크립트 오류 없음; 프로브(분할 단축키, 리플, 폴더, Motion Trail 드래그,
+    Check 목록, 단축키 등록 / 다시 지정, 복제 메뉴, 사본 저장) 확인 후 삭제.
+  - 시험 러너의 약점 (발견, 고치지 않음): 실행 중 GDScript 오류가 난 시험도 `ok` 로 (검사 수만 적게) 보고되고, 파싱
+    오류가 난 시험 파일은 건너뛰고도 "0 failed" 라고 한다.
+  - Not checked: Godot 4.5, 실제 화면 / 소리 / 실행 중 게임과의 연결: ROADMAP "8단계" GUI 항목. 완료 기준(설명서만
+    보고 새 컷씬 만들기)은 사람이 해 봐야 한다.

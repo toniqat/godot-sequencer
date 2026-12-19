@@ -1,0 +1,78 @@
+# 사용 설명서 (한국어 요약)
+
+자세한 설명서는 영어로 된 `addons/cine_sequencer/README.md` 입니다. 이 문서는 그 요약이고, 화면의 메뉴 이름과
+코드 이름은 원문 그대로 둡니다.
+
+## 1. 개념
+
+- 시퀀스 = 리소스 파일(`.tres`): 바인딩(움직일 대상), 트랙, 구간, 키.
+- `CinePlayer` 노드가 시퀀스를 **시간의 순수 함수**로 평가한다: 어느 시간으로 seek 해도 거기까지 재생한 것과 같다.
+- 바인딩 종류: possess(씬에 있는 노드를 경로로 찾음), spawn(재생 시작 때 만들고 끝에 해제), 빈 바인딩(코드에서
+  `player.bind(id, node)`).
+- 게이트 마커: 게임 코드가 `open_gate(name)` 할 때까지 시간을 멈춘다. 이벤트: 시간이 지날 때 게임 코드를 이름으로 부른다.
+- 트랙 completion RESTORE 는 재생이 끝나면 원래 값으로 되돌린다.
+
+## 2. 새 컷씬 만들기 (처음부터 게임에 넣기까지)
+
+1. 플러그인 켜기 (Project Settings > Plugins > Cine Sequencer), 컷씬이 재생될 씬 열기.
+2. 하단 "Sequencer" 패널 > `New Sequence...` 로 파일 만들기 (예: `res://cutscenes/intro.tres`).
+3. 대상 추가: Scene 독에서 노드 선택 후 "+" > 선택 노드, 또는 "+" > 씬 파일(spawn), 또는 빈 바인딩.
+4. 움직임: 노드를 3D 뷰에서 옮기고 S (트랜스폼 키). Auto key 를 켜면 옮기기만 해도 키가 생긴다. 바인딩 행의 "+" 로
+   다른 트랙 (인스펙터 속성, Visibility, Attach, Event, Audio, Animation Player, 프로젝트 트랙).
+5. 카메라: "+" > `Camera (at the editor view)` (컷 포함). Pilot (Shift+P) 로 비행, Lock (Shift+C) 으로 컷 결과 보기.
+   컷 우클릭 > Blending, "+" 로 Noise / Shake / 리그.
+6. 게임 연결: 마커(M) 를 게이트로, Event 트랙 키로 게임 코드 호출.
+7. 툴바 Check 로 검사, Ctrl+S 로 저장.
+8. 게임에서 재생:
+
+```gdscript
+var player := CinePlayer.new()
+player.sequence = load("res://cutscenes/intro.tres")
+add_child(player)
+player.event.connect(func(name, args): ...)
+await player.play()
+player.queue_free()
+```
+
+에디터에서 게임을 실행한 동안 툴바 Live 를 켜면 편집이 게임에 바로 반영되고 플레이헤드가 게임을 seek 한다. 게임에서
+`CineLive.on_start` 를 정하면 View > `Live: Start in the Game` 으로 컷씬을 경로로 시작할 수 있다.
+
+## 3. 편집 기능 요약 (8단계까지)
+
+| 기능 | 위치 |
+|---|---|
+| 구간 분할 / 트림 / 정렬, 시간 삽입 / 삭제, 키 시간 스케일, 리플 | 구간 / 룰러 메뉴, Ctrl+/ , Ctrl+`,` / `.`, 툴바 Ripple |
+| 폴더, 색 라벨 | 바인딩 / 트랙 / 폴더 행 메뉴 |
+| 트랙 / 바인딩 복제, 트랙 복사 / 붙여넣기, 시퀀스 사본 저장 | 행 메뉴, View > `Save a Copy of the Sequence...` |
+| 서브시퀀스 / 샷 / 테이크 | Sub / Shot 구간 더블클릭, 구간 메뉴 |
+| Motion Trail (궤적, 키 점 드래그) | View 메뉴 |
+| 검사 (에러 / 경고 목록) | 툴바 Check, CLI `validate_cli.gd` (에러면 종료 코드 1) |
+| 영상 렌더 (Movie Maker) | View > `Render Movie...`, 프로젝트 설정 `cine_sequencer/render_args_template` |
+| 라이브 링크 | 툴바 Live |
+| 단축키 다시 지정 | Editor Settings > Shortcuts > `cine_sequencer` |
+| 커브 편집, 고스트, 녹화 굽기 | 툴바 Curves, View > Ghost, Reference 트랙 행 메뉴 `Bake to Keys` |
+
+Audio 트랙: 구간 = 소리 (`stream`, `bus`, `volume_db`, ease 페이드). 재생 중에만 소리가 나고 seek / 스크럽은 조용하다.
+Animation Player 트랙: 구간 = 애니메이션 이름, 시간으로 평가하므로 스크럽해도 맞는 포즈가 보인다.
+
+## 4. 코드 컷씬을 시퀀스로 옮기는 절차
+
+1. **코드 버전 녹화**: Take Recorder(`addons/cine_tools`)를 씬에 붙이고 샘플할 대상(배우 트랜스폼, 카메라, 페이드
+   속성)과 이벤트를 지정, `--fixed-fps 30 -- --cine-record=<이름>` 으로 한 번 실행. `<이름>.golden.json` 과
+   Reference 시퀀스가 나온다.
+2. **빌더 작성**: `await` 체인을 `CineBuilder` 호출로 옮긴다. 이징은 같은 이름으로 (프로젝트 이징 함수는 같은 이름으로
+   등록), 타이머는 `then_timer()` (고정 프레임에서 타이머는 프레임 단위로 늦는다). 또는 Reference 시퀀스에서
+   `Bake to Keys` 로 시작.
+3. **시퀀스 버전 녹화**: `recorder.record_player(player, 이름, sources)`.
+4. **비교**: `golden/diff.gd` (게임에 따라 길이가 다른 부분은 `--align markers`). 허용 오차를 넘는 채널이 없을 때까지 고친다.
+5. 비교를 시험으로 남겨 이후 편집이 움직임을 바꾸면 잡히게 한다.
+
+예: `demo/cutscenes/sequences.gd` 는 `demo/cutscenes/pickup_code.gd` 를 이 방법으로 옮겨 0.0001도 이내로 맞는다.
+
+## 5. 배포
+
+export 필터로 에디터 부분만 뺀다 (런타임은 게임에 포함):
+
+```
+exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
+```
