@@ -19,6 +19,7 @@ extends HBoxContainer
 ## Editor only, no class_name.
 
 const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.gd")
+const Overlay := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd")
 
 const ICON_TYPE := &"EditorIcons"
 const META_ICON := &"cine_icon"
@@ -49,6 +50,7 @@ var fps_menu: MenuButton
 var autokey_btn: Button
 var gates_btn: Button
 var sim_btn: Button
+var view_menu: MenuButton
 var markers_menu: MenuButton
 var pilot_btn: Button
 ## The Lock toggle users see, and the stage 0 lock candidates (only with DEBUG_SETTING).
@@ -113,6 +115,13 @@ func build() -> void:
 	lock_opt.item_selected.connect(func(i): panel.set_lock(i))
 	add_child(lock_opt)
 	sim_btn = make_toggle(self, "Timer", "Simulate", "Simulation preview: camera rig damping (Look-at, Framing) shows while playing. Off: every frame shows the settled framing", func(on): panel.set_simulate(on))
+	view_menu = MenuButton.new()
+	_tag(view_menu, "GuiVisibilityVisible", "View")
+	view_menu.tooltip_text = "Camera view: guides over the locked view (frame, thirds, centre, safe frames), noise and shakes, the preview window, the 3D view to lock"
+	view_menu.get_popup().hide_on_checkable_item_selection = false
+	view_menu.about_to_popup.connect(_fill_view_menu)
+	view_menu.get_popup().id_pressed.connect(_on_view_id)
+	add_child(view_menu)
 	_sep()
 	gates_btn = make_toggle(self, "Breakpoint", "Stop at gates", "Stop at gates: playback waits at gates (off: gates open at once)", func(on): panel.set_stop_at_gates(on))
 	markers_menu = MenuButton.new()
@@ -247,6 +256,51 @@ func show_lock(mode: int) -> void:
 
 static func _scale() -> float:
 	return EditorInterface.get_editor_scale() if Engine.is_editor_hint() else 1.0
+
+
+# --- view menu -----------------------------------------------------------------------------------------
+
+const _VIEW_CHECKS := [[10, "thirds", "Thirds"], [11, "cross", "Centre Cross"], [12, "safe", "Safe Frames (90 % / 80 %)"]]
+
+
+func _fill_view_menu() -> void:
+	var pm := view_menu.get_popup()
+	pm.clear()
+	var o: Dictionary = panel.view_opts
+	pm.add_separator("Frame")
+	for i in Overlay.ASPECTS.size():
+		pm.add_radio_check_item(Overlay.ASPECTS[i][0], i)
+		pm.set_item_checked(pm.get_item_index(i), int(o.get("aspect", 0)) == i)
+	pm.add_separator("Guides")
+	for c in _VIEW_CHECKS:
+		pm.add_check_item(c[2], c[0])
+		pm.set_item_checked(pm.get_item_index(c[0]), bool(o.get(c[1], false)))
+	pm.add_separator()
+	pm.add_check_item("Show Noise and Shakes", 20)
+	pm.set_item_checked(pm.get_item_index(20), bool(o.get("shake", true)))
+	pm.add_check_item("Preview Window", 21)
+	pm.set_item_checked(pm.get_item_index(21), bool(o.get("window", false)))
+	pm.add_separator("Viewport")
+	for i in 4:
+		pm.add_radio_check_item("3D View %d" % (i + 1), 30 + i)
+		pm.set_item_checked(pm.get_item_index(30 + i), int(o.get("viewport", 0)) == i)
+
+
+func _on_view_id(id: int) -> void:
+	var o: Dictionary = panel.view_opts
+	if id < Overlay.ASPECTS.size():
+		panel.set_view_opt("aspect", id)
+	elif id >= 30:
+		panel.set_view_opt("viewport", id - 30)
+	elif id == 20:
+		panel.set_view_opt("shake", not bool(o.get("shake", true)))
+	elif id == 21:
+		panel.set_view_opt("window", not bool(o.get("window", false)))
+	else:
+		for c in _VIEW_CHECKS:
+			if c[0] == id:
+				panel.set_view_opt(c[1], not bool(o.get(c[1], false)))
+	_fill_view_menu()
 
 
 # --- snap and fps menus ------------------------------------------------------------------------------

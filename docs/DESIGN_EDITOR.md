@@ -28,6 +28,8 @@ editor/
                                값 저장은 CinePlayer 의 capture 가 하므로 preview_state.gd 는 두지 않는다
   viewport_lock.gd             에디터 3D 뷰를 컷 카메라에 고정, Pilot
   viewport_overlay.gd          가이드 (세이프 프레임, 3분할, 레터박스), Motion Trail
+  preview_window.gd            SubViewport 미리보기 창 (락의 대체안)
+  camera_gizmo.gd              CineCamera 프러스텀 기즈모
   thumbnails.gd                카메라 컷 구간 썸네일
   validate_panel.gd            검증 패널
   render_movie.gd              영상 렌더 실행
@@ -73,7 +75,7 @@ editor/
 Layout as UE5 Sequencer (UX review stage U2):
 
 ```
-[Save][Settings] | [AutoKey] | [Snap][v][30 fps v] | [Pilot][Lock] | [Stop at gates][Markers v]   status   scene > sequence *
+[Save][Settings] | [AutoKey] | [Snap][v][30 fps v] | [Pilot][Lock][Simulate][View v] | [Stop at gates][Markers v]   status   scene > sequence *
 [+] [Filter rows.......] [  45 ] |  ruler (playhead badge, playback range handles)
  outliner rows                   |  lanes
 [|<][<k][<][ > ][>][k>][>|][loop] |  [0][0] [=====range slider=====] [246][246] / [246]
@@ -101,8 +103,10 @@ Layout as UE5 Sequencer (UX review stage U2):
   not stretched; text controls (fps menu, breadcrumb, status) get lower style box margins so the
   bar is no higher than the icon buttons (`toolbar.gd` `_fit_height`). Theme icons (`EditorIcons`),
   the name and key in the tooltip, text where the theme has no icon; re-read on theme change.
-- Planned toolbar entries (later stages): simulation preview toggle (CAMERA 4.3), guides menu,
-  validation panel button, movie render button.
+- Simulate (stage 5): rig damping plays in the preview (CAMERA 4.5). View menu (stage 5): the
+  guides of 9.3, "Show Noise and Shakes", "Preview Window", the 3D view the lock and Pilot use;
+  kept in the editor's project metadata (`cine_sequencer` / `view`).
+- Planned toolbar entries (later stages): validation panel button, movie render button.
 
 Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button uses). The stage 0 tools (the
 "Stage 0" spike menu and the Lock A to D candidate list in place of the toggle) show only with the project setting
@@ -418,6 +422,28 @@ Godot 는 이 기능을 공개 API 로 제공하지 않는다. 아래 후보를 
   입력을 `_forward_3d_gui_input`으로 받아 카메라에 직접 적용해야 한다.
 - 최종 출력에는 블렌드와 노이즈 / 쉐이크가 포함된다. "노이즈 끄고 보기" 토글.
 
+### 9.2.1 Implementation notes (stage 5)
+
+As built. Where this differs from 9.1 / 9.2 above, this section wins.
+
+- **Lock = B** (write the editor camera every frame), adopted on the user's decision (2026-12-20)
+  before the stage 0 GUI check; the candidates A, C, D stay in `viewport_lock.gd` behind
+  `cine_sequencer/debug_tools` until that check. If the check finds B unusable, switch the
+  toggle's mode in `panel.gd` (`_last_lock`) and in `toolbar.gd`.
+- **Fallback, automatic**: while locked, when the locked 3D view is not on screen (another main
+  screen such as 2D or Script, or no 3D view) the preview window (`preview_window.gd`: a
+  `SubViewport` sharing the edited scene's world, looking through the lock camera, guides on top)
+  opens, and closes when the 3D view is back. View > Preview Window keeps it open while locked.
+- **Lock + Pilot**: with the lock on, Pilot flies the camera the view looks through (the locked
+  camera binding, else the camera cut to now), not the selection, and the lock stops writing the
+  view while piloting. A camera driven by a rig warns that Pilot moves its keys only.
+- **Picking**: while locked and not piloting, a left click in the 3D view is consumed (no pick,
+  no gizmo drag). Gizmos are not hidden: Godot has no API for it.
+- **Noise off**: View > Show Noise and Shakes (`CinePlayer.editor_shake`, `ctx.show_shake`).
+- **Pilot auto key**: the pilot target joins the gizmo auto key check (`_check_gizmo_edits`):
+  with Auto Key on, a move keys its Transform track (one undo step per drag, merged).
+- **Viewport choice**: View > 3D View 1 to 4 (`ViewportLock.viewport_index`).
+
 ### 9.3 가이드와 Motion Trail (D6)
 
 `viewport_overlay.gd`: `EditorPlugin._forward_3d_draw_over_viewport`로 그린다.
@@ -430,6 +456,11 @@ Godot 는 이 기능을 공개 API 로 제공하지 않는다. 아래 후보를 
   - 키 점을 뷰포트에서 드래그하면 그 키의 위치 값이 바뀐다 (Transform 키가 있는 트랙만. 리그 결과는 읽기 전용).
   - 비용: 변경이 있을 때만 다시 계산하고 캐시. 프로젝트 트랙이 무거우면 "Transform 만" 모드.
 - 카메라 프러스텀 표시: 락이 아닐 때 선택한 `CineCamera`의 프러스텀과 초점 거리 평면.
+- Implemented (stage 5): the guides (`viewport_overlay.gd`, drawn on the locked view's overlay
+  only, `set_force_draw_over_forwarding_enabled`) with frame ratios Project, 2.39:1, 1.85:1, 16:9,
+  4:3, 1:1, 9:16 or none, the area outside masked; thirds; centre cross; safe frames 90 % / 80 %.
+  The letterbox track link is left to projects. The frustum is a gizmo on every `CineCamera`
+  (`camera_gizmo.gd`), shown when locked too.
 
 ## 10. 커브 에디터
 

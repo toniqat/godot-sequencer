@@ -39,6 +39,9 @@ func _enter_tree() -> void:
 	CineRegistry.load_project_registration()
 	_camera_gizmo = CameraGizmo.new()
 	add_node_3d_gizmo_plugin(_camera_gizmo)
+	# The lock's guides and click blocking work whatever is selected.
+	set_force_draw_over_forwarding_enabled()
+	set_input_event_forwarding_always_enabled()
 	_panel = SequencerPanel.new()
 	_panel.plugin = self
 	_panel.custom_minimum_size = Vector2(0, 260)

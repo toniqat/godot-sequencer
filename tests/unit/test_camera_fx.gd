@@ -265,3 +265,20 @@ func test_editor_add_tracks() -> void:
 	eq(shake.sections.size(), 0, "Shake starts empty")
 	ok(shake is CineShakeTrack and noise is CineNoiseTrack, "built-in classes")
 	ur.free()
+
+
+func test_editor_shake_toggle() -> void:
+	var p := _player(_build(true))
+	p.in_editor = true
+	p.seek(1.13)
+	ok(not out_cam.global_transform.is_equal_approx(CAM_XF), "editor preview shows noise and shake")
+	p.editor_shake = false
+	p.seek(1.13)
+	near_xf(out_cam.global_transform, CAM_XF, 1e-5, "hidden with editor_shake off")
+	p.in_editor = false
+	p.abort()
+	var q := _player(_build(true))
+	q.editor_shake = false
+	q.seek(1.13)
+	ok(not out_cam.global_transform.is_equal_approx(CAM_XF), "the game ignores editor_shake")
+	q.abort()

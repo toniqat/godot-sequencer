@@ -22,6 +22,8 @@ const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_key
 const Thumbnails := preload("res://addons/cine_sequencer/editor/thumbnails.gd")
 const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
 const Shortcuts := preload("res://addons/cine_sequencer/editor/shortcuts.gd")
+const Overlay := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd")
+const PreviewWindow := preload("res://addons/cine_sequencer/editor/preview_window.gd")
 
 ## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
 ## and of the value type of a Property track.
@@ -44,6 +46,7 @@ const META_SECTION := "cine_sequencer"
 const META_RECENT := "recent_sequences"
 ## Project metadata of the snap toggle and the snap menu options: {on, <SNAP_DEFAULTS keys>}.
 const META_SNAP := "snap"
+const META_VIEW := "view"
 ## Most scene children listed in the "Child node" menu.
 const MAX_CHILD_ITEMS := 200
 ## Inspector properties of a Node3D that add (channels of) the Transform track.
@@ -120,6 +123,13 @@ var _last_lock := ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA
 ## Outliner camera lock: the camera binding or the Camera Cut track the 3D view looks through, null
 ## when off (one at a time, not saved).
 var _cam_lock: Resource
+## View menu options (kept in the project metadata, META_VIEW): guides (viewport_overlay.gd keys),
+## shake (show Noise and Shake in the preview), window (the preview window always while locked),
+## viewport (the 3D view the lock and Pilot use).
+var view_opts := {"aspect": 0, "thirds": false, "cross": false, "safe": false, "shake": true,
+		"window": false, "viewport": 0}
+var _preview_win: Window
+var _overlay_lock := -1
 var _scene_player: CinePlayer
 var _mtime: Dictionary = {}          # path -> modified time at load / save
 var _eval_xf: Dictionary = {}        # Node3D -> global transform written by the last evaluation
@@ -279,6 +289,7 @@ func setup_editor() -> void:
 	plugin.add_inspector_plugin(inspector_plugin)
 	_toolbar.float_btn.visible = plugin.can_float()
 	_load_snap()
+	_load_view()
 	_filter.right_icon = _theme_icon("Search")
 	var filter_icon := _theme_icon("AnimationFilter")
 	if filter_icon != null:
@@ -394,6 +405,7 @@ func _open_preview() -> void:
 		warn("Open a scene to preview the sequence on.")
 		return
 	preview.open(sequence, root, _scene_player)
+	preview.player.editor_shake = bool(view_opts.shake)
 	_lock.lock_camera = preview.lock_camera
 	if _cam_lock != null:
 		_apply_camera_lock()
@@ -642,6 +654,9 @@ func shutdown() -> void:
 			fs.filesystem_changed.disconnect(_check_disk)
 	if _lock != null:
 		_lock.shutdown()
+	if _preview_win != null and is_instance_valid(_preview_win):
+		_preview_win.queue_free()
+	_preview_win = null
 	preview.shutdown()
 
 
@@ -850,6 +865,7 @@ func scroll_changed() -> void:
 func _process(_delta: float) -> void:
 	if _lock != null:
 		_lock.process()
+		_update_view_extras()
 	preview.process()
 	if preview.is_playing():
 		_transport.update_time(time, sequence, show_frames, true)
@@ -2786,7 +2802,17 @@ func set_pilot(on: bool) -> void:
 		return
 	var target: Node3D = null
 	var skipped := ""
+	# Lock + Pilot: fly the camera the view looks through (UE): the locked camera binding, else
+	# the camera cut to now.
+	if _lock.lock_mode != ViewportLock.LockMode.OFF and preview.is_ready() and preview.player.is_active():
+		var lctx := preview.context()
+		if _cam_lock is CineBinding:
+			target = lctx.target(_cam_lock.id) as Node3D
+		elif lctx.camera_binding != &"":
+			target = lctx.target(lctx.camera_binding) as Node3D
 	for n in EditorInterface.get_selection().get_selected_nodes():
+		if target != null:
+			break
 		if ViewportLock.is_pilot_target(n):
 			target = n
 			break
@@ -2805,6 +2831,11 @@ func set_pilot(on: bool) -> void:
 					break
 	if on and target == null and skipped != "":
 		warn("Pilot moves cameras only (%s is not a camera)" % skipped)
+	if on and target != null and sequence != null:
+		for b in sequence.all_bindings():
+			if node_of_binding(b) == target and _has_rig(b):
+				warn("Pilot: a rig drives %s; Pilot moves its own keys, the rig result does not follow" % target.name)
+				break
 	_lock.pilot_target = target
 	_lock.set_pilot(on)
 	_toolbar.pilot_btn.set_pressed_no_signal(_lock.is_piloting())
@@ -2835,12 +2866,92 @@ func toggle_lock() -> void:
 	set_lock(m)
 
 
-func forward_3d_gui_input(_camera: Camera3D, _event: InputEvent) -> int:
+## While the view is locked (and not piloting) a left click does not pick: the view shows the cut
+## camera, not the editor camera the picking would use (DESIGN_EDITOR 9.2).
+func forward_3d_gui_input(_camera: Camera3D, event: InputEvent) -> int:
+	if _lock != null and _lock.lock_mode != ViewportLock.LockMode.OFF and not _lock.is_piloting() \
+			and event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	return EditorPlugin.AFTER_GUI_INPUT_PASS
 
 
-func draw_over_viewport(_overlay: Control) -> void:
-	pass
+## Guides over the locked 3D view (View menu).
+func draw_over_viewport(overlay: Control) -> void:
+	if _lock == null or _lock.lock_mode == ViewportLock.LockMode.OFF:
+		return
+	if not _overlay_matches(overlay):
+		return
+	Overlay.draw(overlay, view_opts)
+
+
+## True when the overlay belongs to the 3D view the lock uses (each view has its own overlay; the
+## SubViewport's container's parent, the 3D view, holds both).
+func _overlay_matches(overlay: Control) -> bool:
+	var vp := _lock.editor_viewport()
+	var n: Node = vp
+	for _i in 3:
+		if n == null:
+			return false
+		if n.is_ancestor_of(overlay):
+			return true
+		n = n.get_parent()
+	return false
+
+
+func _load_view() -> void:
+	var d: Variant = EditorInterface.get_editor_settings().get_project_metadata(META_SECTION, META_VIEW, {})
+	if d is Dictionary:
+		view_opts.merge(d, true)
+	_lock.viewport_index = int(view_opts.viewport)
+
+
+func set_view_opt(key: String, value: Variant) -> void:
+	view_opts[key] = value
+	EditorInterface.get_editor_settings().set_project_metadata(META_SECTION, META_VIEW, view_opts.duplicate())
+	match key:
+		"shake":
+			if preview.is_ready():
+				preview.player.editor_shake = bool(value)
+				preview.refresh()
+		"viewport":
+			var mode := _lock.lock_mode
+			var piloting := _lock.is_piloting()
+			_lock.set_pilot(false)
+			_lock.set_lock(ViewportLock.LockMode.OFF)
+			_lock.viewport_index = int(value)
+			_lock.set_lock(mode)
+			if piloting:
+				set_pilot(true)
+	_update_view_extras(true)
+
+
+## Redraws the guides when the lock changes, and shows the preview window while locked when the
+## locked 3D view is not on screen (another main screen) or View > Preview Window is on.
+func _update_view_extras(force := false) -> void:
+	var mode := int(_lock.lock_mode)
+	if force or mode != _overlay_lock:
+		_overlay_lock = mode
+		if plugin != null:
+			plugin.update_overlays()
+	var locked := mode != ViewportLock.LockMode.OFF
+	var vp := _lock.editor_viewport() if locked else null
+	var container := vp.get_parent() as Control if vp != null else null
+	var view_shown := container != null and container.is_visible_in_tree()
+	var want := locked and preview.is_ready() and (bool(view_opts.window) or not view_shown)
+	if want and (_preview_win == null or not is_instance_valid(_preview_win)):
+		_preview_win = PreviewWindow.new()
+		EditorInterface.get_base_control().add_child(_preview_win)
+		_preview_win.attach_world()
+		_preview_win.hide()
+	if _preview_win == null or not is_instance_valid(_preview_win):
+		return
+	_preview_win.source = _lock.lock_camera
+	_preview_win.guides = view_opts
+	if want and not _preview_win.visible:
+		_preview_win.attach_world()
+		_preview_win.popup_centered()
+	elif not want and _preview_win.visible:
+		_preview_win.hide()
 
 
 ## Toolbar "float" button (Godot 4.5): the plugin moves the panel to its own window or back.

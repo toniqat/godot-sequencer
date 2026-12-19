@@ -143,7 +143,7 @@ func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineC
 	elif node is Node3D:
 		s = CineCameraState.new()
 		s.transform = node.global_transform if node.is_inside_tree() else node.transform
-	if s != null and noise and ctx.camera_noise.has(cam_id):
+	if s != null and noise and ctx.show_shake and ctx.camera_noise.has(cam_id):
 		s = (ctx.camera_noise[cam_id] as CineShakeOffset).apply(s)
 	return s
 

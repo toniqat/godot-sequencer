@@ -55,6 +55,9 @@ var stop_at_gates := false
 ## Editor preview: rig damping (Look-at, Framing) shows while playing (the toolbar's simulation
 ## preview). Off: the preview always shows the converged value. The game always damps.
 var simulate_damping := false
+## Editor preview: false hides camera Noise and Shake in the cut result (View > Show Noise and
+## Shakes). The game always shows them.
+var editor_shake := true
 ## (from: Vector3, to: Vector3) -> Variant (hit point or null) for Framing's collide option, in
 ## place of a physics ray (a game with its own collision structure).
 var camera_ray: Callable
@@ -406,6 +409,7 @@ func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 	_ctx.camera_noise.clear()
 	_ctx.camera_rig.clear()
 	_ctx.simulate = simulate_damping
+	_ctx.show_shake = not in_editor or editor_shake
 	_ctx.aspect = _output_aspect()
 	_ctx.haptic_weak = 0.0
 	_ctx.haptic_strong = 0.0

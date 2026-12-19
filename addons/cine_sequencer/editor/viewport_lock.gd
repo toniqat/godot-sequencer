@@ -168,7 +168,8 @@ func _unlock() -> void:
 ## Called every editor frame by the panel.
 func process() -> void:
 	_pilot_process()
-	if lock_mode == LockMode.B_WRITE_EDITOR_CAMERA and lock_camera != null:
+	# Lock + Pilot: the view is the piloted camera, so the lock does not write it back.
+	if lock_mode == LockMode.B_WRITE_EDITOR_CAMERA and lock_camera != null and not _pilot_on:
 		var cam := editor_camera()
 		if cam != null:
 			if not is_instance_valid(lock_camera) or not lock_camera.is_inside_tree():

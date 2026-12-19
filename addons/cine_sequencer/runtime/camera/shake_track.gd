@@ -85,7 +85,7 @@ func evaluate(_t: float, active: Array, _target: Object, ctx: CineContext) -> vo
 	ctx.haptic_strong += r.strong
 	var o: CineShakeOffset = r.offset
 	var scale := float(ctx.player.get("shake_scale")) if ctx.player != null else 1.0
-	if ctx.camera_out != null and scale > 0.0 and not o.is_zero():
+	if ctx.camera_out != null and ctx.show_shake and scale > 0.0 and not o.is_zero():
 		ctx.camera_out = o.scaled(scale).apply(ctx.camera_out)
 
 

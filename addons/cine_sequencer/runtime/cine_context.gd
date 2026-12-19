@@ -57,6 +57,9 @@ var camera_rig: Dictionary = {}
 var cut_freeze: Dictionary = {}
 ## Rig damping state ("<track id>/<binding>/<key>" -> value). Cleared by a seek.
 var rig_memory: Dictionary = {}
+## False in the editor preview with "Show Noise and Shakes" off: the cut result without Noise and
+## Shake (haptics still computed, the editor never sends them).
+var show_shake := true
 ## Damping shows in the editor preview only when this is on (the toolbar's simulation preview).
 var simulate := false
 ## Width / height of the output picture, for rigs that place things on screen.

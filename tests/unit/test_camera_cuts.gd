@@ -153,3 +153,18 @@ func test_roll_and_dof() -> void:
 	ok(got.size() == 1 and is_equal_approx(got[0], 0.8), "dof_sink receives the state")
 	ok(out_cam.attributes == own_attr, "sink: attributes untouched")
 	q.abort()
+
+
+func test_guide_geometry() -> void:
+	var ov := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd")
+	var r: Rect2 = ov.frame_rect(Vector2(1600, 900), 2.39)
+	near(r.size.x, 1600.0, 1e-3, "wide frame: full width")
+	near(r.size.y, 1600.0 / 2.39, 1e-3, "letterbox height")
+	near(r.position.y, (900.0 - 1600.0 / 2.39) * 0.5, 1e-3, "centred")
+	r = ov.frame_rect(Vector2(1600, 900), 4.0 / 3.0)
+	near(r.size.y, 900.0, 1e-3, "narrow frame: full height")
+	near(r.position.x, (1600.0 - 1200.0) * 0.5, 1e-3, "pillarbox")
+	ok(ov.frame_rect(Vector2(10, 10), -1.0) == Rect2(0, 0, 10, 10), "no frame: the whole view")
+	var s: Rect2 = ov.inset(Rect2(0, 0, 100, 50), 0.9)
+	ok(s.is_equal_approx(Rect2(5, 2.5, 90, 45)), "safe frame inset")
+	near(ov.ratio_of(0), ov.project_aspect(), 1e-6, "Project ratio")
