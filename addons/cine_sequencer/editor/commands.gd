@@ -1427,6 +1427,97 @@ func bake_reference(ref: CineReferenceTrack, tolerance := 0.001) -> Array:
 	return out
 
 
+# --- subsequences and takes (stage 7, DESIGN_RUNTIME 5, EDITOR 11) --------------------------------------
+
+## Sets the child sequence of a Sub / Shot section (one undo step). Refused (false) when it would make
+## the sequence play itself.
+func set_sub_sequence(s: CineSection, child: CineSequence) -> bool:
+	if CineSubTrack.would_cycle(sequence, child):
+		return false
+	begin("Set subsequence")
+	touch(s)
+	if (s.params.get("takes", []) as Array).is_empty():
+		s.params["sequence"] = child
+	else:
+		var takes: Array = (s.params.takes as Array).duplicate()
+		takes[clampi(int(s.params.get("take_index", 0)), 0, takes.size() - 1)] = child
+		s.params["takes"] = takes
+	commit()
+	return true
+
+
+## The file a new take of `path` goes to: <name>_t02.tres, _t03... (the first free one; a name that
+## already ends in _tNN counts on from it).
+static func take_path(path: String, exists: Callable = func(p): return FileAccess.file_exists(p)) -> String:
+	var dir := path.get_base_dir()
+	var base := path.get_file().get_basename()
+	var ext := path.get_extension() if path.get_extension() != "" else "tres"
+	var rx := RegEx.create_from_string("_t(\\d+)$")
+	var m := rx.search(base)
+	var n := 2
+	if m != null:
+		n = int(m.get_string(1)) + 1
+		base = base.substr(0, m.get_start())
+	while true:
+		var p := "%s/%s_t%02d.%s" % [dir, base, n, ext]
+		if not exists.call(p):
+			return p
+		n += 1
+	return ""
+
+
+## Shot "New Take": copies the current take (the section's sequence) to a new file next to it, adds
+## it to the section's takes and switches to it (one undo step; the file stays on undo). Returns the
+## new take, null when the current one has no file or the copy cannot be saved.
+func new_take(s: CineSection) -> CineSequence:
+	var cur := CineSubTrack.sequence_of(s)
+	if cur == null or cur.resource_path == "" or cur.resource_path.contains("::"):
+		return null
+	var path := take_path(cur.resource_path)
+	var copy: CineSequence = cur.duplicate(true)
+	copy.authored = true
+	if ResourceSaver.save(copy, path) != OK:
+		return null
+	copy.take_over_path(path)
+	begin("New take")
+	touch(s)
+	var takes: Array = (s.params.get("takes", []) as Array).duplicate()
+	if takes.is_empty():
+		takes.append(cur)
+	takes.append(copy)
+	s.params["takes"] = takes
+	s.params["take_index"] = takes.size() - 1
+	s.params.erase("sequence")
+	commit()
+	return copy
+
+
+func switch_take(s: CineSection, i: int) -> void:
+	var takes: Array = s.params.get("takes", [])
+	if i < 0 or i >= takes.size():
+		return
+	begin("Switch take")
+	touch(s)
+	s.params["take_index"] = i
+	commit()
+
+
+## Removes a take from the list (its file stays). The last take cannot be removed.
+func delete_take(s: CineSection, i: int) -> void:
+	var takes: Array = (s.params.get("takes", []) as Array).duplicate()
+	if takes.size() < 2 or i < 0 or i >= takes.size():
+		return
+	begin("Delete take")
+	touch(s)
+	takes.remove_at(i)
+	var cur := int(s.params.get("take_index", 0))
+	if cur > i or cur >= takes.size():
+		cur = maxi(cur - 1, 0)
+	s.params["takes"] = takes
+	s.params["take_index"] = cur
+	commit()
+
+
 ## Deletes keys, sections and markers of a selection in one action.
 func delete_selection(sel) -> void:
 	begin("Delete")

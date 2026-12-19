@@ -51,6 +51,7 @@ var autokey_btn: Button
 var gates_btn: Button
 var sim_btn: Button
 var curves_btn: Button
+var sub_back_btn: Button
 var view_menu: MenuButton
 var markers_menu: MenuButton
 var pilot_btn: Button
@@ -167,6 +168,12 @@ func _build_crumb() -> void:
 	crumb_arrow.modulate = Color(1, 1, 1, 0.5)
 	crumb_arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	add_child(crumb_arrow)
+	# Stage 7: inside a subsequence, a button back to the parent before the sequence crumb.
+	sub_back_btn = Button.new()
+	_tag(sub_back_btn, "MoveUp", "Back")
+	sub_back_btn.visible = false
+	sub_back_btn.pressed.connect(func(): panel.exit_sub())
+	add_child(sub_back_btn)
 	seq_btn = _crumb_button("Sequence (* = unsaved). Click: recent sequences, or browse")
 	seq_btn.pressed.connect(func(): panel.show_recent(seq_btn))
 	crumb_seq_icon = _crumb_icon(seq_btn.get_child(0))
@@ -210,6 +217,14 @@ func _crumb_label(box: Control) -> Label:
 	l.size_flags_vertical = Control.SIZE_FILL
 	box.add_child(l)
 	return l
+
+
+## Inside a subsequence: shows the back button with the parent's name ("" hides it).
+func set_sub_back(parent_name: String) -> void:
+	if sub_back_btn == null:
+		return
+	sub_back_btn.visible = parent_name != ""
+	sub_back_btn.tooltip_text = "Back to %s (the parent sequence)" % parent_name
 
 
 ## Shows "<scene icon> scene > <sequence icon> sequence" (dirty: a "*" after the sequence). An
@@ -282,6 +297,8 @@ func _fill_view_menu() -> void:
 	pm.set_item_checked(pm.get_item_index(20), bool(o.get("shake", true)))
 	pm.add_check_item("Preview Window", 21)
 	pm.set_item_checked(pm.get_item_index(21), bool(o.get("window", false)))
+	pm.add_check_item("Cut Thumbnails", 22)
+	pm.set_item_checked(pm.get_item_index(22), bool(o.get("thumbs", true)))
 	pm.add_separator("Viewport")
 	for i in 4:
 		pm.add_radio_check_item("3D View %d" % (i + 1), 30 + i)
@@ -313,6 +330,8 @@ func _on_view_id(id: int) -> void:
 		panel.set_view_opt("shake", not bool(o.get("shake", true)))
 	elif id == 21:
 		panel.set_view_opt("window", not bool(o.get("window", false)))
+	elif id == 22:
+		panel.set_view_opt("thumbs", not bool(o.get("thumbs", true)))
 	else:
 		for c in _VIEW_CHECKS:
 			if c[0] == id:

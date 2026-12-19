@@ -82,6 +82,11 @@ runtime/camera/
   read once by evaluating only that camera binding's tracks at that time
   (`CineEvaluator.read_binding_at`, which then evaluates them again at the current time and puts
   back this frame's rig / noise results) and kept in `ctx.cut_freeze` until a seek. Seek == play.
+- Shots (stage 7): the evaluator clears the cut result at the start of each frame; a Shot section's child
+  Camera Cut runs after the parent's cuts, and its first cut blends in (`blend_in`, `arc`) from the output
+  made before it this frame (the parent's cut, or the previous shot when the shots overlap by the blend
+  time). `lock_prev` does not apply to that blend (the previous camera is in another scope);
+  `from_game` applies only when nothing came before. Demo cutscene C uses it (`camera.tres`).
 
 ## 4. 리그
 

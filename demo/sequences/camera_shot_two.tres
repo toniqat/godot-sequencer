@@ -1,0 +1,177 @@
+[gd_resource type="Resource" script_class="CineSequence" format=3]
+
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_binding.gd" id="1_3b1we"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_track.gd" id="2_gjoy8"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/tracks/property_track.gd" id="3_g8euf"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_section.gd" id="4_ikidw"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_channel.gd" id="5_lb750"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/camera/rigs/rig_framing_track.gd" id="6_fdu2h"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_marker.gd" id="7_p7ee1"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/camera/camera_cut_track.gd" id="8_m1gvh"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_sequence.gd" id="9_wn2q4"]
+
+[sub_resource type="Resource" id="Resource_n75cg"]
+script = ExtResource("1_3b1we")
+id = &"hero"
+name = "Hero"
+
+[sub_resource type="Resource" id="Resource_eglhl"]
+script = ExtResource("1_3b1we")
+id = &"friend"
+name = "Friend"
+
+[sub_resource type="Resource" id="Resource_ysids"]
+script = ExtResource("5_lb750")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(45)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_nvv2j"]
+script = ExtResource("4_ikidw")
+end = 2.8
+pre = 1
+post = 1
+channels = {
+&"value": SubResource("Resource_ysids")
+}
+
+[sub_resource type="Resource" id="Resource_tsmrj"]
+script = ExtResource("3_g8euf")
+property = NodePath("fov")
+id = &"t1"
+sections = Array[ExtResource("4_ikidw")]([SubResource("Resource_nvv2j")])
+removed_channels = PackedStringArray()
+
+[sub_resource type="Resource" id="Resource_5v7x2"]
+script = ExtResource("5_lb750")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(18)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_rsnod"]
+script = ExtResource("5_lb750")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(8)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_ywj2m"]
+script = ExtResource("5_lb750")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(0.62)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_fvepv"]
+script = ExtResource("5_lb750")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(0.05)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_cf7xf"]
+script = ExtResource("5_lb750")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(0.35)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_0gntr"]
+script = ExtResource("4_ikidw")
+end = 2.8
+channels = {
+&"damping": SubResource("Resource_cf7xf"),
+&"pitch": SubResource("Resource_rsnod"),
+&"screen.y": SubResource("Resource_fvepv"),
+&"size": SubResource("Resource_ywj2m"),
+&"yaw": SubResource("Resource_5v7x2")
+}
+params = {
+"fit": "distance",
+"targets": [{
+&"binding": &"hero",
+&"radius": 0.45,
+&"socket": "chest"
+}, {
+&"binding": &"friend",
+&"radius": 0.45,
+&"socket": "chest"
+}],
+"yaw_space": "line"
+}
+
+[sub_resource type="Resource" id="Resource_2ybyd"]
+script = ExtResource("6_fdu2h")
+id = &"t2"
+sections = Array[ExtResource("4_ikidw")]([SubResource("Resource_0gntr")])
+removed_channels = PackedStringArray()
+
+[sub_resource type="Resource" id="Resource_isfnf"]
+script = ExtResource("1_3b1we")
+id = &"cam_two"
+name = "cam_two"
+kind = 1
+spawn_class = &"CineCamera"
+tracks = Array[ExtResource("2_gjoy8")]([SubResource("Resource_tsmrj"), SubResource("Resource_2ybyd")])
+
+[sub_resource type="Resource" id="Resource_lf27p"]
+script = ExtResource("4_ikidw")
+end = 2.8
+params = {
+"arc": &"auto",
+"blend_curve": "smooth",
+"blend_in": 0.9,
+"blend_out": 0.8,
+"blend_out_curve": "smooth",
+"camera": &"cam_two"
+}
+
+[sub_resource type="Resource" id="Resource_o3bys"]
+script = ExtResource("8_m1gvh")
+id = &"t3"
+sections = Array[ExtResource("4_ikidw")]([SubResource("Resource_lf27p")])
+removed_channels = PackedStringArray()
+
+[resource]
+script = ExtResource("9_wn2q4")
+length = 2.8
+bindings = Array[ExtResource("1_3b1we")]([SubResource("Resource_n75cg"), SubResource("Resource_eglhl"), SubResource("Resource_isfnf")])
+master_tracks = Array[ExtResource("2_gjoy8")]([SubResource("Resource_o3bys")])

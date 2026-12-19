@@ -70,6 +70,13 @@ editor/
   (`EditorInterface.get_editor_toaster()`, warning or error).
 - 서브시퀀스 구간을 더블클릭하면 그 안으로 들어가고, 상단 브레드크럼으로 돌아온다. 안에 있을 때도 부모의 시간
   변환과 바인딩 오버라이드가 적용된 상태로 미리본다 ("부모 맥락에서 편집").
+- Implemented (stage 7): double click a Sub / Shot section (or its menu "Enter Subsequence"). The panel edits the
+  child (`sequence`, `cmd.sequence`) while the preview keeps playing the root with `preview.focus` = the sections
+  from the root down: the panel's time is the child's (seek / time_changed through `to_root` / `from_root`, the
+  playback range becomes the section's), node lookups and captured values use the child's scope (scoped ids,
+  `binding_map`). The breadcrumb reads "root > child"; the toolbar Back button (and opening another sequence)
+  leaves. Edits mark the child dirty; a child embedded in the root's file is saved with the root. The cut
+  thumbnails are off inside a subsequence (they render the root's cuts).
 
 ## 3. 툴바
 
@@ -498,7 +505,12 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
   을 카메라에 넣고 한 프레임 렌더(`frame_post_draw`) 후 이미지를 캐시하고 플레이헤드로 다시 seek. 씬도 그 시각 상태라
   캐릭터 포즈까지 맞지만, 렌더하는 동안 3D 뷰가 그 시각을 한 프레임씩 보여 준다 (깜빡임).
   갱신: 편집 / Undo / 씬 편집(히스토리 변경) 뒤 0.4초 조용하면 화면에 보이는 칸만 한 프레임에 하나씩 다시 렌더.
-  재생 중, 드래그 중, Pilot 중에는 렌더하지 않는다. 컷 우클릭 "Refresh thumbnails" 로 즉시 갱신. 끄기 옵션은 아직 없다.
+  재생 중, 드래그 중, Pilot 중에는 렌더하지 않는다. 컷 우클릭 "Refresh thumbnails" 로 즉시 갱신. 끄기: View >
+  Cut Thumbnails (7단계, 프로젝트 메타데이터 `view`의 `thumbs`).
+- Takes implemented (stage 7, `commands.gd`): New Take copies the current take's file to `<name>_tNN.tres` (the
+  first free number, counting on from a `_tNN` name), adds it to `params.takes` and switches (one undo step; the
+  file stays on undo); Switch Take / Delete Take (the last take stays, the file stays). The section label shows
+  `tNN` when the shot has more than one take. A take must have its own file (not embedded).
 
 ## 12. 검증 패널과 영상 렌더 (D6)
 

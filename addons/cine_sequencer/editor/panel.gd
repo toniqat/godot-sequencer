@@ -139,6 +139,9 @@ var view_opts := {"aspect": 0, "thirds": false, "cross": false, "safe": false, "
 var _preview_win: Window
 var _overlay_lock := -1
 var _scene_player: CinePlayer
+## Entered subsequences (stage 7): [{seq: the parent sequence, section: the Sub / Shot section}],
+## root first. `sequence` is then the edited child; the preview plays the root.
+var _sub_stack: Array = []
 var _mtime: Dictionary = {}          # path -> modified time at load / save
 var _eval_xf: Dictionary = {}        # Node3D -> global transform written by the last evaluation
 var _connected_ur := false
@@ -377,7 +380,7 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	# The temporary preview player shows in the Scene dock: selecting it is not "open from a player".
 	if scene_player != null and preview.is_preview_node(scene_player):
 		return
-	if seq == sequence and scene_player == _scene_player and preview.is_ready():
+	if seq == sequence and scene_player == _scene_player and preview.is_ready() and _sub_stack.is_empty():
 		return
 	if _lock.is_piloting():
 		_lock.set_pilot(false)
@@ -385,6 +388,9 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	if _cam_lock != null:
 		_set_camera_lock(null)
 	preview.close()
+	preview.set_focus([])
+	_sub_stack.clear()
+	_toolbar.set_sub_back("")
 	thumbs.clear()
 	sequence = seq
 	_scene_player = scene_player
@@ -422,7 +428,7 @@ func _open_preview() -> void:
 	if root == null:
 		warn("Open a scene to preview the sequence on.")
 		return
-	preview.open(sequence, root, _scene_player)
+	preview.open(root_sequence(), root, _scene_player)
 	preview.player.editor_shake = bool(view_opts.shake)
 	_lock.lock_camera = preview.lock_camera
 	if _cam_lock != null:
@@ -435,8 +441,7 @@ func _open_preview() -> void:
 ## The value captured for a track when the preview started (the timeline tints gradient bars with
 ## the colour components the track does not key).
 func track_base(tr: CineTrack) -> Variant:
-	var ctx := preview.context() if preview.is_ready() else null
-	return ctx.pre.get(tr.id) if ctx != null else null
+	return preview.pre_of(tr) if preview.is_ready() else null
 
 
 func _seq_title() -> String:
@@ -459,7 +464,9 @@ func _update_crumb() -> void:
 	var seq_name := "No sequence"
 	if sequence != null:
 		var path := sequence.resource_path
-		if path == "" or path.contains("::"):
+		if not _sub_stack.is_empty():
+			seq_name = _sub_path_label()
+		elif path == "" or path.contains("::"):
 			seq_name = "%s (in the scene)" % (_scene_player.name if _scene_player != null else "sequence")
 		else:
 			seq_name = path.get_file().get_basename()
@@ -1104,8 +1111,105 @@ func row_clicked(i: int) -> void:
 
 
 func section_double_clicked(s: CineSection) -> void:
-	# Stage 7: enter a subsequence. For now frame the section.
+	if cmd.track_of_section(s) is CineSubTrack:
+		enter_sub(s)
+		return
 	timeline.frame_range(s.start, s.end)
+
+
+# --- subsequences (stage 7, DESIGN_EDITOR 2) --------------------------------------------------------
+
+## A file dialog for the child sequence of a Sub / Shot section (refuses cycles).
+func _pick_sub_sequence(s: CineSection) -> void:
+	var dlg := EditorFileDialog.new()
+	dlg.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+	dlg.add_filter("*.tres, *.res", "Sequences")
+	dlg.file_selected.connect(func(path):
+		var child := load(path) as CineSequence
+		if child == null:
+			warn("%s is not a sequence" % path.get_file())
+		elif not cmd.set_sub_sequence(s, child):
+			warn("%s would play itself: refused" % path.get_file())
+		dlg.queue_free())
+	dlg.canceled.connect(dlg.queue_free)
+	add_child(dlg)
+	dlg.popup_file_dialog()
+
+
+## The sequence the preview plays: the root while a subsequence is edited.
+func root_sequence() -> CineSequence:
+	return _sub_stack[0].seq if not _sub_stack.is_empty() else sequence
+
+
+## Edits the child of a Sub / Shot section in the parent's context: the preview keeps playing the
+## root (the parent's time mapping, binding map and offset apply) and the timeline shows the child.
+func enter_sub(s: CineSection) -> void:
+	var child := CineSubTrack.sequence_of(s)
+	if child == null:
+		warn("The section has no sequence: pick one in the inspector")
+		return
+	_sub_stack.append({"seq": sequence, "section": s})
+	_show_sub(child)
+
+
+## Back to a parent: level 0 is the root.
+func exit_sub(level := -1) -> void:
+	if _sub_stack.is_empty():
+		return
+	if level < 0:
+		level = _sub_stack.size() - 1
+	var seq: CineSequence = _sub_stack[level].seq
+	_sub_stack.resize(level)
+	_show_sub(seq)
+
+
+func _show_sub(seq: CineSequence) -> void:
+	if cmd.is_open():
+		cmd.cancel()
+	sequence = seq
+	cmd.sequence = seq
+	seq.migrate()
+	seq.ensure_ids()
+	sel.clear(false)
+	rows.collapsed.clear()
+	rows.expanded.clear()
+	rows.isolate = []
+	var chain: Array = []
+	for e in _sub_stack:
+		chain.append(e.section)
+	preview.set_focus(chain)
+	time = preview.time()
+	_toolbar.set_sub_back(_seq_name(_sub_stack.back().seq) if not _sub_stack.is_empty() else "")
+	_apply_range()
+	_refresh_view()
+	timeline.frame_range(0.0, seq.length)
+	curves_changed()
+
+
+## Names of the sequences from the root to the edited one ("root > child").
+func _sub_path_label() -> String:
+	var names: PackedStringArray = []
+	for e in _sub_stack:
+		names.append(_seq_name(e.seq))
+	names.append(_seq_name(sequence))
+	return " > ".join(names)
+
+
+static func _seq_name(seq: CineSequence) -> String:
+	if seq == null:
+		return "?"
+	var p := seq.resource_path
+	if p == "" or p.contains("::"):
+		return "(embedded)"
+	return p.get_file().get_basename()
+
+
+## The thumbnails of the Camera Cut row (timeline), null when they are off (View > Cut Thumbnails)
+## or a subsequence is edited (they render the root's cuts).
+func cut_thumbs() -> Object:
+	if not bool(view_opts.get("thumbs", true)) or not _sub_stack.is_empty():
+		return null
+	return thumbs
 
 
 func edit_marker(m: CineMarker) -> void:
@@ -1387,15 +1491,17 @@ func time_typed(text: String) -> void:
 func _apply_range() -> void:
 	if sequence == null:
 		return
+	# The preview plays the root: a subsequence's ranges go there in root time (its section).
+	var sub := not _sub_stack.is_empty()
 	var sr := TimelineView.selection_bounds(sequence)
 	if loop_selection and sr.y > sr.x:
-		preview.range_a = sr.x
-		preview.range_b = sr.y
+		preview.range_a = preview.to_root(sr.x)
+		preview.range_b = preview.to_root(sr.y)
 		preview.loop = true
 		return
 	var pb := TimelineView.play_bounds(sequence)
-	preview.range_a = pb.x
-	preview.range_b = pb.y if sequence.play_range.y >= 0.0 else -1.0
+	preview.range_a = preview.to_root(pb.x)
+	preview.range_b = preview.to_root(pb.y) if sequence.play_range.y >= 0.0 or sub else -1.0
 	preview.loop = _transport.loop_btn.button_pressed if _transport != null else preview.loop
 
 
@@ -2546,6 +2652,26 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, s.row), cmd.frozen(tr), "Key")
 			if not tr is CineCameraCutTrack:
 				_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), cmd.frozen(tr), "Add")
+			if tr is CineSubTrack:
+				_menu_add(_menu, "Enter Subsequence", func(): enter_sub(s), CineSubTrack.sequence_of(s) == null, "Forward")
+				_menu_add(_menu, "Set Sequence...", func(): _pick_sub_sequence(s), cmd.frozen(tr), "Load")
+			if tr is CineShotTrack:
+				var takes: Array = s.params.get("takes", [])
+				_menu_add(_menu, "New Take", func():
+					var nt := cmd.new_take(s)
+					if nt == null:
+						warn("New take: the shot's sequence needs its own file")
+					else:
+						log_line("New take: %s" % nt.resource_path), cmd.frozen(tr), "Duplicate")
+				if takes.size() > 1:
+					var tm := _menu_sub(_menu, "Switch Take", "Reload")
+					for i in takes.size():
+						var tk: CineSequence = takes[i]
+						var label := "t%02d  %s" % [i + 1, _seq_name(tk)]
+						_menu_check(tm, label, i == int(s.params.get("take_index", 0)), func(): cmd.switch_take(s, i))
+					var dm := _menu_sub(_menu, "Delete Take", "Remove")
+					for i in takes.size():
+						_menu_add(dm, "t%02d  %s" % [i + 1, _seq_name(takes[i])], func(): cmd.delete_take(s, i), cmd.frozen(tr))
 			if tr is CineCameraCutTrack:
 				_menu_add(_menu, "Refresh thumbnails", func(): thumbs.invalidate(true), false, "Reload")
 				# Off by default: with it on, the top corners of the cut set its blend.
@@ -3066,6 +3192,8 @@ func set_view_opt(key: String, value: Variant) -> void:
 	view_opts[key] = value
 	EditorInterface.get_editor_settings().set_project_metadata(META_SECTION, META_VIEW, view_opts.duplicate())
 	match key:
+		"thumbs":
+			timeline.queue_redraw()
 		"shake":
 			if preview.is_ready():
 				preview.player.editor_shake = bool(value)
@@ -3175,8 +3303,17 @@ func after_save() -> void:
 
 func save_sequences() -> void:
 	for seq in cmd.dirty.keys():
-		if not is_instance_valid(seq) or seq.resource_path == "":
+		if not is_instance_valid(seq):
 			continue
+		if seq.resource_path == "" or seq.resource_path.contains("::"):
+			# A child embedded in another sequence's file: saving the root saves it.
+			var root_seq := root_sequence()
+			if root_seq != seq and root_seq != null and root_seq.resource_path != "" and not root_seq.resource_path.contains("::"):
+				cmd.dirty.erase(seq)
+				cmd.dirty[root_seq] = true
+				seq = root_seq
+			else:
+				continue
 		seq.authored = true
 		var err := ResourceSaver.save(seq)
 		if err == OK:

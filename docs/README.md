@@ -333,3 +333,21 @@ godot-sequencer/
   - Checked: unit tests 172 / 2553 checks on 4.7 (새 파일 `test_curves.gd` 9개); headless 에디터 프로브 (커브 뷰 클릭 /
     드래그 / 프레임 스냅 / 메뉴, 고스트 열기 / 카메라 락 / 닫기) 확인 후 삭제.
   - Not checked: Godot 4.5, 실제 화면의 동작: ROADMAP "6단계" GUI 항목.
+- 2026-12-20, 7단계 (서브시퀀스, 샷, 테이크).
+  - 런타임 (RUNTIME 5): `CineSubTrack` / `CineShotTrack` 마스터 트랙. 평가기가 자식 트랙을 Scope 로 펼친다 (설계의
+    "재귀 평가" 대신: 정렬 (order, depth, index) 한 번, 자식 시간 / origin * offset / 범위 id / 범위별 pre 를 평가 때
+    컨텍스트에 바꿔 넣음). 자식 바인딩은 `"<트랙 id>@<구간 번호>/<id>"` 로 해석되고 `binding_map` 은 부모 바인딩을
+    쓴다. 다른 바인딩을 id 로 찾는 트랙(컷, 리그, attach)은 `ctx.bid()` 를 거친다. 자식 이벤트 / 게이트 / hold /
+    skip 은 부모 시계로, 순환 참조는 거부.
+  - 샷: 자식 컷이 출력을 쓰고, 샷의 첫 컷은 이번 프레임에 앞서 만들어진 출력(부모 컷 또는 겹친 앞 샷)에서
+    블렌드한다 (CAMERA 3.1). lock_prev 는 그 블렌드에 쓰지 않는다.
+  - 에디터 (EDITOR 2, 11): 구간 더블클릭으로 들어가 부모 맥락에서 편집 (미리보기는 루트 재생, focus 로 시간 / id
+    변환), 브레드크럼 "root > child" 와 Back 버튼, Set Sequence (순환 거부), New / Switch / Delete Take, View > Cut
+    Thumbnails.
+  - 데모 C: 루트(배우, 포즈, 임펄스) + Shot 3개 (`camera_shot_rail / orbit / two.tres`). 오빗 샷은 다음 샷의 블렌드
+    동안 0.9초 겹친다. 원래의 `lock_prev` 대신 오빗이 마지막 yaw 를 유지한다.
+  - Checked: unit tests 182 / 2633 checks on 4.7 (새 파일 `test_subsequence.gd` 10개, 데모 C 시험 갱신); 골든 PASS;
+    데모 월드 A, B, C 끝까지 재생 (DONE frames=818, 전과 같음); headless 에디터 프로브 (서브시퀀스 들어가기 / 나오기,
+    시간 / id 변환, 편집 반영, 데모 샷) 확인 후 삭제.
+  - Not checked: Godot 4.5, 실제 화면: ROADMAP "7단계" GUI 항목. 자식 시퀀스의 Time 트랙(재생 속도)은 적용하지
+    않는다 (루트의 것만).

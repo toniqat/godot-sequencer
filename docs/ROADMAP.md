@@ -10,9 +10,9 @@
 - "시험 프로젝트"는 이 저장소 루트의 Godot 프로젝트(`project.godot`), "데모"는 그 안의 `demo/` 폴더다. 데모는
   플러그인을 쓰는 게임 프로젝트의 역할을 한다: 플러그인은 `demo/`를 참조하지 않고, `demo/`가 확장 API 로 등록한다.
 
-## 0, 4, 5, 6단계 남은 항목: 사용자 GUI 확인
+## 0, 4 ~ 7단계 남은 항목: 사용자 GUI 확인
 
-0 ~ 6단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
+0 ~ 7단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
 아래는 사람이 에디터 화면에서 마우스로 봐야 하는 항목이다. 코드는 준비되어 있고 headless 에디터에서 확인할 수 있는
 것은 확인했다. 절차는 `addons/cine_sequencer/README.md`의 "Editor checks" (Stage 0, Stage 4).
 
@@ -102,19 +102,16 @@ U5 (UX review, editing additions; implemented 2026-12-19, see the progress log):
 - [ ] View > Ghost: open a `_ref/<name>.ref.tres`, see-through copies follow the playhead, the camera frustum,
       Lock to Reference Camera and back (TOOLS 3.4)
 
+7단계 (subsequences, shots, takes; implemented 2026-12-20, see the progress log):
+
+- [ ] Demo `camera.tres`: double click a shot, edit a rig key inside, the 3D view shows it at the root's time;
+      the breadcrumb "camera > camera_shot_orbit", Back returns (EDITOR 2)
+- [ ] Shot section menu: New Take (a `_t02.tres` file appears), Switch Take, Delete Take; the bar shows `t02`
+      (EDITOR 11)
+- [ ] "+" > Subsequence / Shot, then Set Sequence... (a cycle is refused with a toast)
+- [ ] View > Cut Thumbnails off / on
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
-
-## 7단계: 서브시퀀스, 샷, 테이크
-
-- [ ] Sub 트랙: 오프셋, 재생 속도, 루프, 시간 변환 재귀, 이벤트 / 게이트 전달, 순환 검사 (RUNTIME 5)
-- [ ] 바인딩 맵, 브레드크럼으로 들어가 부모 맥락에서 편집 (EDITOR 2)
-- [ ] Shot 트랙 (RUNTIME 5)
-- [ ] Takes: 데이터와 에디터 명령 (RUNTIME 5, EDITOR 11)
-- [x] 카메라 컷 썸네일 (EDITOR 11): Camera Cut 단독 행 + 프레임별 썸네일. 끄기 옵션은 아직
-- [ ] 데모 컷씬 C 를 Shot 트랙 구조로 다시 구성
-
-완료 기준: 시퀀스 안의 시퀀스를 부모 타임라인에서 스크럽해도 정확히 재생 (seek 일관성 시험에 서브시퀀스 추가).
-샷의 테이크를 만들고 전환할 수 있음.
 
 ## 8단계: 다듬기
 

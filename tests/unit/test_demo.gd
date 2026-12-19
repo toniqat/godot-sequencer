@@ -241,6 +241,13 @@ func test_saved_sequences_reference_no_project_scripts() -> void:
 		ok(text != "", path + " exists (demo/build_demo.gd)")
 		ok(not text.contains("demo/tracks") and not text.contains("demo_register"), path + " has no project script")
 		ok(text.contains("type = \"Animation\""), path + " has Animation tracks")
+	# Cutscene C's shots are files of their own, referenced by the root (a shot can get takes).
+	var cam_text := FileAccess.get_file_as_string("res://demo/sequences/camera.tres")
+	for n in ["rail", "orbit", "two"]:
+		var shot_path := "res://demo/sequences/camera_shot_%s.tres" % n
+		ok(FileAccess.file_exists(shot_path), shot_path + " exists")
+		ok(cam_text.contains(shot_path), "camera.tres references " + shot_path)
+		ok(not FileAccess.get_file_as_string(shot_path).contains("demo/tracks"), shot_path + " has no project script")
 	Register.register()
 	var built := Sequences.build_pickup()
 	var saved: CineSequence = load("res://demo/sequences/pickup.tres")
@@ -460,13 +467,18 @@ func test_camera_cutscene_shots() -> void:
 	var head: Vector3 = rig.socket_position("head")
 	var sp := _screen(cam.global_transform, cam.fov, aspect, head)
 	ok(sp.distance_to(Vector2(0.18, 0.12)) < 0.08, "rail shot: head near its screen spot (noise aside) " + str(sp))
-	eq(p.context().camera_binding, &"cam_rail", "first shot")
+	ok(String(p.context().camera_binding).ends_with("/cam_rail"), "first shot (a Shot's scoped camera id)")
 	p.seek(4.8)
-	eq(p.context().camera_binding, &"cam_orbit", "second shot")
+	ok(String(p.context().camera_binding).ends_with("/cam_orbit"), "second shot")
 	var chest: Vector3 = rig.socket_position("chest") + Vector3(0, 0.2, 0)   # the orbit's height
 	near((chest - cam.global_position).normalized().dot(-cam.global_transform.basis.z), 1.0, 1e-3, "orbit looks at the chest")
+	# The two shot blends in from the orbit shot (shots overlap): no jump at its start.
+	p.seek(6.18)
+	var before := cam.global_transform
+	p.seek(6.22)
+	ok(before.origin.distance_to(cam.global_position) < 0.15, "blend from the previous shot: no jump (%.3f m)" % before.origin.distance_to(cam.global_position))
 	p.seek(8.0)
-	eq(p.context().camera_binding, &"cam_two", "two shot")
+	ok(String(p.context().camera_binding).ends_with("/cam_two"), "two shot")
 	var a := _screen(cam.global_transform, cam.fov, aspect, rig.socket_position("chest"))
 	var f := _screen(cam.global_transform, cam.fov, aspect, Rig.new(w.friend).socket_position("chest"))
 	ok(absf(a.x) < 0.9 and absf(f.x) < 0.9 and absf(a.y) < 0.9 and absf(f.y) < 0.9, "both in frame %s %s" % [a, f])

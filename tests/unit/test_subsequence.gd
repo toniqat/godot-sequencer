@@ -236,3 +236,66 @@ func test_shot_cuts_and_takes() -> void:
 	near(out_cam.global_position.z, 9.0, 1e-6, "take_index picks the take")
 	eq(CineSubTrack.sequence_of(p2.sequence.find_master("Shot").sections[0]), t2, "sequence_of follows the take")
 	p2.stop()
+
+
+func test_editor_sub_commands_and_takes() -> void:
+	var Commands = load("res://addons/cine_sequencer/editor/commands.gd")
+	var ur := UndoRedo.new()
+	var dir := "user://_take_test"
+	DirAccess.make_dir_recursive_absolute(dir)
+	var shot := _child()
+	ResourceSaver.save(shot, dir + "/shot_a.tres")
+	shot.take_over_path(dir + "/shot_a.tres")
+	var pb := CineBuilder.new(4.0, 30)
+	var s := pb.shot(0.0, 2.0, shot)
+	var seq := pb.build()
+	var cmd = Commands.new(ur, seq)
+	# Cycle guard.
+	ok(not cmd.set_sub_sequence(s, seq), "a sequence cannot play itself")
+	eq(CineSubTrack.sequence_of(s), shot, "unchanged")
+	# take_path numbering.
+	eq(Commands.take_path("res://a/shot.tres", func(p): return false), "res://a/shot_t02.tres", "first take file")
+	eq(Commands.take_path("res://a/shot_t02.tres", func(p): return false), "res://a/shot_t03.tres", "counts on")
+	eq(Commands.take_path("res://a/shot.tres", func(p): return p.ends_with("_t02.tres")), "res://a/shot_t03.tres", "skips used")
+	var t2: CineSequence = cmd.new_take(s)
+	ok(t2 != null and t2 != shot, "new take made")
+	ok(FileAccess.file_exists(dir + "/shot_a_t02.tres"), "saved next to the take")
+	eq((s.params.takes as Array).size(), 2, "two takes")
+	eq(int(s.params.take_index), 1, "switched to it")
+	eq(CineSubTrack.sequence_of(s), t2, "plays the new take")
+	cmd.switch_take(s, 0)
+	eq(CineSubTrack.sequence_of(s), shot, "switch")
+	ur.undo()
+	eq(CineSubTrack.sequence_of(s), t2, "undo switch")
+	cmd.delete_take(s, 1)
+	eq((s.params.takes as Array).size(), 1, "deleted")
+	eq(CineSubTrack.sequence_of(s), shot, "back to the remaining take")
+	cmd.delete_take(s, 0)
+	eq((s.params.takes as Array).size(), 1, "the last take stays")
+	ur.undo()
+	ur.undo()
+	ok(not s.params.has("takes") or (s.params.takes as Array).is_empty(), "undo the new take")
+	eq(CineSubTrack.sequence_of(s), shot, "the original again")
+	ur.free()
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(dir + "/" + f))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir))
+
+
+func test_preview_focus_time_mapping() -> void:
+	var Preview = load("res://addons/cine_sequencer/editor/preview.gd")
+	var inner := _child(2.0)
+	var mid_b := CineBuilder.new(3.0, 30)
+	var s2 := mid_b.sub(1.0, 3.0, inner, {rate = 2.0})
+	var mid := mid_b.build()
+	var pb := CineBuilder.new(6.0, 30)
+	var s1 := pb.sub(2.0, 5.0, mid, {clip_in = 0.5})
+	var pv = Preview.new()
+	pv.focus = [s1, s2]
+	# root 3.0 -> mid 0.5 + 1.0 = 1.5 -> inner (1.5 - 1.0) * 2 = 1.0
+	near(pv.from_root(3.0), 1.0, 1e-9, "root to child")
+	near(pv.to_root(1.0), 3.0, 1e-9, "child to root")
+	near(pv.from_root(0.0), 0.0, 1e-9, "before the section: clamped to its start")
+	var sig_a: String = Preview.signature(pb.build())
+	inner.bindings[0].tracks.append(CineVisibilityTrack.new())
+	ok(Preview.signature(pb.sequence) != sig_a, "a child's structure is in the session signature")

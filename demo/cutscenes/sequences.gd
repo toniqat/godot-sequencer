@@ -127,37 +127,61 @@ static func build_duet() -> CineSequence:
 	return b.build()
 
 
-static func build_camera() -> CineSequence:
+## Cutscene C as three shots (stage 7): the root holds the actors, their poses, the impulse and a Shot
+## track; each shot is its own sequence (camera, rig tracks, one cut) with the actors mapped onto the
+## root's bindings. The orbit shot runs 0.9 s past the third shot's start so the two shot can blend
+## in from it (arc around where both look; a blend from the previous shot cannot freeze it with
+## lock_prev, the orbit holds its last yaw instead). shots: [rail, orbit, two] from build_camera_shots()
+## (the demo builder saves them to files first), empty = built here.
+static func build_camera(shots: Array = []) -> CineSequence:
+	if shots.is_empty():
+		shots = build_camera_shots()
 	var length := 9.0
 	var b := CineBuilder.new(length, FPS)
 	var hero := _hero(b)
 	var friend := b.possess(&"friend", {path = "Friend", adapter = &"character", name = "Friend"})
-	var rail := b.possess(&"rail", {path = "CameraRail", name = "CameraRail"})
-	var cam_rail := b.spawn_camera(&"cam_rail", {fov = Staging.CAMERA_FOV})
-	var cam_orbit := b.spawn_camera(&"cam_orbit", {fov = Staging.CAMERA_FOV})
-	var cam_two := b.spawn_camera(&"cam_two", {fov = Staging.CAMERA_FOV})
-
-	# Shot 1: ride the rail, keep the hero's head a little right of centre, handheld.
-	b.rail(cam_rail, rail, 0.0, 3.4).channel_key(&"position", 0.0, 0.0, "smooth") \
-			.channel_key(&"position", 3.4, 1.0)
-	b.look_at(cam_rail, hero, 0.0, 3.4, {socket = "head"}).channel_key(&"screen.x", 0.0, 0.18) \
-			.channel_key(&"screen.y", 0.0, 0.12)
-	b.noise(cam_rail, 0.0, 3.4, "handheld_mild")
-	# Shot 2: a slow quarter turn around the hero's chest.
-	b.orbit(cam_orbit, hero, 3.4, 6.2, {socket = "chest"}).channel_key(&"yaw", 3.4, 200.0, "smooth") \
-			.channel_key(&"yaw", 6.2, 290.0).channel_key(&"pitch", 3.4, 12.0) \
-			.channel_key(&"distance", 3.4, 3.2).channel_key(&"height", 3.4, 0.2)
-	# Shot 3: the two of them, square to the line between them, the hero on the left.
-	b.framing(cam_two, [{binding = hero, socket = "chest", radius = 0.45},
-			{binding = friend, socket = "chest", radius = 0.45}], 6.2, length, {yaw_space = "line"}) \
-			.channel_key(&"yaw", 6.2, 18.0).channel_key(&"pitch", 6.2, 8.0) \
-			.channel_key(&"size", 6.2, 0.62).channel_key(&"screen.y", 6.2, 0.05) \
-			.channel_key(&"damping", 6.2, 0.35)
-
-	b.cut(0.0, cam_rail).from_game(0.6, "smooth")
-	b.cut(3.4, cam_orbit)
-	b.cut(6.2, cam_two).blend_in(0.9, "smooth").arc(&"auto").lock_prev().blend_out(0.8, "smooth")
+	b.possess(&"rail", {path = "CameraRail", name = "CameraRail"})
+	var actors := {"hero": "hero", "friend": "friend", "rail": "rail"}
+	b.shot(0.0, 3.4, shots[0], {binding_map = actors})
+	b.shot(3.4, 7.1, shots[1], {binding_map = actors})
+	b.shot(6.2, length, shots[2], {binding_map = actors})
 	_poses(b.track(hero, "Animation").track, length, [[0.8, "point", 0.4], [2.6, "idle", 0.4]])
 	_poses(b.track(friend, "Animation").track, length, [[6.6, "wave", 0.4], [8.0, "idle", 0.4]])
 	b.event(7.0, &"thud", {impulse = "impact_light", strength = 0.8})
 	return b.build()
+
+
+## The three shots of cutscene C: [rail, orbit, two]. Their actor bindings (hero, friend, rail) are
+## placeholders the root maps onto its own.
+static func build_camera_shots() -> Array:
+	# Shot 1: ride the rail, keep the hero's head a little right of centre, handheld.
+	var s1 := CineBuilder.new(3.4, FPS)
+	var hero1 := s1.possess(&"hero", {name = "Hero"})
+	var rail1 := s1.possess(&"rail", {name = "CameraRail"})
+	var cam_rail := s1.spawn_camera(&"cam_rail", {fov = Staging.CAMERA_FOV})
+	s1.rail(cam_rail, rail1, 0.0, 3.4).channel_key(&"position", 0.0, 0.0, "smooth") \
+			.channel_key(&"position", 3.4, 1.0)
+	s1.look_at(cam_rail, hero1, 0.0, 3.4, {socket = "head"}).channel_key(&"screen.x", 0.0, 0.18) \
+			.channel_key(&"screen.y", 0.0, 0.12)
+	s1.noise(cam_rail, 0.0, 3.4, "handheld_mild")
+	s1.cut(0.0, cam_rail).from_game(0.6, "smooth")
+	# Shot 2: a slow quarter turn around the hero's chest (held for the next shot's blend).
+	var s2 := CineBuilder.new(3.7, FPS)
+	var hero2 := s2.possess(&"hero", {name = "Hero"})
+	var cam_orbit := s2.spawn_camera(&"cam_orbit", {fov = Staging.CAMERA_FOV})
+	s2.orbit(cam_orbit, hero2, 0.0, 3.7, {socket = "chest"}).channel_key(&"yaw", 0.0, 200.0, "smooth") \
+			.channel_key(&"yaw", 2.8, 290.0).channel_key(&"pitch", 0.0, 12.0) \
+			.channel_key(&"distance", 0.0, 3.2).channel_key(&"height", 0.0, 0.2)
+	s2.cut(0.0, cam_orbit)
+	# Shot 3: the two of them, square to the line between them, the hero on the left.
+	var s3 := CineBuilder.new(2.8, FPS)
+	var hero3 := s3.possess(&"hero", {name = "Hero"})
+	var friend3 := s3.possess(&"friend", {name = "Friend"})
+	var cam_two := s3.spawn_camera(&"cam_two", {fov = Staging.CAMERA_FOV})
+	s3.framing(cam_two, [{binding = hero3, socket = "chest", radius = 0.45},
+			{binding = friend3, socket = "chest", radius = 0.45}], 0.0, 2.8, {yaw_space = "line"}) \
+			.channel_key(&"yaw", 0.0, 18.0).channel_key(&"pitch", 0.0, 8.0) \
+			.channel_key(&"size", 0.0, 0.62).channel_key(&"screen.y", 0.0, 0.05) \
+			.channel_key(&"damping", 0.0, 0.35)
+	s3.cut(0.0, cam_two).blend_in(0.9, "smooth").arc(&"auto").blend_out(0.8, "smooth")
+	return [s1.build(), s2.build(), s3.build()]

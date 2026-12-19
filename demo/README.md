@@ -16,8 +16,9 @@ plays three cutscenes. The plugin never references this folder.
 | `tracks/fade_track.gd` | Fade: channel `alpha` written to `color:a` (or another property) of a ColorRect |
 | `cutscenes/staging.gd` | Positions and camera framings shared by the world and both versions of cutscene A; the camera rail of cutscene C (`make_rail`) |
 | `cutscenes/pickup_code.gd` | Cutscene A as games write it without a sequencer: an await chain of timers and tweens. The reference for the golden |
-| `cutscenes/sequences.gd` | The sequences built with `CineBuilder`: `build_pickup()` (A, ported from the code, the walk as a gate) `build_duet()` (B: one dolly camera, poses on two characters, two dialogue lines with gates, fade in / out) and `build_camera()` (C: the camera rigs: a rail shot watching the hero's head with handheld noise, a cut to an orbit, an arc blend into a framed two shot, an impulse) |
+| `cutscenes/sequences.gd` | The sequences built with `CineBuilder`: `build_pickup()` (A, ported from the code, the walk as a gate) `build_duet()` (B: one dolly camera, poses on two characters, two dialogue lines with gates, fade in / out) and `build_camera()` (C: the camera rigs as three Shot sections, `build_camera_shots()`: a rail shot watching the hero's head with handheld noise, a cut to an orbit, an arc blend from the orbit shot into a framed two shot, an impulse; the shots map their actor bindings onto the root's) |
 | `sequences/pickup.tres`, `sequences/duet.tres`, `sequences/camera.tres` | The saved sequences (generated) |
+| `sequences/camera_shot_rail.tres`, `_orbit`, `_two` | Cutscene C's shots, each its own file (generated; the root's Shot sections reference them, a shot can get takes) |
 | `world/demo_world.tscn`, `world/demo_world.gd` | The demo "game": spawns the hero at runtime and binds it, game camera that follows it, item, friend, camera rail, HUD; plays the cutscenes; command line options below |
 | `golden/pickup.golden.json` | Recording of the code version of A (default start, 30 fps). `tests/run_golden.gd` compares the sequence version with it |
 | `build_demo.gd` | Regenerates the character, the world scene and the sequences |
@@ -39,6 +40,9 @@ World options (after `--`): `--cutscene=pickup_code|pickup|duet|camera` (comma s
 
 - **Camera rigs** (cutscene C): rigs follow the actors wherever the game put them (the hero is
   where cutscene A left it); sockets come from the project's adapter (`socket_position`).
+- **Shots** (cutscene C): the root keeps the actors, poses and the impulse; each shot is a sequence
+  with its camera, rigs and cut, its actor bindings mapped onto the root's (`binding_map`). In the
+  editor, double click a shot to edit it in the root's context.
 
 - **Runtime characters**: the hero is created by game code, so the sequences bind it with
   `CinePlayer.bind(&"hero", node)`; in the editor a stand-in (`preview_template`) takes its place.

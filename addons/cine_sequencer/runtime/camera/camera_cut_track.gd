@@ -9,6 +9,10 @@ extends CineTrack
 ## Blend options of a section: arc (blend around a point instead of a straight line: a binding id,
 ## or "auto" for where the two cameras look; keeps that point framed through the blend) and
 ## lock_prev (the previous camera is frozen at its value at this section's start while blending).
+##
+## In a Shot (stage 7), the shot's first cut blends in (blend_in, arc) from the output made before it
+## in this frame: the parent's cut or the previous shot's (shots overlap for the blend). lock_prev
+## does not apply to that blend (the previous shot is another scope).
 
 
 func wants_target() -> bool:
@@ -37,6 +41,7 @@ func key_properties(_section: CineSection, key: Variant) -> Array:
 
 
 func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> void:
+	var incoming := ctx.camera_out
 	ctx.camera_out = null
 	ctx.camera_binding = &""
 	var cuts := _sorted()
@@ -57,14 +62,18 @@ func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> vo
 		return
 	var blend_in: float = sec.params.get("blend_in", 0.0)
 	var curve: String = sec.params.get("blend_curve", "linear")
-	if cur > 0 and blend_in > 0.0 and t < sec.start + blend_in:
-		var prev: CineSection = cuts[cur - 1]
-		var prev_id: StringName = prev.params.get("camera", &"")
+	var from_incoming := cur == 0 and incoming != null
+	if (cur > 0 or from_incoming) and blend_in > 0.0 and t < sec.start + blend_in:
 		var prev_state: CineCameraState
-		if sec.params.get("lock_prev", false) and ctx.evaluator != null and prev_id != cam_id:
-			prev_state = _frozen(sec, prev_id, ctx)
+		if from_incoming:
+			prev_state = incoming
 		else:
-			prev_state = _camera_state(prev_id, ctx)
+			var prev: CineSection = cuts[cur - 1]
+			var prev_id: StringName = prev.params.get("camera", &"")
+			if sec.params.get("lock_prev", false) and ctx.evaluator != null and prev_id != cam_id:
+				prev_state = _frozen(sec, prev_id, ctx)
+			else:
+				prev_state = _camera_state(prev_id, ctx)
 		if prev_state != null:
 			var w := CineRegistry.apply_ease(curve, clampf((t - sec.start) / blend_in, 0.0, 1.0))
 			var arc := StringName(sec.params.get("arc", &""))
@@ -73,7 +82,7 @@ func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> vo
 						ctx.aspect)
 			else:
 				state = CineCameraState.blend(prev_state, state, w)
-	if cur == 0:
+	if cur == 0 and not from_incoming:
 		var from_game: float = sec.params.get("from_game", 0.0)
 		if from_game > 0.0 and t < sec.start + from_game:
 			var g := ctx.game_camera_state()

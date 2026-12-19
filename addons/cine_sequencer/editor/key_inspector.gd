@@ -308,6 +308,11 @@ func _set(property: StringName, value: Variant) -> bool:
 			if p.begins_with("section/"):
 				cmd.set_props(section, {p.substr(8): value}, "Edit section", UndoRedo.MERGE_ENDS)
 				return true
+			if p == "params/sequence" and cmd.track_of_section(section) is CineSubTrack:
+				# A subsequence: refused when the sequence would play itself.
+				if not cmd.set_sub_sequence(section, value as CineSequence):
+					push_warning("CineSequencer: that sequence would play itself: refused")
+				return true
 			if p.begins_with("params/"):
 				cmd.begin("Edit section", UndoRedo.MERGE_ENDS)
 				cmd.touch(section)

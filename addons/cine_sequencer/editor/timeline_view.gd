@@ -1647,6 +1647,8 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 
 
 func _thumbs() -> Object:
+	if host != null and host.has_method("cut_thumbs"):
+		return host.cut_thumbs()
 	return host.get("thumbs") if host != null else null
 
 

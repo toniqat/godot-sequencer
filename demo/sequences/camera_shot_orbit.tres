@@ -1,0 +1,145 @@
+[gd_resource type="Resource" script_class="CineSequence" format=3]
+
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_binding.gd" id="1_v1nw4"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_track.gd" id="2_csxie"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/tracks/property_track.gd" id="3_bd6wg"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_section.gd" id="4_g24f8"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_channel.gd" id="5_vlp8d"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/camera/rigs/rig_orbit_track.gd" id="6_cyae0"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_marker.gd" id="7_ssudb"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/camera/camera_cut_track.gd" id="8_k6j4m"]
+[ext_resource type="Script" path="res://addons/cine_sequencer/runtime/cine_sequence.gd" id="9_s8ejo"]
+
+[sub_resource type="Resource" id="Resource_bir2m"]
+script = ExtResource("1_v1nw4")
+id = &"hero"
+name = "Hero"
+
+[sub_resource type="Resource" id="Resource_g8sqg"]
+script = ExtResource("5_vlp8d")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(45)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_ph2ej"]
+script = ExtResource("4_g24f8")
+end = 3.7
+pre = 1
+post = 1
+channels = {
+&"value": SubResource("Resource_g8sqg")
+}
+
+[sub_resource type="Resource" id="Resource_22cte"]
+script = ExtResource("3_bd6wg")
+property = NodePath("fov")
+id = &"t1"
+sections = Array[ExtResource("4_g24f8")]([SubResource("Resource_ph2ej")])
+removed_channels = PackedStringArray()
+
+[sub_resource type="Resource" id="Resource_ur25n"]
+script = ExtResource("5_vlp8d")
+times = PackedFloat64Array(0, 2.8)
+values = PackedFloat64Array(200, 290)
+strings = PackedStringArray()
+interps = PackedByteArray(2, 1)
+eases = PackedStringArray("smooth", "")
+tangent_modes = PackedByteArray(0, 0)
+tan_in = PackedFloat64Array(0, 0)
+tan_out = PackedFloat64Array(0, 0)
+weight_in = PackedFloat64Array(0, 0)
+weight_out = PackedFloat64Array(0, 0)
+
+[sub_resource type="Resource" id="Resource_e7ih8"]
+script = ExtResource("5_vlp8d")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(12)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_b32x4"]
+script = ExtResource("5_vlp8d")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(3.2)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_2oss3"]
+script = ExtResource("5_vlp8d")
+times = PackedFloat64Array(0)
+values = PackedFloat64Array(0.2)
+strings = PackedStringArray()
+interps = PackedByteArray(1)
+eases = PackedStringArray("")
+tangent_modes = PackedByteArray(0)
+tan_in = PackedFloat64Array(0)
+tan_out = PackedFloat64Array(0)
+weight_in = PackedFloat64Array(0)
+weight_out = PackedFloat64Array(0)
+
+[sub_resource type="Resource" id="Resource_wrq56"]
+script = ExtResource("4_g24f8")
+end = 3.7
+channels = {
+&"distance": SubResource("Resource_b32x4"),
+&"height": SubResource("Resource_2oss3"),
+&"pitch": SubResource("Resource_e7ih8"),
+&"yaw": SubResource("Resource_ur25n")
+}
+params = {
+"center": &"hero",
+&"socket": "chest",
+"space": "world"
+}
+
+[sub_resource type="Resource" id="Resource_x5xmb"]
+script = ExtResource("6_cyae0")
+id = &"t2"
+sections = Array[ExtResource("4_g24f8")]([SubResource("Resource_wrq56")])
+removed_channels = PackedStringArray()
+
+[sub_resource type="Resource" id="Resource_nagga"]
+script = ExtResource("1_v1nw4")
+id = &"cam_orbit"
+name = "cam_orbit"
+kind = 1
+spawn_class = &"CineCamera"
+tracks = Array[ExtResource("2_csxie")]([SubResource("Resource_22cte"), SubResource("Resource_x5xmb")])
+
+[sub_resource type="Resource" id="Resource_24kh4"]
+script = ExtResource("4_g24f8")
+end = 3.7
+params = {
+"camera": &"cam_orbit"
+}
+
+[sub_resource type="Resource" id="Resource_2k5j3"]
+script = ExtResource("8_k6j4m")
+id = &"t3"
+sections = Array[ExtResource("4_g24f8")]([SubResource("Resource_24kh4")])
+removed_channels = PackedStringArray()
+
+[resource]
+script = ExtResource("9_s8ejo")
+length = 3.7
+bindings = Array[ExtResource("1_v1nw4")]([SubResource("Resource_bir2m"), SubResource("Resource_nagga")])
+master_tracks = Array[ExtResource("2_csxie")]([SubResource("Resource_2k5j3")])

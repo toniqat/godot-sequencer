@@ -9,6 +9,11 @@ extends RefCounted
 ## binding overrides apply), else a temporary "_CinePreview" child of the scene root without an
 ## owner in the scene file: it and everything it spawns is owned by the root only between saves (see
 ## "scene ownership" below), so it is never saved. Editor only, no class_name.
+##
+## Focus (stage 7, "edit in the parent's context"): while the panel edits a subsequence, the player
+## still plays the root sequence and `focus` holds the Sub / Shot sections from the root down to the
+## edited child. Times in and out (seek, time_changed) are then the child's (to_root / from_root),
+## and node_of / binding_of_node / pre_of use the child's scoped binding ids and captured state.
 
 signal time_changed(t: float)
 signal gate_reached(gate_name: StringName)
@@ -41,8 +46,65 @@ func is_ready() -> bool:
 	return player != null and is_instance_valid(player) and sequence != null
 
 
+## Current time in the focused sequence's time.
 func time() -> float:
-	return _time
+	return from_root(_time)
+
+
+## Sub / Shot sections from the root down to the edited child ([] at the root).
+var focus: Array = []
+
+
+func set_focus(chain: Array) -> void:
+	focus = chain.duplicate()
+	if is_ready():
+		time_changed.emit(from_root(_time))
+
+
+## Root time of a time of the focused sequence (first pass of a loop, clamped into the sections).
+func to_root(t: float) -> float:
+	for i in range(focus.size() - 1, -1, -1):
+		var s: CineSection = focus[i]
+		var rate := s.rate if absf(s.rate) > 1e-9 else 1.0
+		t = clampf(s.start + (t - s.clip_in) / rate, s.start, s.end)
+	return t
+
+
+## Time of the focused sequence at root time t (clamped into the sections).
+func from_root(t: float) -> float:
+	for s in focus:
+		var child := CineSubTrack.sequence_of(s)
+		if child == null:
+			break
+		t = CineSubTrack.child_time(s, child, s.local_time(clampf(t, s.start, s.end)))
+	return t
+
+
+## The evaluator scope of the focus, null at the root (or when the session has none for it).
+func focus_scope() -> CineEvaluator.Scope:
+	if focus.is_empty() or not is_ready() or not player.is_active():
+		return null
+	var ev := player.context().evaluator
+	if ev == null:
+		return null
+	for sc in ev.scopes:
+		var chain: Array = []
+		var x: CineEvaluator.Scope = sc
+		while x != null:
+			chain.push_front(x.section)
+			x = x.parent
+		if chain == focus:
+			return sc
+	return null
+
+
+## The value captured for a track at the session start (in the focused scope).
+func pre_of(tr: CineTrack) -> Variant:
+	var ctx := context()
+	if ctx == null:
+		return null
+	var sc := focus_scope()
+	return (sc.pre if sc != null else ctx.pre).get(tr.id)
 
 
 ## Opens a preview of seq on root. scene_player: the CinePlayer it was opened from, or null.
@@ -142,11 +204,11 @@ func root() -> Node:
 func seek(t: float) -> void:
 	if not is_ready() or _suspended:
 		return
-	_time = clampf(t, 0.0, sequence.length)
+	_time = clampf(to_root(t), 0.0, sequence.length)
 	if player.is_playing() and not player.is_paused():
 		player.pause()
 	player.seek(_time)
-	time_changed.emit(_time)
+	time_changed.emit(from_root(_time))
 
 
 func is_playing() -> bool:
@@ -186,7 +248,7 @@ func stop() -> void:
 		return
 	player.restore_all_captured()
 	player.abort()
-	seek(range_a)
+	seek(from_root(range_a))
 
 
 func range_end() -> float:
@@ -207,7 +269,7 @@ func process() -> void:
 			else:
 				player.pause()
 		_time = player.time
-		time_changed.emit(_time)
+		time_changed.emit(from_root(_time))
 
 
 func _on_gate(gate_name: StringName) -> void:
@@ -225,7 +287,7 @@ func _on_finished() -> void:
 	if loop and not player.was_aborted:
 		_replay.call_deferred()
 		return
-	_reseek.call_deferred(end_t)
+	_reseek.call_deferred(from_root(end_t))
 
 
 func _replay() -> void:
@@ -254,6 +316,7 @@ func refresh() -> void:
 		player.seek(_time)
 		if was_playing:
 			player.play(_time)
+		time_changed.emit(from_root(_time))   # the focus scope is new
 		return
 	player.seek(_time)
 
@@ -348,7 +411,7 @@ func _release_marked() -> void:
 
 
 ## What a playback session depends on at its start.
-static func signature(seq: CineSequence) -> String:
+static func signature(seq: CineSequence, depth := 0) -> String:
 	if seq == null:
 		return ""
 	var parts: PackedStringArray = []
@@ -362,6 +425,14 @@ static func signature(seq: CineSequence) -> String:
 	for t in seq.master_tracks:
 		if t != null:
 			parts.append(_track_sig(t))
+			if t is CineSubTrack and depth < 8:
+				# A child's structure, which take plays, its binding map: the session resolved them.
+				for s in t.sections:
+					var child := CineSubTrack.sequence_of(s)
+					parts.append("    sub %d|%s|%s" % [child.get_instance_id() if child != null else 0,
+							var_to_str(s.params.get("binding_map", {})), s.params.get("take_index", 0)])
+					if child != null:
+						parts.append(signature(child, depth + 1))
 	return "\n".join(parts)
 
 
@@ -379,7 +450,9 @@ static func _track_sig(t: CineTrack) -> String:
 func node_of(binding_id: StringName) -> Node:
 	if not is_ready() or not player.is_active():
 		return null
-	var n := player.context().target(binding_id)
+	var sc := focus_scope()
+	var id: StringName = sc.id_map.get(binding_id, binding_id) if sc != null else binding_id
+	var n: Node = player.context().targets.get(id)
 	return n if n != null and is_instance_valid(n) else null
 
 
@@ -388,9 +461,14 @@ func binding_of_node(node: Object) -> StringName:
 	if not is_ready() or not player.is_active() or node == null:
 		return &""
 	var ctx := player.context()
+	var sc := focus_scope()
 	for id in ctx.targets:
 		if ctx.targets[id] == node:
-			return id
+			if sc == null:
+				return id
+			for k in sc.id_map:
+				if sc.id_map[k] == id:
+					return k
 	return &""
 
 

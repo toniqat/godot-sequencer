@@ -236,6 +236,10 @@ func _scope_state(scope: Scope, t: float, prev: float, origin: Transform3D, cach
 ## Evaluates every track at sequence time t. ctx.prev_time / ctx.mode decide which events fire.
 func evaluate(t: float, ctx: CineContext) -> void:
 	ctx.time = t
+	# The cut result is made fresh each frame (a Shot's first cut blends from what came before it
+	# in this frame: the parent's cut or the previous shot).
+	ctx.camera_out = null
+	ctx.camera_binding = &""
 	var root_prev := ctx.prev_time
 	var root_origin := ctx.origin
 	var root_pre := ctx.pre
