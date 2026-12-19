@@ -15,8 +15,15 @@ env:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # Windows: the goldens were recorded there and one check wants them bit for bit (Linux libm
+    # differs by about 1e-5 degrees).
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
+      # Keep LF as in the repository (plugin.cfg is parsed below, the zip ships these files).
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
 
       - name: Check tag matches plugin.cfg
@@ -28,22 +35,30 @@ jobs:
 
       - name: Install Godot
         run: |
-          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
-          unzip -q godot.zip
-          mv "Godot_v${GODOT_VERSION}_linux.x86_64" godot
-          chmod +x godot
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_win64.exe.zip"
+          7z x -y -ogodot_bin godot.zip > /dev/null
+          mv "godot_bin/Godot_v${GODOT_VERSION}_win64_console.exe" godot.exe
+          mv "godot_bin/Godot_v${GODOT_VERSION}_win64.exe" .
 
       - name: Tests
         run: |
-          ./godot --headless --path . --import || true
-          ./godot --headless --path . -s res://tests/run_tests.gd 2>&1 | tee test.log
+          ./godot.exe --headless --path . --import || true
+          ./godot.exe --headless --path . -s res://tests/run_tests.gd 2>&1 | tee test.log
           # The runner exits 1 on a failed check; a script that does not compile shows as SCRIPT ERROR.
           test "${PIPESTATUS[0]}" = "0"
           ! grep -q "SCRIPT ERROR" test.log
 
       - name: Package
         run: |
-          zip -qr "cine_sequencer-${GITHUB_REF_NAME#v}.zip" addons/cine_sequencer LICENSE
+          # Python zipfile: entries named addons/cine_sequencer/... with forward slashes.
+          python - "cine_sequencer-${GITHUB_REF_NAME#v}.zip" <<'PY'
+          import pathlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(pathlib.Path("addons/cine_sequencer").rglob("*")):
+                  if f.is_file():
+                      z.write(f, f.as_posix())
+              z.write("LICENSE", "LICENSE")
+          PY
 
       - name: Publish release
         env:
