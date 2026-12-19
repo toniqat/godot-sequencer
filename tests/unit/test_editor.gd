@@ -1699,3 +1699,77 @@ func test_time_fields() -> void:
 	near(Transport.parse_time(" 45 ", 30, true), 1.5, 1e-6, "frames typed")
 	near(Transport.parse_time("1.25", 30, false), 1.25, 1e-6, "seconds typed")
 	ok(is_nan(Transport.parse_time("x", 30, true)), "not a number")
+
+
+func test_set_key_time_and_snap_to_frames() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var tt := seq.bindings[0].find_track("Transform")
+	var s: CineSection = tt.sections[0]
+	var x: Variant = s.channels[&"loc.x"]
+	var keys := [Selection.key(tt, s, 0.0), Selection.key(tt, s, 2.0)]
+	# The earliest key goes to the time; the other keeps its distance. One undo step.
+	var moved := cmd.set_keys_time(keys, 0.5)
+	near(x.times[0], 0.5, 1e-6, "first key at the time")
+	near(x.times[1], 2.5, 1e-6, "second key keeps the distance")
+	eq(moved.size(), 2, "keys returned")
+	ur.undo()
+	near(x.times[0], 0.0, 1e-6, "undo: one step")
+	# Off-frame keys go to the nearest frame each (30 fps), in one undo step.
+	var off := cmd.set_keys_time(keys, 0.012)
+	near(x.times[1], 2.012, 1e-6, "keys off the frames")
+	var snapped := cmd.snap_keys_to_frames(off, 30)
+	near(x.times[0], 0.0, 1e-6, "0.012 -> frame 0")
+	near(x.times[1], 2.0, 1e-6, "2.012 -> frame 60")
+	near(s.channels[&"loc.z"].times[1], 2.0, 1e-6, "every channel of the key")
+	near(float(snapped[1].t), 2.0, 1e-6, "returned keys at the new times")
+	ur.undo()
+	near(x.times[1], 2.012, 1e-6, "undo snap")
+	# Items snap too.
+	var ev := seq.find_master("Event")
+	var es: CineSection = ev.sections[0]
+	var it := cmd.set_keys_time([Selection.key(ev, es, es.items[0].t, &"", true)], 1.51)
+	cmd.snap_keys_to_frames(it, 30)
+	near(KeyOps.to_seq(es, es.items[0].t), 1.5, 1e-6, "an item snapped to frame 45")
+
+
+func test_key_shapes_hover_and_bands() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var tt := seq.bindings[0].find_track("Transform")
+	var ri: int = host.rows.index_of_track(tt)
+	# Keys carry their interpolation for the shape (no colour any more).
+	var k: Dictionary = tl.row_keys(ri)[0]
+	ok(k.has("interp") and not k.has("color"), "key entry has interp")
+	# Hover lights a key, and a drag clears the hover and shows a time tooltip.
+	_move(tl, Vector2(k.x, k.y))
+	eq(tl._hover.get("kind", ""), "key", "hovered key")
+	ok(TimelineView._same_hover(tl._hover, tl.hit(Vector2(k.x, k.y))), "same hover")
+	ok(not TimelineView._same_hover(tl._hover, {}), "different from nothing")
+	_mouse(tl, Vector2(k.x, k.y), true)
+	_move(tl, Vector2(k.x + 30, k.y))
+	ok(tl._hover.is_empty(), "no hover while dragging")
+	ok(tl._tip.begins_with("9") and tl._tip.contains("(+9)"), "tooltip frame and delta: " + tl._tip)
+	_mouse(tl, Vector2(k.x + 30, k.y), false)
+	eq(tl._tip, "", "tooltip gone after the drag")
+	ur.undo()
+	# The whole-sequence section of a plain track is a band; a clip row is not.
+	var r: Dictionary = host.rows.rows[ri]
+	ok(tl.is_band(r, tt.sections[0]), "transform section covering the sequence is a band")
+	tt.sections[0].end = 2.0
+	ok(not tl.is_band(r, tt.sections[0]), "a shorter section is a bar")
+	# Ruler minor ticks: whole frames when showing frames, at least 6 px apart.
+	tl.pps = 100.0
+	var step: float = tl._tick_step()
+	var n: int = tl._minor_count(step)
+	ok(step / n * tl.pps >= 6.0, "minor ticks 6 px apart or more")
+	eq(int(round(step * 30)) % n, 0, "minor ticks on whole frames")
+	# Scaled metrics follow set_ui_scale.
+	tl.set_ui_scale(2.0)
+	near(tl.key_r, TimelineView.KEY_R * 2.0, 1e-6, "key radius scaled")
+	near(tl.head_h, TimelineView.HEAD_H * 2.0, 1e-6, "head scaled")
+	tl.set_ui_scale(1.0)
+	host.outliner.set_ui_scale(2.0)
+	near(host.outliner.left_w, Outliner.LEFT_W * 2.0, 1e-6, "outliner sizes scaled")
+	host.outliner.set_ui_scale(1.0)

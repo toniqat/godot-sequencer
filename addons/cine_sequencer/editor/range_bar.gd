@@ -16,18 +16,17 @@ extends HBoxContainer
 
 const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
 const Transport := preload("res://addons/cine_sequencer/editor/transport.gd")
+const Palette := preload("res://addons/cine_sequencer/editor/palette.gd")
 
 ## Space at both ends of the slider track, and the grab zone of the thumb's ends, in pixels.
 const INSET := 4.0
 const END_PX := 6.0
 ## Smallest view the thumb's ends can make, in seconds.
 const MIN_VIEW := 0.1
-const C_TRACK := Color(0, 0, 0, 0.3)
-const C_THUMB := Color(1, 1, 1, 0.16)
-const C_THUMB_HOVER := Color(1, 1, 1, 0.24)
-const C_THUMB_END := Color(1, 1, 1, 0.45)
 
 var host: Object
+## Colours (palette.gd), from the editor theme.
+var pal: Dictionary = Palette.DEFAULTS.duplicate()
 
 var play_start: LineEdit
 var view_start: LineEdit
@@ -45,8 +44,8 @@ var _hover := false
 
 func build() -> void:
 	add_theme_constant_override("separation", 2)
-	play_start = _field("Playback range start ([). Drag the green handle in the ruler", TimelineView.C_RANGE_START)
-	view_start = _field("View start", Color(1, 1, 1, 0.7))
+	play_start = _field("Playback range start ([). Drag the green handle in the ruler")
+	view_start = _field("View start")
 	slider = Control.new()
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -57,13 +56,13 @@ func build() -> void:
 		_hover = false
 		slider.queue_redraw())
 	add_child(slider)
-	view_end = _field("View end", Color(1, 1, 1, 0.7))
-	play_end = _field("Playback range end (]). Drag the red handle in the ruler", TimelineView.C_RANGE_END)
+	view_end = _field("View end")
+	play_end = _field("Playback range end (]). Drag the red handle in the ruler")
 	var slash := Label.new()
 	slash.text = "/"
 	slash.modulate = Color(1, 1, 1, 0.5)
 	add_child(slash)
-	length_edit = _field("Sequence length", Color(1, 1, 1, 0.9))
+	length_edit = _field("Sequence length")
 	play_start.text_submitted.connect(func(tx): _typed(play_start, tx))
 	view_start.text_submitted.connect(func(tx): _typed(view_start, tx))
 	view_end.text_submitted.connect(func(tx): _typed(view_end, tx))
@@ -71,12 +70,20 @@ func build() -> void:
 	length_edit.text_submitted.connect(func(tx): _typed(length_edit, tx))
 
 
-func _field(tip: String, col: Color) -> LineEdit:
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED and play_start != null:
+		pal = Palette.of(self)
+		# Playback range fields in the green / red of the ruler handles.
+		play_start.add_theme_color_override("font_color", pal.range_start)
+		play_end.add_theme_color_override("font_color", pal.range_end)
+		slider.queue_redraw()
+
+
+func _field(tip: String) -> LineEdit:
 	var e := LineEdit.new()
 	e.tooltip_text = tip
 	e.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	e.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	e.add_theme_color_override("font_color", col)
 	# Room for "-123" or "1234" (seconds scroll in the field).
 	e.add_theme_constant_override("minimum_character_width", 4)
 	e.focus_exited.connect(refresh)
@@ -223,7 +230,7 @@ func slider_input(event: InputEvent) -> void:
 func _draw_slider() -> void:
 	var sz := slider.size
 	var bar := Rect2(INSET, sz.y * 0.25, maxf(sz.x - 2.0 * INSET, 1.0), sz.y * 0.5)
-	slider.draw_rect(bar, C_TRACK)
+	slider.draw_rect(bar, Color(pal.shade, 0.3))
 	if host == null or host.sequence == null or host.timeline == null:
 		return
 	var tl: Object = host.timeline
@@ -231,19 +238,19 @@ func _draw_slider() -> void:
 	# The sequence, a little brighter than the space around it.
 	var s0 := _x_of(0.0, sp)
 	var s1 := _x_of(host.sequence.length, sp)
-	slider.draw_rect(Rect2(s0, bar.position.y, s1 - s0, bar.size.y), Color(1, 1, 1, 0.05))
+	slider.draw_rect(Rect2(s0, bar.position.y, s1 - s0, bar.size.y), Color(pal.icon, 0.05))
 	# The thumb: the part in view.
 	var x0 := _x_of(tl.t0, sp)
 	var x1 := _x_of(tl.view_end(), sp)
 	var thumb := Rect2(x0, bar.position.y, maxf(x1 - x0, 4.0), bar.size.y)
-	slider.draw_rect(thumb, C_THUMB_HOVER if _hover or _drag != "" else C_THUMB)
-	slider.draw_rect(Rect2(thumb.position.x, thumb.position.y, 2.0, thumb.size.y), C_THUMB_END)
-	slider.draw_rect(Rect2(thumb.end.x - 2.0, thumb.position.y, 2.0, thumb.size.y), C_THUMB_END)
+	slider.draw_rect(thumb, Color(pal.icon, 0.24 if _hover or _drag != "" else 0.16))
+	slider.draw_rect(Rect2(thumb.position.x, thumb.position.y, 2.0, thumb.size.y), Color(pal.icon, 0.45))
+	slider.draw_rect(Rect2(thumb.end.x - 2.0, thumb.position.y, 2.0, thumb.size.y), Color(pal.icon, 0.45))
 	# The playback range and the playhead.
 	var pb := TimelineView.play_bounds(host.sequence)
 	var xa := _x_of(pb.x, sp)
 	var xb := _x_of(pb.y, sp)
-	slider.draw_line(Vector2(xa, bar.position.y - 2.0), Vector2(xa, bar.end.y + 2.0), TimelineView.C_RANGE_START, 2.0)
-	slider.draw_line(Vector2(xb, bar.position.y - 2.0), Vector2(xb, bar.end.y + 2.0), TimelineView.C_RANGE_END, 2.0)
+	slider.draw_line(Vector2(xa, bar.position.y - 2.0), Vector2(xa, bar.end.y + 2.0), pal.range_start, 2.0)
+	slider.draw_line(Vector2(xb, bar.position.y - 2.0), Vector2(xb, bar.end.y + 2.0), pal.range_end, 2.0)
 	var xh := _x_of(host.time, sp)
-	slider.draw_line(Vector2(xh, 1.0), Vector2(xh, sz.y - 1.0), TimelineView.C_HEAD, 1.0)
+	slider.draw_line(Vector2(xh, 1.0), Vector2(xh, sz.y - 1.0), pal.head, 1.0)

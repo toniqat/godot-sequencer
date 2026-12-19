@@ -244,3 +244,23 @@ godot-sequencer/
     undo, length + undo, key jump, Ctrl + Shift + T.
   - Not checked: Godot 4.5 (no build here; the 4.5 floating window with the new footer), the feel of the new
     drags on a real screen: ROADMAP "U2".
+- 2026-12-19, UX review stage U3 (`UX_REVIEW.md`, readability and feedback), the second stage of the session.
+  - Look (D2, D3): new `editor/palette.gd` maps the editor theme's colours onto the drawn parts (outliner,
+    timeline, range bar), read on theme change; sizes are the constants times the editor scale (`Rows.scale`,
+    `set_ui_scale` on the timeline and the outliner, the outliner column too).
+  - Timeline (D4, D5, D8, D11 to D13): key shape by interpolation (circle cubic, triangle linear, square constant,
+    diamond ease / item, one neutral fill, accent when selected), whole-sequence sections of plain tracks as a
+    faint band with a bottom line and no label, ruler minor ticks (whole frames, 6 px apart at least, longer
+    ticks on whole seconds), hover on keys / section edges / ease corners / range handles, a time tooltip while
+    dragging, locked rows hatched with red section borders.
+  - Panel (D9, D10, D15): empty state (`editor/empty_state.gd`: New Sequence... creates a sequence previewed on
+    the edited scene and opens it, Open..., recent sequences); `warn()` puts refusals and save errors in the
+    status line and an editor toast; key menu as UE (Properties, Interpolation, Tangents, Cut / Copy / Paste /
+    Duplicate, Set Key Time..., Snap to Frame, Delete) with the new commands `set_keys_time` and
+    `snap_keys_to_frames` (one undo step each).
+  - Checked: unit tests 131 / 2210 checks on 4.7 (2 new: set key time + snap to frames with items, key shapes /
+    hover / tooltip / bands / minor ticks / scaled sizes). Windowed editor probe on a copy of the project (4.7,
+    125 %, removed after): the empty state and creating a sequence from it, captures of `duet.tres` in the dark
+    theme, with a light `Editor` colour theme on the panel, and at ui scale 1 and 2.
+  - Not checked: a real light theme and a real 200 % editor (faked by the probe), Godot 4.5, the feel of hover
+    and tooltips on a real screen: ROADMAP "U3".

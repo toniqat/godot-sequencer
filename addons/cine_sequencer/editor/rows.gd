@@ -10,11 +10,11 @@ extends RefCounted
 ## binding: CineBinding or null, track: CineTrack or null, channel: StringName, depth: int,
 ## y: float, h: float, lanes: int, laned: bool, lane: int, group: String, label: String,
 ## channels: Array}
-## lanes: section rows drawn in a track row (CineSection.row + 1), each LANE_H high; 0 for the
+## lanes: section rows drawn in a track row (CineSection.row + 1), each lane_h high; 0 for the
 ## header of a laned track (its sections are in the subtrack rows). lane: the section row of a
 ## subtrack row. merged: a collapsed laned track, one row that draws merged_spans() of its sub
 ## tracks (no section of its own to click or drag, its keys on the middle line). group / channels: name and channel names of a group row. label: row text of a
-## group or channel row. single: the Camera Cut track, one row of THUMB_H at the very top (outside
+## group or channel row. single: the Camera Cut track, one row of thumb_h at the very top (outside
 ## the master header) with no sub rows: every cut on it, drawn as camera thumbnails.
 ## off: the row's track or binding is disabled, itself or through a binding above it (nothing is
 ## drawn or edited on it). frozen: off or locked, itself or above (keys and sections stay as they
@@ -36,6 +36,22 @@ const CHANNEL_H := 22.0
 const HEADER_H := 26.0
 ## Height of the Camera Cut row (its thumbnails).
 const THUMB_H := 77.0
+
+## Editor scale (EditorInterface.get_editor_scale(); 1 in tests): the rows are the height
+## constants above times it (binding_h, lane_h, channel_h, header_h, thumb_h).
+var scale := 1.0:
+	set(v):
+		scale = maxf(v, 0.1)
+		binding_h = BINDING_H * scale
+		lane_h = LANE_H * scale
+		channel_h = CHANNEL_H * scale
+		header_h = HEADER_H * scale
+		thumb_h = THUMB_H * scale
+var binding_h := BINDING_H
+var lane_h := LANE_H
+var channel_h := CHANNEL_H
+var header_h := HEADER_H
+var thumb_h := THUMB_H
 
 var rows: Array = []
 var height := 0.0
@@ -235,7 +251,7 @@ func _build(seq: CineSequence) -> void:
 		else:
 			others.append(t)
 	if not others.is_empty():
-		_add({"kind": "master", "depth": 0, "h": HEADER_H, "lanes": 0})
+		_add({"kind": "master", "depth": 0, "h": header_h, "lanes": 0})
 		if _open(&"__master", not collapsed.has(&"__master")):
 			for t in others:
 				_add_track(null, t, 1, false, false)
@@ -248,7 +264,7 @@ var _pinned := false
 
 func _add_single(t: CineTrack, off: bool, frozen: bool) -> void:
 	off = off or not t.enabled
-	_add({"kind": "track", "track": t, "depth": 0, "h": THUMB_H, "lanes": 1, "single": true,
+	_add({"kind": "track", "track": t, "depth": 0, "h": thumb_h, "lanes": 1, "single": true,
 			"off": off, "frozen": frozen or off or t.locked})
 
 
@@ -258,7 +274,7 @@ func _add_binding(b: CineBinding, depth: int, off: bool, frozen: bool, pins: Arr
 		return
 	off = off or not b.enabled
 	frozen = frozen or off or b.locked
-	_add({"kind": "binding", "binding": b, "depth": depth, "h": BINDING_H, "lanes": 0, "off": off,
+	_add({"kind": "binding", "binding": b, "depth": depth, "h": binding_h, "lanes": 0, "off": off,
 			"frozen": frozen})
 	if not _open(b, not collapsed.has(b)):
 		return
@@ -275,17 +291,17 @@ func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: boo
 	var f := {"off": off, "frozen": frozen}
 	var lanes := lane_count(t)
 	if is_laned(t) and _open(t, not collapsed.has(t)):
-		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": LANE_H, "lanes": 0, "laned": true}))
+		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": lane_h, "lanes": 0, "laned": true}))
 		for i in lanes:
-			_add(_with(f, {"kind": "subtrack", "binding": b, "track": t, "depth": depth + 1, "h": LANE_H, "lanes": 1,
+			_add(_with(f, {"kind": "subtrack", "binding": b, "track": t, "depth": depth + 1, "h": lane_h, "lanes": 1,
 					"lane": i, "label": "Track %d" % (i + 1)}))
 		return
 	if is_laned(t):
 		# Collapsed: one row, the sub tracks' clips merged into spans (merged_spans).
-		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": LANE_H, "lanes": 1,
+		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": lane_h, "lanes": 1,
 				"merged": true}))
 		return
-	_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": LANE_H * lanes, "lanes": lanes}))
+	_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": lane_h * lanes, "lanes": lanes}))
 	if not _open(t, expanded.has(t)):
 		return
 	var entries := channel_entries(t)
@@ -294,19 +310,19 @@ func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: boo
 		var e: Dictionary = entries[i]
 		if e.group == "":
 			_add(_with(f, {"kind": "channel", "binding": b, "track": t, "channel": e.name, "depth": depth + 1,
-					"h": CHANNEL_H, "lanes": 1, "label": e.label}))
+					"h": channel_h, "lanes": 1, "label": e.label}))
 			i += 1
 			continue
 		var members: Array = []
 		while i < entries.size() and entries[i].group == e.group:
 			members.append(entries[i])
 			i += 1
-		_add(_with(f, {"kind": "group", "binding": b, "track": t, "depth": depth + 1, "h": CHANNEL_H, "lanes": 1,
+		_add(_with(f, {"kind": "group", "binding": b, "track": t, "depth": depth + 1, "h": channel_h, "lanes": 1,
 				"group": e.group, "label": e.group, "channels": members.map(func(m): return m.name)}))
 		if _open("%d|g:%s" % [t.get_instance_id(), e.group], expanded.has(group_key(t, e.group))):
 			for m in members:
 				_add(_with(f, {"kind": "channel", "binding": b, "track": t, "channel": m.name, "depth": depth + 2,
-						"h": CHANNEL_H, "lanes": 1, "group": e.group, "label": m.label}))
+						"h": channel_h, "lanes": 1, "group": e.group, "label": m.label}))
 
 
 ## The user's state of a row (state), opened while filtering (row_key key).

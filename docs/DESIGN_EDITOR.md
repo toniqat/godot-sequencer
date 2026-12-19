@@ -12,6 +12,8 @@ editor/
   toolbar.gd                   options (UE order), snap / fps menus, breadcrumb
   transport.gd                 transport footer under the outliner, the current time field
   range_bar.gd                 range bar under the timeline: playback / view fields, range slider
+  empty_state.gd               over the timeline while no sequence is open: New Sequence / Open / recent
+  palette.gd                   the drawn parts' colours, from the editor theme (Palette.of)
   outliner.gd                  바인딩 > 트랙 > 채널 행 (폴더는 8단계)
   timeline_view.gd             룰러, 재생 헤드, 키 레인, 구간 막대, 마커. _draw 한 장 + 자체 히트 테스트
   rows.gd                      아웃라이너와 타임라인이 같이 쓰는 행 배치
@@ -50,6 +52,19 @@ editor/
 - 아웃라이너와 타임라인은 `rows.gd`의 같은 행 배치를 쓰고 세로 스크롤을 공유한다. `commands.gd`, `rows.gd`,
   `selection.gd`, `key_ops.gd`는 에디터 API 를 쓰지 않아서 headless 단위 시험으로 확인한다. `timeline_view.gd`와
   `outliner.gd`는 host(패널)를 덕 타이핑으로 받아서 시험에서는 대역 host(`tests/support/fake_host.gd`)로 돌린다.
+- **Empty state** (`editor/empty_state.gd`): while no sequence is open the timeline area shows "No sequence
+  open", "New Sequence..." (a save dialog; the new `CineSequence` gets `preview_scene` = the edited scene and
+  `authored`, is saved and opened), "Open..." and the project's recent sequences in one row.
+- **Look** (UX review D2, D3): the drawn parts (outliner, timeline, range bar) take their colours from the
+  editor theme through `palette.gd` (`base_color`, `dark_color_1..3`, `accent_color`, `font_color`,
+  `error_color`, `success_color`, box selection colours), read again on `NOTIFICATION_THEME_CHANGED`, so the
+  light theme and a custom accent work. Track colours stay fixed hues; section bar text stays light (the bars
+  are dark). Sizes (row heights, key radius, hit zones, outliner buttons, the outliner column) are the
+  constants times `EditorInterface.get_editor_scale()` (`Rows.scale`, `TimelineView.set_ui_scale`,
+  `Outliner.set_ui_scale`; 1 in tests).
+- **Feedback** (D10): refusals and problems (locked track, nothing to key, Pilot refused, a missing or wrong
+  file, a save error) go through `panel.warn()`: the status line and a toast in the editor's toaster
+  (`EditorInterface.get_editor_toaster()`, warning or error).
 - 서브시퀀스 구간을 더블클릭하면 그 안으로 들어가고, 상단 브레드크럼으로 돌아온다. 안에 있을 때도 부모의 시간
   변환과 바인딩 오버라이드가 적용된 상태로 미리본다 ("부모 맥락에서 편집").
 
@@ -182,8 +197,9 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   zooms (eased, around the playhead when it is in view). A right or middle drag pans both axes. A right click
   without a drag (the mouse stayed inside `DRAG_PX`) opens the context menu on release; a middle click without a
   drag on a lane keys that track at the mouse ("Key here"). Frame the selection: F, frame all: A, Home.
-  룰러는 아래쪽에 작은 눈금과 작은 숫자(보조 눈금 없음), 위쪽에
-  재생 헤드의 현재 프레임 배지. 재생 헤드가 뷰 밖으로 나가면(Stop, 점프, 재생) 뷰가 따라간다: 재생은 페이지 넘김,
+  The ruler has labels and ticks at the bottom with minor ticks between them (10, 5 or 2 per label step, at
+  least 6 px apart, whole frames when showing frames; ticks on whole seconds are longer), and the playhead's
+  frame badge on top. 재생 헤드가 뷰 밖으로 나가면(Stop, 점프, 재생) 뷰가 따라간다: 재생은 페이지 넘김,
   점프는 가운데로.
 - 키 레인: 키 선택(클릭, Shift / Ctrl 추가, 박스 선택), 드래그 이동(스냅), 복사 / 붙여넣기(헤드 위치 기준), 삭제,
   복제(Alt + 드래그).
@@ -204,6 +220,21 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 - 드래그는 Esc 또는 우클릭으로 취소한다. 놓기 전까지는 매 이동마다 시작 상태로 되돌린 뒤 전체 이동을 다시
   적용하고, 놓을 때 하나의 Undo 액션이 된다.
 - 트랙 행의 화살표로 채널 행을 펼친다. 채널 행에는 그 채널의 키만 보이고 값 곡선이 흐리게 그려진다.
+- **Key marks** (D5, as UE): the shape tells the interpolation, circle = cubic, triangle = linear, square =
+  constant, diamond = ease preset or an item key (event, pose...). One neutral fill (the theme's text colour),
+  the accent colour when selected. The key under the mouse is drawn larger and brighter (D12).
+- **Whole-sequence sections** (D4, UE infinite sections): a section covering the sequence on a plain track row
+  (`TimelineView.is_band`; not a clip, not a camera cut) is a faint band with a line in the track colour at its
+  bottom and no label, so keys read well on it. Bounded sections and clips keep the full bar.
+- **Hover and drag feedback** (D11): the section edge or ease corner under the mouse lights in the accent colour
+  (ease corners show on hover too), as do the playback range handles. While dragging keys, sections, edges,
+  ease corners, markers or a range handle a small tooltip near the mouse shows the time and the change
+  ("45  (+9)"; for an ease corner the blend length).
+- **Locked rows** (D13): a frozen (Lock, not Enable off) row is hatched and its sections have a red border.
+- **Key context menu** (D15, UE order): Properties (the keys in the inspector), Interpolation, Tangents, Cut /
+  Copy / Paste at the playhead / Duplicate (one frame after the earliest key), "Set Key Time..." (the earliest
+  selected key goes to the typed time, the others keep their distance: `Commands.set_keys_time`), "Snap to
+  Frame" (each key to its nearest frame: `Commands.snap_keys_to_frames`), Delete. Each is one undo step.
 - 마커 줄: 추가(M), 이름 / 색 / 종류(label, gate, loop_gate) 편집, 드래그. 게이트는 자물쇠 모양.
 - Snap targets: frames, other keys, section bounds, markers, the playhead, each switchable in the
   snap menu (3). The dragged keys / markers are no target of themselves (where the drag has them

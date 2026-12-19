@@ -1,7 +1,7 @@
 # UX_REVIEW: sequencer editor against UE5 Sequencer and other timeline tools
 
 Date: 2026-12-19. Status: proposal. Items the user adopts move to `ROADMAP.md` (what) and
-`DESIGN_EDITOR.md` (how), then leave this file. Stages: section 7 (U3 to U5).
+`DESIGN_EDITOR.md` (how), then leave this file. Stages: section 7 (U4, U5).
 
 Done and removed from this file: stage U1 (UE mouse and keys: A1 to A4, A9, A10, B1 to B7, B9 to B13,
 B16, B17, C6, the transport tooltips), 2026-12-19. See the progress log in `README.md`, `DESIGN_EDITOR.md`
@@ -31,8 +31,8 @@ row with thumbnails, section ease corners, Alt + drag copy and the `,` `.` Enter
 match UE5. The gaps that a UE5 user hits in the first minute:
 
 (The mouse and shortcut gaps of the first review are closed by stage U1; the layout gaps, transport
-in the top toolbar, no range slider, no playback range handles, an 80 px toolbar, by stage U2.)
-What is left is mostly readability (section 5) and editing depth (sections 5, 6).
+in the top toolbar, no range slider, no playback range handles, an 80 px toolbar, by stage U2; the readability and feedback items D2 to D5, D8 to D13 and D15 by stage U3.)
+What is left is editing depth (sections 5, 6).
 
 ## 2. A: mouse interaction
 
@@ -72,20 +72,9 @@ next key, to end, set end, loop). Under the tracks: the range slider.
 
 | ID | Finding | Proposal | Size |
 |---|---|---|---|
-| D2 | **Editor scale is ignored by the drawn parts.** Row heights, key radius, button sizes, hit zones (`EDGE_PX`, `EASE_PX`) are raw pixels; only fonts and icons follow the editor scale. On a 4K display at 200 % keys and handles are half the intended size, on 100 % text is tight | Multiply the layout constants by `EditorInterface.get_editor_scale()` once (a `scale` on `Rows`, used by the outliner and the timeline; 1.0 in tests) | M |
-| D3 | **Hard-coded dark blue palette** (`C_BG`, `C_LANE`... in `outliner.gd`, `timeline_view.gd`). With the light theme, or any custom base colour, the panel stays dark blue and its selection yellow / accent orange ignore the user's accent colour. This is the main break with "keep the Godot look" | Derive from the theme: `base_color` / `dark_color_1..3` for rows, `accent_color` for selection and lit toggles, `font_color` for text, `get_theme_color("error_color")`-like for the playhead. Re-read on `NOTIFICATION_THEME_CHANGED`. Track colours stay fixed hues | M |
-| D4 | **Whole-sequence sections are loud.** A Transform or Property track with its usual single section spanning the sequence is a saturated full-width bar (the Event and Transform rows in the capture); keys sit on it with low contrast, and bounded clips do not stand out from it | Like UE's infinite sections: a section that covers the whole sequence is drawn as a thin low-alpha band (or only a bottom line in the track colour); bounded sections and clips keep the full bar | S |
-| D5 | **Key type is colour only** (all diamonds; green / blue / grey / orange). Hard to read for colour-blind users and against coloured bars | Shape by interpolation as UE does (GK): circle = cubic, triangle = linear, square = constant, diamond = ease preset / item key. Keep one neutral fill (theme font colour), selection in accent | S |
 | D6 | **Binding rows are empty in the timeline.** A collapsed binding shows nothing, so the user cannot see where its keys are without expanding | UE "combined keyframes" + "layer bars": a collapsed binding row shows the union of its tracks' keys (dim), and a thin bar from first to last key; dragging the bar moves all keys under it (E3) | M |
 | D7 | **Channel rows show no value.** UE shows each channel's current value in the outliner as an editable field (the fastest way to nudge one number) | Show the value at the playhead right-aligned before the key buttons (read only first: `channel_value_now` exists); editing by drag / typing as a second step, keyed through `commands.gd` | S, then M |
-| D8 | **Ruler**: one label step, no minor ticks, frames without context; the playhead badge covers labels | Minor ticks between labels (5 or 10 per step, no labels), seconds boundaries slightly stronger when showing frames | S |
-| D9 | **Empty state.** With no sequence open the panel is a dimmed toolbar and a blank area; the panel offers no way to create a sequence (the user must know to make a `CineSequence` resource in the FileSystem dock) | Centred hint in the timeline area: "No sequence open", buttons "New sequence..." (save dialog, opens it, sets `preview_scene`) and "Open...", plus the recent list | S |
-| D10 | **Feedback.** Status messages sit at the far right of the toolbar in dim text for 6 s; refusals (locked track, no node bound, "Other nodes are refused" for Pilot) are easy to miss | Keep the status line, and use `EditorToaster` (`EditorInterface.get_editor_toaster()`) for warnings and errors | S |
-| D11 | **Discoverability of drags.** Ease corners appear only on selected sections; trim / ease / move share one bar with 5 to 6 px zones and only the cursor shape tells them apart | On hover, light the zone under the mouse (edge line or corner triangle); show a small time tooltip while dragging a key, edge or marker (frame number, delta), as UE does | S |
-| D12 | **Hover on rows and keys.** The outliner lights row buttons on hover, the timeline has no hover state for keys or sections | Hovered key slightly larger / brighter | S |
-| D13 | **Locked / disabled look.** A locked track is only known by its padlock in the outliner; a disabled one is darkened | UE draws a red border on locked sections: a hatched overlay or a border on locked lanes, so a refused drag is explained on the spot | S |
 | D14 | **Master header row** takes a line and has only "+" | Keep (it is the drop target for master tracks); with the U2 row heights it costs less | - |
-| D15 | **Context menus** are complete for rows, sparse for keys (interpolation, copy, delete) | Key menu as UE: Properties (focus the inspector), Interpolation, Cut / Copy / Paste / Duplicate, Set key time..., Snap to frame, Delete | S |
 
 ## 6. E: features from other tools
 
@@ -119,8 +108,8 @@ storyline (footage concepts; sections here are tied to bindings, not to a single
 
 ## 7. Proposed stages
 
-Stages named U1 to U5 so they do not collide with the roadmap's stage numbers (U1, U2 are done). Each is
-independent of the later ones and can be adopted alone; U3 needs no data model change. Check
+Stages named U1 to U5 so they do not collide with the roadmap's stage numbers (U1 to U3 are done). Each is
+independent of the later ones and can be adopted alone. Check
 a box when the item is implemented, and remove the stage from this file once it is recorded in
 `ROADMAP.md` / the progress log.
 
@@ -136,31 +125,8 @@ Rules for every stage:
 
 | Stage | Goal | Items | Size | Depends on |
 |---|---|---|---|---|
-| U3 | Readability and feedback | 11 | 2 to 3 days | - |
-| U4 | Outliner depth: summary keys, bars, values, isolate | 5 | 3 to 4 days | U3 (D2 scale) preferred |
+| U4 | Outliner depth: summary keys, bars, values, isolate | 5 | 3 to 4 days | - |
 | U5 | Editing features, together with roadmap stage 8 | 15 | with stage 8 | stage 8 commands |
-
-### U3: readability and feedback
-
-Goal: the panel reads well on any editor theme and scale, and tells the user what a drag will do.
-Files: `timeline_view.gd` and `outliner.gd` (drawing), `rows.gd` (scale), `panel.gd` (empty state,
-menus, toasts). D2 and D3 touch every draw call: do them last, in one pass each.
-
-- [ ] D4 whole-sequence sections drawn as a thin low-alpha band
-- [ ] D5 key shape by interpolation (circle cubic, triangle linear, square constant, diamond ease / item)
-- [ ] D8 ruler minor ticks
-- [ ] D9 empty state: "No sequence open", New sequence / Open, recent list
-- [ ] D10 warnings and refusals through the editor toaster
-- [ ] D11 hover lights the edge / ease zone; time tooltip while dragging
-- [ ] D12 hover state on keys
-- [ ] D13 locked lanes hatched or bordered
-- [ ] D15 key context menu as UE (Properties, Cut / Paste / Duplicate, Set key time, Snap to frame)
-- [ ] D2 layout constants times the editor scale
-- [ ] D3 colours from the editor theme, re-read on theme change
-
-Done when: captures at 100 % and 200 % scale and with the light theme look proportionate and
-legible; a key's interpolation is readable without colour; a new sequence can be created from
-the empty panel.
 
 ### U4: outliner depth
 

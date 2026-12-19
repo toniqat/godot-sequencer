@@ -1056,6 +1056,51 @@ func move_keys_live(keys: Array, dt: float, keep_original := false) -> Array:
 	return out
 
 
+## Moves the keys so the earliest of them is at sequence time t (the others keep their distance),
+## one undo step. Returns the keys at their new times (locked tracks' keys unchanged).
+func set_keys_time(keys: Array, t: float) -> Array:
+	var first := INF
+	for k in _free_keys(keys):
+		first = minf(first, KeyOps.to_seq(k.section, float(k.t)))
+	if is_inf(first):
+		return keys
+	begin("Set key time")
+	var out := move_keys_live(keys, t - first)
+	commit()
+	return out
+
+
+## Puts every key on the frame nearest to it (sequence time at fps), one undo step. Keys that land
+## on the same frame of a channel merge (the last one moved wins). Returns the keys at their new
+## times.
+func snap_keys_to_frames(keys: Array, fps: int) -> Array:
+	begin("Snap keys to frames")
+	var out: Array = []
+	var free := _free_keys(keys)
+	for k in keys:
+		var nk: Dictionary = k.duplicate()
+		out.append(nk)
+		if not free.has(k):
+			continue
+		var s: CineSection = k.section
+		var st := KeyOps.to_seq(s, float(k.t))
+		var target := roundf(st * fps) / float(fps)
+		var nl := KeyOps.to_local(s, target)
+		var dl := nl - float(k.t)
+		if absf(dl) < 1e-7:
+			continue
+		touch(s)
+		if k.item:
+			KeyOps.move_items(s, [float(k.t)], dl)
+		else:
+			for c in key_channels(k):
+				touch(c)
+				KeyOps.move_keys(c, [float(k.t)], dl)
+		nk.t = nl
+	commit()
+	return out
+
+
 func delete_keys(keys: Array, action_name := "Delete keys") -> void:
 	begin(action_name)
 	for k in _free_keys(keys):

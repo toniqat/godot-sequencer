@@ -50,6 +50,15 @@ U2 (UX review, UE layout; implemented 2026-12-19, see the progress log):
 - [ ] Snap menu and fps menu; the snap choices survive an editor restart (EDITOR 3)
 - [ ] Godot 4.5: the floating window (`float_window.gd`) still lays out with the new footer; unit tests (D10)
 
+U3 (UX review, readability and feedback; implemented 2026-12-19, see the progress log):
+
+- [ ] The real light theme and a real 200 % editor scale (the probe faked both: a light `Editor` colour theme on
+      the panel, `set_ui_scale(2)` on a 125 % editor): legibility, the transport's key icons (EDITOR 2)
+- [ ] Hover lights and the drag tooltip on a real screen; the tooltip stays inside the view (EDITOR 5)
+- [ ] Editor toasts for refusals on 4.5 and 4.7 (`get_editor_toaster`), not too many on repeated refusals (EDITOR 2)
+- [ ] Key menu: Set Key Time... dialog (Enter, frames / seconds), Snap to Frame, Duplicate on group and item
+      keys (EDITOR 5)
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
 
 ## 5단계: 카메라

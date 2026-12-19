@@ -8,6 +8,7 @@ extends VBoxContainer
 const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
 const Transport := preload("res://addons/cine_sequencer/editor/transport.gd")
 const RangeBar := preload("res://addons/cine_sequencer/editor/range_bar.gd")
+const EmptyState := preload("res://addons/cine_sequencer/editor/empty_state.gd")
 const Outliner := preload("res://addons/cine_sequencer/editor/outliner.gd")
 const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
@@ -76,6 +77,7 @@ var inspector_plugin: InspectorKeys
 var _toolbar: Toolbar
 var _transport: Transport
 var _range_bar: RangeBar
+var _empty: EmptyState
 var _vscroll: VScrollBar
 var _add_btn: MenuButton
 var _filter: LineEdit
@@ -98,6 +100,9 @@ var _scene_dlg: ConfirmationDialog       # "change the scene of the sequence?"
 var _seq_dlg: ConfirmationDialog         # "open the scene saved with the sequence?"
 var _scene_file_dlg: EditorFileDialog
 var _seq_file_dlg: EditorFileDialog
+var _new_seq_dlg: EditorFileDialog
+var _time_dlg: ConfirmationDialog       # "Set key time..."
+var _time_dlg_edit: LineEdit
 var _pending_scene := ""
 var _pending_seq := ""
 var _pending_seq_scene := ""
@@ -115,6 +120,7 @@ var _node_sig := 0                   # names / parents of the bound scene nodes 
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 0)
+	rows.scale = _editor_scale()
 	_lock = ViewportLock.new()
 	_lock.log_fn = log_line
 	_toolbar = Toolbar.new()
@@ -124,17 +130,17 @@ func _ready() -> void:
 
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	split.split_offset = 360
+	split.split_offset = int(360 * _editor_scale())   # outliner width
 	add_child(split)
 
 	var left := VBoxContainer.new()
 	left.add_theme_constant_override("separation", 0)
-	left.custom_minimum_size.x = 200
+	left.custom_minimum_size.x = 200 * _editor_scale()
 	split.add_child(left)
 	# Like the Scene dock's top bar: a flat "+" icon button, then the filter box; then the current
 	# time field (UE: top left).
 	var head := HBoxContainer.new()
-	head.custom_minimum_size.y = TimelineView.HEAD_H
+	head.custom_minimum_size.y = TimelineView.HEAD_H * _editor_scale()
 	head.add_theme_constant_override("separation", 2)
 	left.add_child(head)
 	_add_btn = MenuButton.new()
@@ -166,6 +172,7 @@ func _ready() -> void:
 	head.add_child(_transport.time_edit)
 	outliner = Outliner.new()
 	outliner.host = self
+	outliner.set_ui_scale(_editor_scale())
 	rows.label_fn = outliner.label_of
 	outliner.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_child(outliner)
@@ -181,8 +188,14 @@ func _ready() -> void:
 	right.add_child(lanes)
 	timeline = TimelineView.new()
 	timeline.host = self
+	timeline.set_ui_scale(_editor_scale())
 	timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lanes.add_child(timeline)
+	# Over the timeline while no sequence is open.
+	_empty = EmptyState.new()
+	_empty.host = self
+	_empty.build()
+	timeline.add_child(_empty)
 	_vscroll = VScrollBar.new()
 	_vscroll.value_changed.connect(func(v):
 		timeline.set_scroll_y(v)
@@ -199,7 +212,7 @@ func _ready() -> void:
 
 	thumbs = Thumbnails.new()
 	thumbs.preview = preview
-	thumbs.pixel_h = int((Rows.THUMB_H - 6.0) * EditorInterface.get_editor_scale())
+	thumbs.pixel_h = int((Rows.THUMB_H - 6.0) * _editor_scale())
 	thumbs.can_render = func() -> bool:
 		return timeline._drag == "" and not cmd.is_open() and not _lock.is_piloting()
 	thumbs.updated.connect(timeline.queue_redraw)
@@ -228,6 +241,11 @@ func _ready() -> void:
 	set_process(true)
 
 
+## The editor's display scale (1 outside the editor): the drawn parts' sizes are multiplied by it.
+static func _editor_scale() -> float:
+	return EditorInterface.get_editor_scale() if Engine.is_editor_hint() else 1.0
+
+
 func setup_editor() -> void:
 	cmd.ur = plugin.get_undo_redo()
 	if not _connected_ur:
@@ -248,6 +266,16 @@ func setup_editor() -> void:
 		_add_btn.icon = add_icon
 		_add_btn.text = ""
 		_add_btn.theme_type_variation = &"FlatMenuButton"
+
+
+## A refusal or a problem (a locked track, nothing to key, a missing file): the status line, and a
+## toast in the editor's toaster (a warning, or an error), which is harder to miss.
+func warn(msg: String, error := false) -> void:
+	log_line(msg)
+	if Engine.is_editor_hint() and EditorInterface.has_method(&"get_editor_toaster"):
+		var toaster: Object = EditorInterface.call(&"get_editor_toaster")
+		if toaster != null and toaster.has_method(&"push_toast"):
+			toaster.call(&"push_toast", "Sequencer: " + msg, 2 if error else 1)   # EditorToaster.SEVERITY_*
 
 
 ## Prints a message and shows it in the toolbar for a few seconds (status: false prints only).
@@ -337,7 +365,7 @@ func _open_preview() -> void:
 	if sequence == null:
 		return
 	if root == null:
-		log_line("Open a scene to preview the sequence on.")
+		warn("Open a scene to preview the sequence on.")
 		return
 	preview.open(sequence, root, _scene_player)
 	_lock.lock_camera = preview.lock_camera
@@ -430,6 +458,38 @@ func show_recent(btn: Control) -> void:
 	_popup(btn.get_screen_position() + Vector2(0, btn.size.y))
 
 
+## The recent sequences of this project ([{path, scene}], the empty state lists them).
+func recent_sequences() -> Array:
+	return _recent() if Engine.is_editor_hint() else []
+
+
+func open_sequence_dialog() -> void:
+	_seq_file_dlg.popup_file_dialog()
+
+
+func new_sequence_dialog() -> void:
+	_new_seq_dlg.popup_file_dialog()
+
+
+## Creates a sequence file at path (previewed on the edited scene, marked authored so the builder
+## does not overwrite it) and opens it.
+func create_sequence(path: String) -> void:
+	var seq := CineSequence.new()
+	seq.authored = true
+	var root := EditorInterface.get_edited_scene_root()
+	if root != null and root.scene_file_path != "":
+		seq.preview_scene = root.scene_file_path
+	var err := ResourceSaver.save(seq, path)
+	if err != OK:
+		warn("Could not save %s (%s)" % [path, error_string(err)], true)
+		return
+	EditorInterface.get_resource_filesystem().update_file(path)
+	var loaded := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as CineSequence
+	if loaded != null:
+		EditorInterface.edit_resource(loaded)
+		open_sequence(loaded, null)
+
+
 ## The scene button's menu: scenes open in the editor and scenes of the recent sequences (the edited
 ## one greyed out), then Browse.
 func show_scene_menu(btn: Control) -> void:
@@ -493,11 +553,11 @@ func _change_sequence_scene(path: String) -> void:
 ## else the scene it was last edited in) is not the edited one, asks whether to open that scene.
 func pick_sequence(path: String) -> void:
 	if not FileAccess.file_exists(path):
-		log_line("%s is gone" % path)
+		warn("%s is gone" % path)
 		return
 	var seq := load(path) as CineSequence
 	if seq == null:
-		log_line("%s is not a sequence" % path)
+		warn("%s is not a sequence" % path)
 		return
 	var scene := _saved_scene_of(seq)
 	var root := EditorInterface.get_edited_scene_root()
@@ -525,7 +585,7 @@ func _saved_scene_of(seq: CineSequence) -> String:
 ## Opens a sequence, first opening the scene (when given, it exists and another scene is edited).
 func open_recent(path: String, scene: String) -> void:
 	if not FileAccess.file_exists(path):
-		log_line("%s is gone" % path)
+		warn("%s is gone" % path)
 		return
 	var root := EditorInterface.get_edited_scene_root()
 	if scene != "" and FileAccess.file_exists(scene) and (root == null or root.scene_file_path != scene):
@@ -535,7 +595,7 @@ func open_recent(path: String, scene: String) -> void:
 		_opening_recent = false
 	var seq := load(path) as CineSequence
 	if seq == null:
-		log_line("%s is not a sequence" % path)
+		warn("%s is not a sequence" % path)
 		return
 	open_sequence(seq, null)
 
@@ -638,6 +698,9 @@ func _update_enabled() -> void:
 	_transport.set_sequence_enabled(on)
 	_range_bar.set_sequence_enabled(on)
 	_add_btn.disabled = not on
+	_empty.visible = not on
+	if not on:
+		_empty.refresh()
 	_filter.editable = on
 	_filter.modulate.a = 1.0 if on else 0.4
 	if not on and _filter.text != "":
@@ -648,7 +711,7 @@ func _update_enabled() -> void:
 func _update_scroll() -> void:
 	if _vscroll == null or timeline == null:
 		return
-	var page := maxf(timeline.size.y - TimelineView.HEAD_H, 1.0)
+	var page := maxf(timeline.size.y - timeline.head_h, 1.0)
 	_vscroll.max_value = maxf(rows.height + 20.0, page)
 	_vscroll.page = page
 	_vscroll.set_value_no_signal(timeline.scroll_y)
@@ -1266,7 +1329,7 @@ func key_node_property(node: Object, prop: String, merge := 0) -> void:
 		target = node
 	var v: Variant = target.get_indexed(NodePath(prop))
 	if v == null:
-		log_line("%s has no property '%s'" % [b.id, prop])
+		warn("%s has no property '%s'" % [b.id, prop])
 		return
 	cmd.key_property(b, prop, v, time, merge)
 
@@ -1304,7 +1367,7 @@ func key_selected_track(row := 0) -> void:
 ## Keys a track at the playhead with the current value of its node (the row "key" button, Enter).
 func key_track(tr: CineTrack, row := 0) -> void:
 	if cmd.frozen(tr):
-		log_line("Track is locked or disabled")
+		warn("Track is locked or disabled")
 		return
 	var b := cmd.binding_of_track(tr)
 	var node: Node = preview.node_of(b.id) if b != null else null
@@ -1540,7 +1603,7 @@ func _fill_add_items(m: PopupMenu) -> void:
 func _add_selected_nodes() -> void:
 	var root := preview.root()
 	if root == null:
-		log_line("Open a scene first")
+		warn("Open a scene first")
 		return
 	var added := 0
 	for n in EditorInterface.get_selection().get_selected_nodes():
@@ -1551,7 +1614,7 @@ func _add_selected_nodes() -> void:
 		cmd.add_possess(n.name, root.get_path_to(n))
 		added += 1
 	if added == 0:
-		log_line("Select nodes of the scene in the Scene dock first")
+		warn("Select nodes of the scene in the Scene dock first")
 
 
 func _ask_spawn_scene() -> void:
@@ -1863,7 +1926,7 @@ func _add_flag_toggles(m: PopupMenu, obj: Resource, pin := true) -> void:
 func toggle_selected_row(deep: bool) -> void:
 	var r := _selected_row()
 	if r.is_empty():
-		log_line("Select a row in the outliner first")
+		warn("Select a row in the outliner first")
 		return
 	if deep:
 		_open_subtree(r.binding if r.kind == "binding" else r.track, not rows.row_open(r))
@@ -1920,7 +1983,7 @@ func row_key_action(i: int, action: String) -> void:
 				key_track(tr, maxi(r.lane, 0))
 				keyed += 1
 		if keyed == 0:
-			log_line("Nothing to key on this row")
+			warn("Nothing to key on this row")
 		return
 	var dir := -1 if action == "prev" else 1
 	var best := INF if dir > 0 else -INF
@@ -1946,7 +2009,7 @@ func _channel_key_action(r: Dictionary, action: String) -> void:
 	var names: Array = [r.channel] if r.kind == "channel" else r.channels
 	if action == "key":
 		if cmd.frozen(tr):
-			log_line("Track is locked or disabled")
+			warn("Track is locked or disabled")
 			return
 		var vals := {}
 		for c in names:
@@ -1954,7 +2017,7 @@ func _channel_key_action(r: Dictionary, action: String) -> void:
 			if v != null:
 				vals[c] = v
 		if vals.is_empty():
-			log_line("No value to key for %s" % r.label)
+			warn("No value to key for %s" % r.label)
 			return
 		cmd.key_values(tr, time, vals)
 		return
@@ -2061,7 +2124,7 @@ func _apply_camera_lock() -> void:
 	if _cam_lock is CineBinding:
 		target = node_of_binding(_cam_lock) as Node3D
 	if target == null:
-		log_line("Camera lock: the camera is not in the preview")
+		warn("Camera lock: the camera is not in the preview")
 		_cam_lock = null
 		_apply_camera_lock()
 		return
@@ -2077,6 +2140,11 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 	match h.kind:
 		"key":
 			var ks := sel.keys.duplicate()
+			# As UE: Properties first (the keys' fields in the inspector).
+			_menu_add(_menu, "Properties", func():
+				proxy.setup(cmd, sel)
+				if not proxy.is_empty():
+					EditorInterface.inspect_object(proxy, "", true), false, "Tools")
 			var im := _menu_sub(_menu, "Interpolation", "InterpCubic")
 			var cubic := CineChannel.Interp.CUBIC
 			_menu_add(im, "Cubic (auto)", func(): cmd.set_interp(ks, cubic, "", CineChannel.TangentMode.AUTO), false, "InterpCubic", KEY_1)
@@ -2090,8 +2158,20 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			for e in eases:
 				var en: String = e
 				_menu_add(em, en, func(): cmd.set_interp(ks, CineChannel.Interp.EASE, en), false, "Curve")
+			_menu.add_separator()
 			_menu_add(_menu, "Cut", _cut, false, "ActionCut", KEY_MASK_CTRL | KEY_X)
 			_menu_add(_menu, "Copy", _copy, false, "ActionCopy", KEY_MASK_CTRL | KEY_C)
+			_menu_add(_menu, "Paste at the playhead", func(): _paste(time), sel.clipboard.is_empty(), "ActionPaste", KEY_MASK_CTRL | KEY_V)
+			_menu_add(_menu, "Duplicate", func():
+				# A copy one frame after the earliest selected key.
+				_copy()
+				_paste(_first_key_time() + 1.0 / sequence.fps), false, "Duplicate")
+			_menu.add_separator()
+			_menu_add(_menu, "Set Key Time...", _ask_key_time, false, "Time")
+			_menu_add(_menu, "Snap to Frame", func():
+				sel.set_keys(cmd.snap_keys_to_frames(ks, sequence.fps))
+				selection_changed(), false, "Snap")
+			_menu.add_separator()
 			_menu_add(_menu, "Delete", delete_selected, false, "Remove", KEY_DELETE)
 		"section", "edge", "ease":
 			var s: CineSection = h.section
@@ -2151,6 +2231,25 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 	_popup(pos)
 
 
+## Sequence time of the earliest selected key (INF with none).
+func _first_key_time() -> float:
+	var first := INF
+	for k in sel.keys:
+		first = minf(first, KeyOps.to_seq(k.section, float(k.t)))
+	return first
+
+
+## "Set Key Time...": asks a time for the earliest selected key (the others keep their distance).
+func _ask_key_time() -> void:
+	if sel.keys.is_empty():
+		return
+	_time_dlg_edit.text = Transport.format_time(_first_key_time(), sequence.fps, show_frames)
+	_time_dlg.dialog_text = "Time of the first selected key (%s):" % ("frames" if show_frames else "seconds")
+	_time_dlg.popup_centered()
+	_time_dlg_edit.grab_focus()
+	_time_dlg_edit.select_all()
+
+
 ## A middle click on a lane or a section (timeline hit): keys its track at the mouse.
 func key_here(h: Dictionary) -> void:
 	var r: Dictionary = rows.rows[h.row] if h.row >= 0 else {}
@@ -2158,7 +2257,7 @@ func key_here(h: Dictionary) -> void:
 	if tr == null:
 		return
 	if cmd.frozen(tr):
-		log_line("The track is locked")
+		warn("The track is locked")
 		return
 	var s: CineSection = h.get("section")
 	_key_track_at(tr, timeline.snap_time(h.t), s.row if s != null else maxi(r.lane, 0))
@@ -2283,6 +2382,26 @@ func _build_dialogs() -> void:
 	_seq_file_dlg.file_selected.connect(pick_sequence)
 	add_child(_seq_file_dlg)
 
+	_new_seq_dlg = EditorFileDialog.new()
+	_new_seq_dlg.file_mode = EditorFileDialog.FILE_MODE_SAVE_FILE
+	_new_seq_dlg.title = "New Sequence"
+	_new_seq_dlg.add_filter("*.tres", "Sequences")
+	_new_seq_dlg.file_selected.connect(create_sequence)
+	add_child(_new_seq_dlg)
+
+	_time_dlg = ConfirmationDialog.new()
+	_time_dlg.title = "Set Key Time"
+	_time_dlg_edit = LineEdit.new()
+	_time_dlg_edit.custom_minimum_size.x = 160
+	_time_dlg.add_child(_time_dlg_edit)
+	_time_dlg.register_text_enter(_time_dlg_edit)
+	_time_dlg.confirmed.connect(func():
+		var v := Transport.parse_time(_time_dlg_edit.text, sequence.fps, show_frames) if sequence != null else NAN
+		if not is_nan(v) and not sel.keys.is_empty():
+			sel.set_keys(cmd.set_keys_time(sel.keys, v))
+			selection_changed())
+	add_child(_time_dlg)
+
 	_reload_dlg = ConfirmationDialog.new()
 	_reload_dlg.title = "Sequence changed on disk"
 	_reload_dlg.ok_button_text = "Reload"
@@ -2404,7 +2523,7 @@ func _add_property_track_for(binding: CineBinding, path: String) -> void:
 		return
 	var v: Variant = target.get_indexed(NodePath(path))
 	if v == null:
-		log_line("'%s' is not a property of %s" % [path, binding.id])
+		warn("'%s' is not a property of %s" % [path, binding.id])
 		return
 	var type := typeof(v)
 	if type == TYPE_STRING_NAME:
@@ -2438,7 +2557,7 @@ func set_pilot(on: bool) -> void:
 					target = n
 					break
 	if on and target == null and skipped != "":
-		log_line("Pilot moves cameras only (%s is not a camera)" % skipped)
+		warn("Pilot moves cameras only (%s is not a camera)" % skipped)
 	_lock.pilot_target = target
 	_lock.set_pilot(on)
 	_toolbar.pilot_btn.set_pressed_no_signal(_lock.is_piloting())
@@ -2548,7 +2667,10 @@ func save_sequences() -> void:
 		if err == OK:
 			_mtime[seq.resource_path] = FileAccess.get_modified_time(seq.resource_path)
 			cmd.dirty.erase(seq)
-		log_line("Saved %s (%s)" % [seq.resource_path, error_string(err)])
+		if err == OK:
+			log_line("Saved %s" % seq.resource_path)
+		else:
+			warn("Could not save %s (%s)" % [seq.resource_path, error_string(err)], true)
 	_update_crumb()
 
 

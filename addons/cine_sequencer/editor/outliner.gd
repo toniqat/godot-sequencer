@@ -36,30 +36,14 @@ extends Control
 
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
+const Palette := preload("res://addons/cine_sequencer/editor/palette.gd")
 
 const INDENT := 14.0
 const ICON_W := 18.0
 const ROW_ICON := 16.0
-const C_BG := Color(0.15, 0.16, 0.18)
-## Row backgrounds by Rows.tier(): top level, the rows right below it, deeper rows.
-const C_BINDING := Color(0.21, 0.23, 0.27)
-const C_SUB := Color(0.19, 0.205, 0.24)
-const C_ROW := Color(0.17, 0.18, 0.21)
-const C_TEXT := Color(0.86, 0.88, 0.92)
-const C_DIM_TEXT := Color(0.6, 0.62, 0.66)
-const C_ON := Color(1.0, 0.75, 0.3)
-const C_BAN := Color(1.0, 0.42, 0.36)        # the enable toggle when the track is off
-const C_ICON_OFF := Color(1, 1, 1, 0.16)    # toggle off: close to the row color
-const C_ICON_HOVER := Color(1, 1, 1, 0.62)  # off, under the mouse
-const C_ACTION := Color(1, 1, 1, 0.62)      # key buttons, lit (selected row, row under the mouse)
-const C_ACTION_DIM := Color(1, 1, 1, 0.2)   # key buttons of the other rows
-const C_ACTION_OFF := Color(1, 1, 1, 0.08)  # key buttons that do nothing on this row
-const C_ADD := Color(1, 1, 1, 0.55)         # the "+" buttons
 ## Half the length of the "+" button's strokes, and their width.
 const ADD_R := 5.0
 const ADD_W := 1.6
-const C_SEPARATOR := Color(0, 0, 0, 0.45)
-const C_PIN_LINE := Color(1.0, 0.75, 0.3, 0.45)
 ## Toggle and key buttons: BTN_W x BTN_H, one every BTN_STEP (a 2 px gap between them).
 const BTN_W := 18.0
 const BTN_H := 18.0
@@ -67,10 +51,20 @@ const BTN_STEP := BTN_W + 2.0
 ## Widths of the left (toggles) and right (keys / camera) button blocks.
 const LEFT_W := BTN_STEP * 3 + 6.0
 const RIGHT_W := BTN_STEP * 3 + 8.0
-const C_SELECTED := Color(0.3, 0.42, 0.62, 0.55)
-const C_DROP := Color(1.0, 0.8, 0.3)
 
 var host: Object
+## Colours (palette.gd), read from the editor theme when it changes.
+var pal: Dictionary = Palette.DEFAULTS.duplicate()
+## Editor scale (1 in tests): the sizes below are the constants times it (set_ui_scale()).
+var ui_scale := 1.0
+var indent := INDENT
+var icon_w := ICON_W
+var row_icon_px := ROW_ICON
+var btn_w := BTN_W
+var btn_h := BTN_H
+var btn_step := BTN_STEP
+var left_w := LEFT_W
+var right_w := RIGHT_W
 var _drag_row := -1
 var _drag_on := false
 var _press_y := 0.0
@@ -86,6 +80,20 @@ var _edit_from := ""               # its name when the edit opened
 func _init() -> void:
 	focus_mode = Control.FOCUS_ALL
 	clip_contents = true
+
+
+## Sizes for the editor scale s (the panel passes EditorInterface.get_editor_scale()).
+func set_ui_scale(s: float) -> void:
+	ui_scale = maxf(s, 0.1)
+	indent = INDENT * ui_scale
+	icon_w = ICON_W * ui_scale
+	row_icon_px = ROW_ICON * ui_scale
+	btn_w = BTN_W * ui_scale
+	btn_h = BTN_H * ui_scale
+	btn_step = BTN_STEP * ui_scale
+	left_w = LEFT_W * ui_scale
+	right_w = RIGHT_W * ui_scale
+	queue_redraw()
 
 
 func _scroll() -> float:
@@ -122,7 +130,7 @@ func is_camera_row(r: Dictionary) -> bool:
 
 ## Left edge of the right block's first button: the three buttons centred in the block.
 func _right_x() -> float:
-	return size.x - RIGHT_W + (RIGHT_W - (BTN_STEP * 3 - 2.0)) * 0.5
+	return size.x - right_w + (right_w - (btn_step * 3 - 2.0 * ui_scale)) * 0.5
 
 
 ## Buttons of a row: [{name, rect, on, enabled}]. name: pin, lock, enable (left block, on = the
@@ -135,27 +143,28 @@ func row_buttons(i: int) -> Array:
 	var r: Dictionary = host.rows.rows[i]
 	var rect := row_rect(i)
 	var out: Array = []
-	var y := rect.position.y + (rect.size.y - 16.0) * 0.5
-	var by := rect.position.y + (rect.size.y - BTN_H) * 0.5
+	var u := ui_scale
+	var y := rect.position.y + (rect.size.y - 16.0 * u) * 0.5
+	var by := rect.position.y + (rect.size.y - btn_h) * 0.5
 	var obj := row_object(r)
 	if obj != null:
-		var x := 2.0
+		var x := 2.0 * u
 		for b in [["pin", host.sequence.pins.has(obj)], ["lock", obj.locked], ["enable", not obj.enabled]]:
 			if b[0] != "pin" or Rows.can_pin(r):
-				out.append({"name": b[0], "rect": Rect2(x, by, BTN_W, BTN_H), "on": b[1], "enabled": true})
-			x += BTN_STEP
+				out.append({"name": b[0], "rect": Rect2(x, by, btn_w, btn_h), "on": b[1], "enabled": true})
+			x += btn_step
 	if r.kind != "master":
 		var x := _right_x()
 		if obj != null and is_camera_row(r):
 			var locked: bool = host.camera_locked(r) if host.has_method("camera_locked") else false
-			out.append({"name": "camera", "rect": Rect2(x + BTN_STEP, by, BTN_W, BTN_H), "on": locked,
+			out.append({"name": "camera", "rect": Rect2(x + btn_step, by, btn_w, btn_h), "on": locked,
 					"enabled": not r.off})
 		else:
 			for n in ["prev", "key", "next"]:
 				var can: bool = not r.off if n != "key" else not r.frozen
-				out.append({"name": n, "rect": Rect2(x, by, BTN_W, BTN_H), "on": false, "enabled": can})
-				x += BTN_STEP
-	var add_rect := Rect2(size.x - RIGHT_W - ICON_W - 2.0, y, ICON_W - 2, 16)
+				out.append({"name": n, "rect": Rect2(x, by, btn_w, btn_h), "on": false, "enabled": can})
+				x += btn_step
+	var add_rect := Rect2(size.x - right_w - icon_w - 2.0 * u, y, icon_w - 2.0 * u, 16.0 * u)
 	if (r.kind == "track" and r.laned) or r.kind == "binding" or r.kind == "master":
 		out.append({"name": "add", "rect": add_rect, "on": false,
 				"enabled": not (r.kind == "track" and r.frozen)})
@@ -186,7 +195,8 @@ func _lit_rows() -> Dictionary:
 func _arrow_rect(i: int) -> Rect2:
 	var r: Dictionary = host.rows.rows[i]
 	var rect := row_rect(i)
-	return Rect2(LEFT_W + 4.0 + r.depth * INDENT, rect.position.y + (rect.size.y - 12.0) * 0.5, 12, 12)
+	var u := ui_scale
+	return Rect2(left_w + 4.0 * u + r.depth * indent, rect.position.y + (rect.size.y - 12.0 * u) * 0.5, 12.0 * u, 12.0 * u)
 
 
 func _has_arrow(r: Dictionary) -> bool:
@@ -310,7 +320,10 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_MOUSE_EXIT and (_hover_btn != "" or _hover_row >= 0):
+	if what == NOTIFICATION_THEME_CHANGED:
+		pal = Palette.of(self)
+		queue_redraw()
+	elif what == NOTIFICATION_MOUSE_EXIT and (_hover_btn != "" or _hover_row >= 0):
 		_hover_btn = ""
 		_hover_row = -1
 		queue_redraw()
@@ -342,7 +355,7 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 	if _has_arrow(r) and _arrow_rect(i).grow(3).has_point(e.position):
 		_toggle_expand(r)
 		return
-	if e.double_click and (r.kind == "binding" or r.kind == "track") and e.position.x > LEFT_W:
+	if e.double_click and (r.kind == "binding" or r.kind == "track") and e.position.x > left_w:
 		host.rename_row(i)
 		return
 	host.row_clicked(i)
@@ -419,22 +432,22 @@ func _toggle_expand(r: Dictionary) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), C_BG)
+	draw_rect(Rect2(Vector2.ZERO, size), pal.panel)
 	if host == null or host.sequence == null:
 		return
 	# Rows that scroll, then the pinned block over them.
 	_draw_rows(false)
 	var pin_h: float = host.rows.pinned_h
 	if pin_h > 0.0:
-		draw_rect(Rect2(0, 0, size.x, pin_h), C_BG)
+		draw_rect(Rect2(0, 0, size.x, pin_h), pal.panel)
 		_draw_rows(true)
-		draw_line(Vector2(0, pin_h - 1.0), Vector2(size.x, pin_h - 1.0), C_PIN_LINE, 2.0)
+		draw_line(Vector2(0, pin_h - 1.0), Vector2(size.x, pin_h - 1.0), Color(pal.accent, 0.45), 2.0)
 	# The lines that set the button blocks apart.
-	draw_line(Vector2(LEFT_W, 0), Vector2(LEFT_W, size.y), C_SEPARATOR, 1.0)
-	draw_line(Vector2(size.x - RIGHT_W, 0), Vector2(size.x - RIGHT_W, size.y), C_SEPARATOR, 1.0)
+	draw_line(Vector2(left_w, 0), Vector2(left_w, size.y), Color(pal.line, 0.9), 1.0)
+	draw_line(Vector2(size.x - right_w, 0), Vector2(size.x - right_w, size.y), Color(pal.line, 0.9), 1.0)
 	if _drag_on and _drop_row >= 0:
 		var rr := row_rect(_drop_row)
-		draw_line(Vector2(0, rr.position.y), Vector2(size.x, rr.position.y), C_DROP, 2.0)
+		draw_line(Vector2(0, rr.position.y), Vector2(size.x, rr.position.y), pal.accent, 2.0)
 
 
 func _draw_rows(pinned: bool) -> void:
@@ -450,29 +463,30 @@ func _draw_rows(pinned: bool) -> void:
 		var rect := row_rect(i)
 		if rect.end.y <= top_limit or rect.position.y > size.y:
 			continue
-		draw_rect(rect, [C_BINDING, C_SUB, C_ROW][Rows.tier(r)])
+		draw_rect(rect, [pal.tier0, pal.tier1, pal.row][Rows.tier(r)])
 		if host.sel.row_selected(r):
-			draw_rect(rect, C_SELECTED)
-		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), Color(0, 0, 0, 0.3))
+			draw_rect(rect, pal.selected_row)
+		draw_line(Vector2(0, rect.end.y - 0.5), Vector2(size.x, rect.end.y - 0.5), pal.line)
 		var line_h := rect.size.y
 		if _has_arrow(r):
 			var a := _arrow_rect(i)
 			var c := a.get_center()
-			var pts := PackedVector2Array([c + Vector2(-3, -4), c + Vector2(4, 0), c + Vector2(-3, 4)]) \
-					if not _expanded(r) else PackedVector2Array([c + Vector2(-4, -3), c + Vector2(4, -3), c + Vector2(0, 4)])
-			draw_colored_polygon(pts, C_DIM_TEXT)
+			var u := ui_scale
+			var pts := PackedVector2Array([c + Vector2(-3, -4) * u, c + Vector2(4, 0) * u, c + Vector2(-3, 4) * u]) \
+					if not _expanded(r) else PackedVector2Array([c + Vector2(-4, -3) * u, c + Vector2(4, -3) * u, c + Vector2(0, 4) * u])
+			draw_colored_polygon(pts, pal.dim_text)
 		var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
 		var x := _label_x(r, icon != null)
 		if icon != null:
-			draw_texture_rect(icon, Rect2(x - ROW_ICON - 4.0, rect.position.y + (line_h - ROW_ICON) * 0.5, ROW_ICON, ROW_ICON), false,
+			draw_texture_rect(icon, Rect2(x - row_icon_px - 4.0 * ui_scale, rect.position.y + (line_h - row_icon_px) * 0.5, row_icon_px, row_icon_px), false,
 					Color(1, 1, 1, 0.45) if r.off else Color.WHITE)
-		var tcol := C_TEXT
+		var tcol: Color = pal.text
 		if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack":
-			tcol = C_DIM_TEXT
+			tcol = pal.dim_text
 		if r.off or (r.kind == "track" and r.track.is_missing()):
-			tcol = Color(C_DIM_TEXT, 0.6)
+			tcol = Color(pal.dim_text, 0.6)
 		var buttons := row_buttons(i)
-		var max_w: float = size.x - RIGHT_W - x - 8.0
+		var max_w: float = size.x - right_w - x - 8.0
 		for b in buttons:
 			if b.name == "add" or b.name == "channels":
 				max_w = b.rect.position.x - x - 4.0
@@ -486,36 +500,40 @@ func _draw_rows(pinned: bool) -> void:
 			var hover: bool = b.enabled and _hover_btn == "%d|%s" % [i, b.name]
 			if b.name == "add" or b.name == "channels":
 				# A plain "+", no background.
-				var pc := C_ACTION_OFF
+				var pc := Color(pal.icon, 0.08)
 				if b.enabled:
-					pc = C_ICON_HOVER.lightened(0.5) if hover else C_ADD
+					pc = Color(pal.icon, 0.95) if hover else Color(pal.icon, 0.55)
 				var c: Vector2 = b.rect.get_center()
-				draw_line(c - Vector2(ADD_R, 0), c + Vector2(ADD_R, 0), pc, ADD_W, true)
-				draw_line(c - Vector2(0, ADD_R), c + Vector2(0, ADD_R), pc, ADD_W, true)
+				draw_line(c - Vector2(ADD_R, 0) * ui_scale, c + Vector2(ADD_R, 0) * ui_scale, pc, ADD_W * ui_scale, true)
+				draw_line(c - Vector2(0, ADD_R) * ui_scale, c + Vector2(0, ADD_R) * ui_scale, pc, ADD_W * ui_scale, true)
 				continue
-			var lit: Color = C_BAN if b.name == "enable" else C_ON
-			var col := C_ICON_OFF
+			var lit: Color = pal.ban if b.name == "enable" else pal.accent
+			var col := Color(pal.icon, 0.16)
 			if b.name in ["prev", "key", "next"]:
-				col = C_ACTION if lit_rows.has(i) or _hover_row == i else C_ACTION_DIM
+				col = Color(pal.icon, 0.62) if lit_rows.has(i) or _hover_row == i else Color(pal.icon, 0.2)
 				if not b.enabled:
-					col = C_ACTION_OFF
+					col = Color(pal.icon, 0.08)
 				if hover:
-					col = C_ICON_HOVER.lightened(0.3)
-					draw_rect(b.rect, Color(1, 1, 1, 0.07))
+					col = Color(pal.icon, 0.85)
+					draw_rect(b.rect, Color(pal.icon, 0.07))
 			elif b.on:
-				col = lit.lightened(0.25) if hover else lit
+				col = lit.lerp(Color.WHITE, 0.25) if hover else lit
 				draw_rect(b.rect, Color(lit, 0.16))
 			elif hover:
-				col = C_ICON_HOVER
-				draw_rect(b.rect, Color(1, 1, 1, 0.05))
+				col = Color(pal.icon, 0.62)
+				draw_rect(b.rect, Color(pal.icon, 0.05))
 			if not b.enabled and not b.on:
-				col = C_ACTION_OFF
-			draw_button_icon(self, b.name, b.on, b.rect.get_center(), col)
+				col = Color(pal.icon, 0.08)
+			# The icon shapes are drawn for 1x: scaled around the button's centre.
+			draw_set_transform(b.rect.get_center(), 0.0, Vector2(ui_scale, ui_scale))
+			draw_button_icon(self, b.name, b.on, Vector2.ZERO, col)
+			draw_set_transform(Vector2.ZERO)
 
 
 ## Where the name of a row starts (after the indent, the expand arrow and the icon).
 func _label_x(r: Dictionary, has_icon: bool) -> float:
-	return LEFT_W + 4.0 + r.depth * INDENT + 16.0 + (ROW_ICON + 4.0 if has_icon else 0.0)
+	var u := ui_scale
+	return left_w + 4.0 * u + r.depth * indent + 16.0 * u + (row_icon_px + 4.0 * u if has_icon else 0.0)
 
 
 # --- in-place rename ----------------------------------------------------------------------------------
@@ -532,7 +550,7 @@ func edit_name(i: int) -> void:
 	var rect := row_rect(i)
 	var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
 	var x := _label_x(r, icon != null) - 3.0
-	var right := size.x - RIGHT_W - 4.0
+	var right := size.x - right_w - 4.0
 	for b in row_buttons(i):
 		if b.name == "add" or b.name == "channels":
 			right = b.rect.position.x - 2.0
