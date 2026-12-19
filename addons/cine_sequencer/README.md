@@ -76,7 +76,7 @@ lock, rigs) come in stage 5. Plan and design notes: `docs/` (Korean).
 | `thumbnails.gd` | Camera Cut thumbnails: renders what a cut's camera sees at a frame (scene at that time) in an offscreen `SubViewport` sharing the edited scene's world, one per editor frame once edits settle, and caches them |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes. Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
 | `float_window.gd` | Godot 4.5: the separate window the panel floats in. Editor style background, passes unused key presses to the main editor window so editor shortcuts keep working |
-| `updater.gd` | Update check and install from GitHub Releases (see "Updating"). `check` (silent, 5 s after editor start), `install` (download, replace the add-on folder, restart the editor), static `compare_versions`, `current_version`, `extract` |
+| `updater.gd` | Update check and install from GitHub Releases (see "Updating"). `check` (silent, 5 s after editor start, throttled: `is_due`, `round_open`, `parse_release`), `install` (download, replace the add-on folder, restart the editor), static `compare_versions`, `current_version`, `extract` |
 | `viewport_lock.gd` | Viewport Pilot (cameras only, relative follow of the editor view) and the four Lock candidates (A to D). Only the adopted one will stay (stage 5). The outliner camera lock uses B with any camera node (a CineCamera too) |
 
 ## Concepts
@@ -425,8 +425,15 @@ release zip replaces `res://addons/cine_sequencer/` (files no longer in the rele
 local changes in the folder are lost) and the editor restarts, saving open scenes first.
 
 Turn the check off with the project setting `cine_sequencer/update_check` (the development
-project does). Unauthenticated GitHub API calls allow 60 an hour per IP, far more than one per
-editor start needs.
+project does).
+
+The request is throttled together with the other toniqat plugins (godot-haptics' auto update),
+through one file in the editor data folder, `toniqat_update_check.cfg`, shared by every project:
+a plugin asks GitHub when its own last answer is older than 6 hours (`CHECK_INTERVAL`), or when
+another plugin found its check due in the same editor start (`[round] opened` is later than the
+start of the editor process), so the requests go out together. The editor starts in between read the
+cached answer (`[toniqat/godot-sequencer] tag / url / notes`): the "Update" button still shows.
+Both updaters must keep the same file name, keys and rules.
 
 Publishing a release (development repository): raise `version` in `plugin.cfg`, commit, then push
 a matching tag (PowerShell):

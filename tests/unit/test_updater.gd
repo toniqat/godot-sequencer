@@ -1,6 +1,7 @@
 extends "res://tests/test_base.gd"
-## editor/updater.gd without the network: version comparison and installing a release zip into a
-## scratch folder (files written, stale files deleted, a zip without plugin.cfg refused).
+## editor/updater.gd without the network: version comparison, the shared check throttle, reading a
+## release answer and installing a release zip into a scratch folder (files written, stale files
+## deleted, a zip without plugin.cfg refused).
 
 const Updater := preload("res://addons/cine_sequencer/editor/updater.gd")
 const TMP := "user://test_updater/"
@@ -19,6 +20,31 @@ func test_current_version_reads_plugin_cfg() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load("res://addons/cine_sequencer/plugin.cfg")
 	eq(Updater.current_version(), str(cfg.get_value("plugin", "version")), "plugin.cfg version")
+
+
+func test_throttle() -> void:
+	var st := ConfigFile.new()
+	ok(Updater.is_due(st, "a/b", 1000000), "never checked: due")
+	ok(not Updater.round_open(st, 1000000), "no round yet")
+	st.set_value("a/b", "checked", 1000000)
+	st.set_value("round", "opened", 1000000)
+	ok(not Updater.is_due(st, "a/b", 1000000 + Updater.CHECK_INTERVAL - 1), "inside the interval")
+	ok(Updater.is_due(st, "a/b", 1000000 + Updater.CHECK_INTERVAL), "interval over")
+	ok(Updater.is_due(st, "a/b", 999), "clock went back: due")
+	ok(Updater.is_due(st, "c/d", 1000001), "another plugin's check does not count")
+	ok(Updater.round_open(st, 999990), "round opened after this editor started")
+	ok(not Updater.round_open(st, 1000001), "round of an earlier editor start")
+
+
+func test_parse_release() -> void:
+	var rel := Updater.parse_release(JSON.stringify({"tag_name": "v0.3.0", "body": "notes", "assets": [
+		{"name": "other.zip", "browser_download_url": "x"},
+		{"name": "cine_sequencer-0.3.0.zip", "browser_download_url": "u"}]}))
+	eq(rel.tag, "v0.3.0", "tag")
+	eq(rel.url, "u", "the add-on zip")
+	eq(rel.notes, "notes", "notes")
+	eq(Updater.parse_release("<html>").tag, "", "not JSON")
+	eq(Updater.parse_release(JSON.stringify({"tag_name": "v1", "body": null})).notes, "", "null notes")
 
 
 func _zip(path: String, files: Dictionary) -> void:

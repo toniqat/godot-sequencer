@@ -3,7 +3,9 @@ extends Node
 ## Update check and install from GitHub Releases. Editor only, no class_name.
 ## On editor start it asks the GitHub API for the latest release, silently: no message on network
 ## errors, no request when the project setting `cine_sequencer/update_check` is false (the
-## development project turns it off). When the release is newer than plugin.cfg's version it emits
+## development project turns it off). The request is throttled together with the other toniqat
+## plugins (see "Shared throttle"): the starts in between use the cached answer. When the release is
+## newer than plugin.cfg's version it emits
 ## `update_available`; the toolbar then shows its Update button. install() downloads the release
 ## asset `cine_sequencer-<version>.zip` (made by .github/workflows/release.yml), replaces
 ## res://addons/cine_sequencer/ with its `addons/cine_sequencer/` entries (files no longer in the
@@ -22,9 +24,22 @@ const TMP_ZIP := "user://cine_sequencer_update.zip"
 ## Seconds after editor start before the check, so it never slows the start.
 const START_DELAY := 5.0
 
+# --- Shared throttle ---------------------------------------------------------------------------------
+# One file in the editor data folder, shared by every project and every toniqat plugin. Keep these
+# rules the same in each plugin's updater (godot-haptics: android/addon/Haptics/updater.gd).
+#   [round] opened    unix time a plugin last found its check due
+#   [<REPO>] checked  unix time of this plugin's last answered check
+#   [<REPO>] ...      the answer, cached for the starts that skip the request
+# A plugin asks GitHub when its own check is older than CHECK_INTERVAL, or when another plugin
+# opened a round in this editor start (after this process started): the requests then go out
+# together, and nothing is asked again for CHECK_INTERVAL.
+const STATE_FILE := "toniqat_update_check.cfg"
+const CHECK_INTERVAL := 6 * 3600
+
 var latest_version := ""
 var _asset_url := ""
 var _busy := false
+var _due := false
 
 
 func _ready() -> void:
@@ -34,7 +49,48 @@ func _ready() -> void:
 	ProjectSettings.add_property_info({"name": CHECK_SETTING, "type": TYPE_BOOL})
 	if not bool(ProjectSettings.get_setting(CHECK_SETTING, true)):
 		return
+	var now := int(Time.get_unix_time_from_system())
+	var state := _load_state()
+	_due = is_due(state, REPO, now)
+	if _due:
+		# Before the delay: plugins that are not due see the round whatever the load order.
+		state.set_value("round", "opened", now)
+		_save_state(state)
 	get_tree().create_timer(START_DELAY).timeout.connect(check)
+
+
+static func is_due(state: ConfigFile, id: String, now: int) -> bool:
+	var age := now - int(state.get_value(id, "checked", 0))
+	return age < 0 or age >= CHECK_INTERVAL
+
+
+## True when a round was opened since this editor started (`started`: unix time, see _started()).
+static func round_open(state: ConfigFile, started: int) -> bool:
+	return int(state.get_value("round", "opened", 0)) >= started
+
+
+## Unix time this process started, a second early for the rounding.
+static func _started() -> int:
+	return int(Time.get_unix_time_from_system() - Time.get_ticks_msec() / 1000.0) - 1
+
+
+static func _state_path() -> String:
+	return EditorInterface.get_editor_paths().get_data_dir().path_join(STATE_FILE)
+
+
+static func _load_state() -> ConfigFile:
+	var state := ConfigFile.new()
+	state.load(_state_path())
+	return state
+
+
+## Loads again before writing: another plugin may have saved since.
+static func _save_state(changes: ConfigFile) -> void:
+	var state := _load_state()
+	for section in changes.get_sections():
+		for key in changes.get_section_keys(section):
+			state.set_value(section, key, changes.get_value(section, key))
+	state.save(_state_path())
 
 
 static func current_version() -> String:
@@ -56,31 +112,56 @@ static func compare_versions(a: String, b: String) -> int:
 	return 0
 
 
-## Silent check: failures only print with --verbose.
+## Tag, zip url and notes of a releases/latest answer. Tag "" when it is not one.
+static func parse_release(body: String) -> Dictionary:
+	# Not JSON.parse_string: that one prints an error for a body that is not JSON.
+	var json := JSON.new()
+	var data: Variant = json.data if json.parse(body) == OK else null
+	if not data is Dictionary:
+		return {"tag": "", "url": "", "notes": ""}
+	var url := ""
+	var assets: Variant = data.get("assets", [])
+	if assets is Array:
+		for asset in assets:
+			if not asset is Dictionary:
+				continue
+			var n := str(asset.get("name", ""))
+			if n.begins_with("cine_sequencer") and n.ends_with(".zip"):
+				url = str(asset.get("browser_download_url", ""))
+				break
+	var notes: Variant = data.get("body", "")
+	return {"tag": str(data.get("tag_name", "")), "url": url, "notes": str(notes) if notes != null else ""}
+
+
+## Silent check: failures only print with --verbose. Asks GitHub when the shared throttle allows
+## it, else reads the cached answer.
 func check() -> void:
 	if _busy:
 		return
 	_busy = true
-	var res := await _request(API_LATEST, "")
+	var now := int(Time.get_unix_time_from_system())
+	var state := _load_state()
+	if _due or round_open(state, _started()):
+		var res := await _request(API_LATEST, "")
+		if not res.is_empty():
+			var rel := parse_release((res.body as PackedByteArray).get_string_from_utf8())
+			if str(rel.tag) == "":
+				print_verbose("[Sequencer] update check: bad response")
+			else:
+				var changes := ConfigFile.new()
+				changes.set_value(REPO, "checked", now)
+				for key in rel:
+					changes.set_value(REPO, key, rel[key])
+				_save_state(changes)
+				state = _load_state()
 	_busy = false
-	if res.is_empty():
-		return
-	var data: Variant = JSON.parse_string(res.body.get_string_from_utf8())
-	if not data is Dictionary:
-		print_verbose("[Sequencer] update check: bad response")
-		return
-	var tag := str(data.get("tag_name", ""))
-	var url := ""
-	for asset in data.get("assets", []):
-		var n := str(asset.get("name", ""))
-		if n.begins_with("cine_sequencer") and n.ends_with(".zip"):
-			url = str(asset.get("browser_download_url", ""))
-			break
+	var tag := str(state.get_value(REPO, "tag", ""))
+	var url := str(state.get_value(REPO, "url", ""))
 	if tag == "" or url == "" or compare_versions(tag, current_version()) <= 0:
 		return
 	latest_version = tag.trim_prefix("v")
 	_asset_url = url
-	update_available.emit(latest_version, str(data.get("body", "")))
+	update_available.emit(latest_version, str(state.get_value(REPO, "notes", "")))
 
 
 func install() -> void:
