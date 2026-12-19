@@ -205,11 +205,15 @@ func play_range(from_marker: StringName, to_marker: StringName) -> Signal:
 
 
 func pause() -> void:
+	if _ctx != null and not _paused:
+		_evaluator.notify_paused(_ctx, true)
 	_paused = true
 	CineHaptics.stop(self, _haptic_state)
 
 
 func resume() -> void:
+	if _ctx != null and _paused:
+		_evaluator.notify_paused(_ctx, false)
 	_paused = false
 
 
@@ -668,6 +672,7 @@ func _end(forced: bool) -> void:
 func _end_silent(finishing := false) -> void:
 	_playing = false
 	_paused = false
+	_evaluator.notify_ended(_ctx)
 	_restore_tracks()
 	_release_adapters()
 	_free_spawned(finishing)

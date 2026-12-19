@@ -370,6 +370,43 @@ func haptic_rumble(start: float, end: float, weak: float, strong: float, opts :=
 	return h
 
 
+## A sound clip (stage 8, CineAudioTrack) from start to end: on the master Audio track when binding
+## is null, else on the binding's. opts: row (sub track), clip_in (where in the sound it starts),
+## volume_db, bus, ease_in / ease_out (fades).
+func audio(binding: CineBinding, start: float, end: float, stream: AudioStream, opts := {}) -> SectionHandle:
+	var tr: CineTrack
+	if binding == null:
+		tr = _master("Audio")
+	else:
+		for t in binding.tracks:
+			if t is CineAudioTrack:
+				tr = t
+		if tr == null:
+			tr = track(binding, "Audio").track
+	var o := opts.duplicate()
+	var vol: Variant = o.get("volume_db")
+	o.erase("volume_db")
+	o["stream"] = stream
+	var h := TrackHandle.new(self, tr).section(start, end, o)
+	if vol != null:
+		h.channel_key(&"volume_db", start, float(vol))
+	return h
+
+
+## An AnimationPlayer animation from start to end on the binding's Animation Player track (stage 8).
+## opts: clip_in, rate, ease_in / ease_out, row.
+func anim_player(binding: CineBinding, start: float, end: float, animation: StringName, opts := {}) -> SectionHandle:
+	var tr: CineTrack
+	for t in binding.tracks:
+		if t is CineAnimPlayerTrack:
+			tr = t
+	if tr == null:
+		tr = track(binding, "Animation Player").track
+	var o := opts.duplicate()
+	o["animation"] = animation
+	return TrackHandle.new(self, tr).section(start, end, o)
+
+
 func _master(type_name: String) -> CineTrack:
 	var tr: CineTrack = sequence.find_master(type_name)
 	if tr == null:

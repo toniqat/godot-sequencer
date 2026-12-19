@@ -79,6 +79,17 @@ func seeked(target: Object, ctx: CineContext) -> void:
 		h.seeked(self, target, ctx)
 
 
+## Called when the player pauses (on) or resumes (stage 8: the Audio track pauses its sounds).
+func paused(_target: Object, _ctx: CineContext, _on: bool) -> void:
+	pass
+
+
+## Called for every track when the playback session ends (finish, stop, abort, reload), before the
+## restore: free what the track made, put back what it took over.
+func ended(_target: Object, _ctx: CineContext) -> void:
+	pass
+
+
 ## [{name: StringName, type: CineChannel.ValueType, default: float, min: float, max: float}]
 ## Optional, for the editor outliner: group (channels with the same group name sit under one
 ## row: "Position" > X, Y, Z) and label (the row text instead of the channel name).

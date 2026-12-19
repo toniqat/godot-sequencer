@@ -402,6 +402,29 @@ func notify_seeked(ctx: CineContext) -> void:
 	ctx.current_binding = &""
 
 
+## Tells every track that playback paused (on) or resumed.
+func notify_paused(ctx: CineContext, on: bool) -> void:
+	for e in entries:
+		enter_scope(e, ctx)
+		ctx.current_binding = e.binding
+		e.track.paused(ctx.track_target(e.track, e.binding), ctx, on)
+		leave_scope(ctx)
+	ctx.current_binding = &""
+
+
+## Tells every track that the session ends (before the restore).
+func notify_ended(ctx: CineContext) -> void:
+	for e in entries:
+		enter_scope(e, ctx)
+		ctx.current_binding = e.binding
+		var target: Object = ctx.track_target(e.track, e.binding)
+		if target is Node and not is_instance_valid(target):
+			target = null
+		e.track.ended(target, ctx)
+		leave_scope(ctx)
+	ctx.current_binding = &""
+
+
 ## Every (track, binding) pair, for capture / restore (wrap each in enter_scope / leave_scope).
 func each_track() -> Array:
 	return entries

@@ -27,7 +27,7 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `cine_live.gd` | `CineLive` | Live link, game side (stage 8, TOOLS 5): players attach when the editor's debugger is connected; handles `cine:reload` / `seek` / `play` / `pause` / `start` (`on_start`: the project's hook) and sends `cine:state`. Inert in an exported game |
 | `cine_sequence.gd` | `CineSequence` | The asset: length, fps, bindings, master tracks, markers, `format_version`, editor `pins` (outliner rows pinned to the top), editor `folders` and `labels` (outliner folders, colour labels), editor `play_range` / `selection_range` |
 | `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene or built-in class), adapter, stand-in, enabled / locked for every track below it |
-| `cine_track.gd` | `CineTrack` | Track base: sections, enabled / locked, `removed_channels` (editor: channels the user removed) (the former `muted` loads as `enabled = not muted`), completion (keep / restore), mixer helper `mix()` |
+| `cine_track.gd` | `CineTrack` | Track base: sections, enabled / locked, `removed_channels` (editor: channels the user removed) (the former `muted` loads as `enabled = not muted`), completion (keep / restore), mixer helper `mix()`; hooks `seeked`, `paused`, `ended` (stage 8) |
 | `cine_track_handler.gd` | `CineTrackHandler` | Behaviour of a project track type (extension API) |
 | `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params |
 | `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted). Curve tools: `ease_to_cubic` (an ease segment as the closest weighted cubic), `fit` (few keys within a tolerance of dense samples), `reduce_range` |
@@ -37,7 +37,7 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `cine_context.gd` | `CineContext` | Per playback state handed to tracks; `bid()` maps a subsequence's binding ids to their scoped / mapped ids (`target`, `adapter` go through it) |
 | `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order (order, depth, index); `read_binding_at` reads one binding at another time. Subsequences: Sub / Shot children flattened under `Scope`s (child time, origin * offset, scoped ids, own captured state), `gate_markers` / `hold_sections` / `skip_events` in root time, `to_root`, cycle refusal |
 | `cine_player.gd` | `CinePlayer` | The player node |
-| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections |
+| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections; `audio()`, `anim_player()` (stage 8) |
 | `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
 | `tracks/transform_track.gd` | `CineTransformTrack` | Location, rotation (euler, optional quaternion slerp), scale, relative to the player origin |
 | `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
@@ -64,6 +64,8 @@ noise, shake, impulse, haptics and rigs done. Plan and design notes: `docs/` (Ko
 | `camera/rigs/rig_framing_track.gd` | `CineRigFramingTrack` | Rig Framing: a target group at a screen position and size; damping, dead / soft zones, collide |
 | `camera/rigs/rig_look_at_track.gd` | `CineRigLookAtTrack` | Rig Look-at: turn to a target at a screen position, damping |
 | `tracks/haptic_track.gd` | `CineHapticTrack` | Master: continuous rumble (channels weak, strong) and one-shot pulse keys |
+| `tracks/audio_track.gd` | `CineAudioTrack` | Stage 8: sound clips (master or binding, sub tracks): `stream`, `bus`, channel `volume_db`, fades by ease; plays through a made `AudioStreamPlayer` or the bound audio player; only while playing (seek stops, pause pauses, end frees) |
+| `tracks/anim_player_track.gd` | `CineAnimPlayerTrack` | Stage 8: an `AnimationPlayer`'s animation per section (`animation`), evaluated with `seek(position, true)` under manual processing; loop wraps, else holds |
 | `cine_haptics.gd` | `CineHaptics` | Haptic output: `haptic_sink`, else the `Haptics` autoload (godot-haptics), else `Input`; throttles continuous rumble |
 
 ### editor/

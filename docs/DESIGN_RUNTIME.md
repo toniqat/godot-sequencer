@@ -150,6 +150,25 @@ addons/cine_sequencer/
 | Audio | 바인딩(3D) 또는 마스터 | 구간 = AudioStream, 볼륨 채널 | 8단계. seek 시 재생 위치 맞춤 |
 | AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 8단계. `seek(local_t, true)` 로 평가 |
 
+Implemented (stage 8):
+
+- Audio (`tracks/audio_track.gd`, `CineAudioTrack`, master or binding, clips on sub tracks): params `stream`, `bus`;
+  channel `volume_db`; the ease weight fades it; local time = position in the sound, rate = speed (pitch follows).
+  A master track plays through an `AudioStreamPlayer` it makes under the CinePlayer; a binding through the bound node
+  when it is an `AudioStreamPlayer` / 2D / 3D (first sub track), else a player made under the node. Only playback
+  sounds: a seek stops it, the next played frame starts it at the matching place (re-synced past 0.15 s of drift),
+  pause pauses it, the end stops it and frees the players it made. Not done: waveform drawing, dropping a sound file
+  on the timeline.
+- Animation Player (`tracks/anim_player_track.gd`, `CineAnimPlayerTrack`): param `animation`; the bound
+  `AnimationPlayer` (or the bound node's first one) is switched to manual processing during the session and evaluated
+  with `seek(position, true)` (seek equals play); a looping animation wraps, another holds its end; overlapping
+  sections: the larger ease weight wins. At the end its processing mode comes back; KEEP leaves it paused on the last
+  pose, RESTORE puts back the animation and position it had.
+- New track hooks for them: `CineTrack.paused(target, ctx, on)` and `ended(target, ctx)` (CinePlayer pause / resume
+  and the end of a session, through `CineEvaluator.notify_paused` / `notify_ended`); `CineContext.track_state` for
+  per session objects. Builder: `audio(binding_or_null, start, end, stream, opts)`, `anim_player(binding, start, end,
+  animation, opts)`.
+
 ### 3.6 CineChannel 과 키 보간
 
 키 = (시간, 값, 보간 모드, 입력 / 출력 탄젠트, 입력 / 출력 가중치, 플래그).

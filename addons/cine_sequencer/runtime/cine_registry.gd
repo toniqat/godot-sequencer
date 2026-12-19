@@ -24,6 +24,8 @@ const BUILTIN_TRACKS := {
 	"Rig Look-at": "res://addons/cine_sequencer/runtime/camera/rigs/rig_look_at_track.gd",
 	"Sub": "res://addons/cine_sequencer/runtime/tracks/sub_track.gd",
 	"Shot": "res://addons/cine_sequencer/runtime/tracks/shot_track.gd",
+	"Audio": "res://addons/cine_sequencer/runtime/tracks/audio_track.gd",
+	"Animation Player": "res://addons/cine_sequencer/runtime/tracks/anim_player_track.gd",
 }
 
 const BUILTIN_INFO := {
@@ -51,6 +53,9 @@ const BUILTIN_INFO := {
 	# Subsequences: the track itself does nothing, its child's tracks keep their own order.
 	"Sub": {"menu": "Subsequence", "order": -500, "master": true},
 	"Shot": {"menu": "Shot", "order": -500, "master": true},
+	# Stage 8: sound clips (master or on a binding), an AnimationPlayer's animations.
+	"Audio": {"menu": "Audio", "order": 900, "master_ok": true, "lanes": true},
+	"Animation Player": {"menu": "Animation Player", "order": 100},
 }
 
 static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}

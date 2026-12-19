@@ -42,6 +42,9 @@ var pre: Dictionary = {}
 var gates_open: Dictionary = {}
 ## Free form flags a project can use.
 var flags: Dictionary = {}
+## Per track runtime objects of this session (stage 8: the Audio track's sound players), keyed by
+## the track (its own key format).
+var track_state: Dictionary = {}
 ## Camera: result of the cut track this frame (null = no cut active) and its camera binding.
 var camera_out: CineCameraState
 var camera_binding: StringName = &""
@@ -109,16 +112,19 @@ func bid(binding_id: StringName) -> StringName:
 	return id_map.get(binding_id, binding_id)
 
 
+## The bound node (null when unbound or already freed, as at the end of a session in teardown).
 func target(binding_id: StringName) -> Node:
-	return targets.get(bid(binding_id))
+	var n: Variant = targets.get(bid(binding_id))
+	return n if n != null and is_instance_valid(n) else null
 
 
 ## The adapter object of a binding, or the node itself when it has no adapter.
 func adapter(binding_id: StringName) -> Object:
 	var id := bid(binding_id)
 	if adapters.has(id):
-		return adapters[id]
-	return targets.get(id)
+		var a: Variant = adapters[id]
+		return a if a != null and is_instance_valid(a) else null
+	return target(binding_id)
 
 
 ## What a track writes to: the adapter for tracks that want it (project tracks, Event method
