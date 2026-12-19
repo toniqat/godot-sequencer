@@ -10,6 +10,7 @@ const FloatWindow := preload("res://addons/cine_sequencer/editor/float_window.gd
 const Updater := preload("res://addons/cine_sequencer/editor/updater.gd")
 const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
 const RenderMovie := preload("res://addons/cine_sequencer/editor/render_movie.gd")
+const LiveEditor := preload("res://addons/cine_sequencer/editor/live_editor.gd")
 const CameraGizmo := preload("res://addons/cine_sequencer/editor/camera_gizmo.gd")
 
 ## Project metadata section for the floating window state (4.5 only).
@@ -24,6 +25,7 @@ var _dock: Node
 ## Godot 4.5: the separate window the panel is in while it floats. Null while it is in the bottom panel.
 var _float_win: Window
 var _camera_gizmo: EditorNode3DGizmoPlugin
+var _live: EditorDebuggerPlugin
 
 
 func _enter_tree() -> void:
@@ -52,6 +54,10 @@ func _enter_tree() -> void:
 	_panel.custom_minimum_size = Vector2(0, 260)
 	_add_panel()
 	_panel.setup_editor()
+	# Live link with the game the editor runs (TOOLS 5).
+	_live = LiveEditor.new()
+	add_debugger_plugin(_live)
+	_panel.set_live(_live)
 	# Silent update check against GitHub Releases (editor/updater.gd), freed with the panel.
 	var updater := Updater.new()
 	_panel.updater = updater
@@ -63,6 +69,9 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	if _live != null:
+		remove_debugger_plugin(_live)
+		_live = null
 	if _camera_gizmo != null:
 		remove_node_3d_gizmo_plugin(_camera_gizmo)
 		_camera_gizmo = null

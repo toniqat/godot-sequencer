@@ -53,6 +53,7 @@ var sim_btn: Button
 var curves_btn: Button
 var ripple_btn: Button
 var check_btn: Button
+var live_btn: Button
 var sub_back_btn: Button
 var view_menu: MenuButton
 var markers_menu: MenuButton
@@ -120,6 +121,8 @@ func build() -> void:
 	add_child(lock_opt)
 	sim_btn = make_toggle(self, "Timer", "Simulate", "Simulation preview: camera rig damping (Look-at, Framing) shows while playing. Off: every frame shows the settled framing", func(on): panel.set_simulate(on))
 	curves_btn = make_toggle(self, "Curve", "Curves", "Curve editor: the selected tracks' channels as graphs over the timeline (keys, tangents, framing)", func(on): panel.set_curves(on))
+	live_btn = make_toggle(self, "Signals", "Live", "Live link: edits, scrubbing and play / pause reach the game the editor runs (Run Project). Seeking there does not fire game events", func(on): panel.set_live_on(on))
+	live_btn.disabled = true
 	check_btn = make_button(self, "StatusSuccess", "Check", "Sequence checks (missing nodes, cameras, sequences, ease presets, out of range sections, track checks). Click: the list", func(): panel.open_check_list())
 	ripple_btn = make_toggle(self, "ShiftRight", "Ripple", "Ripple: deleting or trimming a section moves the later sections of its track with it", func(on): panel.ripple = on)
 	view_menu = MenuButton.new()
@@ -316,6 +319,8 @@ func _fill_view_menu() -> void:
 	pm.add_check_item("Motion Trail (selected binding)", 23)
 	pm.set_item_checked(pm.get_item_index(23), bool(o.get("trail", false)))
 	pm.add_item("Render Movie...", 50)
+	pm.add_item("Live: Start in the Game", 51)
+	pm.set_item_disabled(pm.get_item_index(51), not panel.live_connected())
 	pm.add_separator("Viewport")
 	for i in 4:
 		pm.add_radio_check_item("3D View %d" % (i + 1), 30 + i)
@@ -353,6 +358,8 @@ func _on_view_id(id: int) -> void:
 		panel.set_view_opt("trail", not bool(o.get("trail", false)))
 	elif id == 50:
 		panel.ask_render_movie()
+	elif id == 51:
+		panel.live_start()
 	else:
 		for c in _VIEW_CHECKS:
 			if c[0] == id:

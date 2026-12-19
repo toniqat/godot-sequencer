@@ -213,6 +213,19 @@ ROADMAP 1단계).
 - 전송 주기 제한: 드래그 중에는 초당 10회로 묶는다.
 - seek 는 순수 평가 덕분에 안전하지만, 게임 쪽의 Event 는 seek 에서 발동하지 않는다는 점을 패널에 표시한다.
 
+Implemented (stage 8): game side `runtime/cine_live.gd` (`CineLive`, static): every `CinePlayer` attaches itself in
+`_ready` when the editor's debugger is connected (nothing happens otherwise, nor in an exported game) and sends
+`cine:state` [path, time, playing, paused, waiting at a gate, unresolved possess ids] ten times a second while it has
+a session. Editor side `editor/live_editor.gd` (an `EditorDebuggerPlugin`) and the toolbar's "Live" toggle (enabled
+while a game runs; its tooltip shows the game's state). With Live on: an edit (also during a drag, ten times a
+second at most) saves a copy of the root sequence to `user://cine_live/<name>.tres` with its subsequences copied in
+(so unsaved edits of a shot reach the game too) and sends `cine:reload` [path, file]; the game's players of that path
+reload it at their current time. A scrub sends `cine:seek` [path, root time] (pauses the game's player, game events
+do not fire), the editor's play / stop sends `cine:play` / `cine:pause`. View > "Live: Start in the Game" sends
+`cine:start` [path]: the project's `CineLive.on_start` hook (the demo plays the cutscene of that file). Players are
+matched by the sequence file they play (a reloaded copy keeps its original path in meta `cine_live_path`). Not done:
+gate state shown in the timeline, a "reload" that keeps game-side edits.
+
 ## 6. 만들지 않는 것
 
 - 멀티 테이크 관리 UI, 슬레이트, 타임코드: UE Take Recorder 에 있지만 이 규모에서는 불필요.

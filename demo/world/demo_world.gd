@@ -66,6 +66,11 @@ func _ready() -> void:
 		elif a == "--quit":
 			quit_when_done = true
 	Register.register()
+	# Live link: the editor's "Start in the Game" plays a demo cutscene by its file.
+	CineLive.on_start = func(path: String):
+		for k in SEQUENCES:
+			if SEQUENCES[k] == path and not player.is_active():
+				_play(k)
 	# The hero is made by game code at runtime, as player characters usually are.
 	hero = load(CHARACTER).instantiate()
 	hero.name = "Hero"
@@ -88,6 +93,11 @@ func _ready() -> void:
 		recorder = load(_TOOLS).new()
 		add_child(recorder)
 		recorder.saved.connect(func(n, json, _ref): print("RECORDED %s %s" % [n, json]))
+
+
+func _exit_tree() -> void:
+	# A project callable in a static variable crashes at exit otherwise.
+	CineLive.on_start = Callable()
 
 
 func _process(_delta: float) -> void:

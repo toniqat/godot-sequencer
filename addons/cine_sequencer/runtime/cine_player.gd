@@ -96,6 +96,8 @@ const _EPS := 1e-6
 
 
 func _ready() -> void:
+	if not Engine.is_editor_hint():
+		CineLive.attach(self)   # the editor's live link, only when run from the editor
 	if autoplay and sequence != null and not Engine.is_editor_hint():
 		play.call_deferred()
 
@@ -103,6 +105,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint() and not in_editor:
 		return
+	if _ctx != null:
+		CineLive.tick(self)
 	if not _playing or _paused:
 		return
 	var dt := delta
@@ -116,6 +120,7 @@ func _process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	CineLive.detach(self)
 	if _ctx != null:
 		abort()
 

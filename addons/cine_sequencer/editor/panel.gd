@@ -29,6 +29,7 @@ const PreviewWindow := preload("res://addons/cine_sequencer/editor/preview_windo
 const MotionTrail := preload("res://addons/cine_sequencer/editor/motion_trail.gd")
 const Validator := preload("res://addons/cine_sequencer/editor/validator.gd")
 const RenderMovie := preload("res://addons/cine_sequencer/editor/render_movie.gd")
+const LiveEditor := preload("res://addons/cine_sequencer/editor/live_editor.gd")
 
 ## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
 ## and of the value type of a Property track.
@@ -738,6 +739,7 @@ func _on_edited() -> void:
 	_trail_dirty = true
 	_checks_dirty = true
 	_checks_wait = 1.0
+	_live_reload = true
 
 
 func _on_history_changed() -> void:
@@ -749,6 +751,7 @@ func _on_history_changed() -> void:
 
 
 func edited_live() -> void:
+	_live_reload = true   # sent at most ten times a second while dragging
 	_apply_range()   # a ruler handle drag changes the playback range
 	preview.refresh()
 	thumbs.invalidate()
@@ -930,6 +933,7 @@ func _process(_delta: float) -> void:
 	_sync_scene_nodes()
 	_update_trail(_delta)
 	_update_checks(_delta)
+	_update_live(_delta)
 
 
 # --- sequence checks (stage 8, DESIGN_EDITOR 12) ------------------------------------------------------
@@ -996,6 +1000,93 @@ func _on_check_picked(i: int) -> void:
 		scrub(clampf(float(m.t), 0.0, sequence.length))
 	if m.section != null:
 		timeline.frame_range(m.section.start, m.section.end)
+
+
+# --- live link (stage 8, TOOLS 5) ---------------------------------------------------------------------
+
+var _live: EditorDebuggerPlugin
+var _live_on := false
+var _live_reload := false
+var _live_seek := NAN
+var _live_wait := 0.0
+var _live_was_playing := false
+## The game's last state: [path, time, playing, paused, waiting, unresolved ids].
+var live_state: Array = []
+
+
+func set_live(live: EditorDebuggerPlugin) -> void:
+	_live = live
+	live.sessions_changed.connect(_on_live_sessions)
+	live.state_received.connect(_on_live_state)
+
+
+func live_connected() -> bool:
+	return _live != null and _live.is_connected_to_game()
+
+
+func _on_live_sessions() -> void:
+	var on := live_connected()
+	_toolbar.live_btn.disabled = not on
+	if not on:
+		_toolbar.live_btn.set_pressed_no_signal(false)
+		_live_on = false
+		live_state = []
+		_toolbar.live_btn.text = "Live" if _toolbar.live_btn.icon == null else ""
+	log_line("Live: the game is %s" % ("running" if on else "stopped"))
+
+
+func set_live_on(on: bool) -> void:
+	_live_on = on and live_connected()
+	if _live_on:
+		_live_reload = true
+		_live_wait = 0.0
+
+
+## The path the game knows the edited cutscene by: the root sequence's file.
+func _live_path() -> String:
+	var r := root_sequence()
+	return r.resource_path if r != null else ""
+
+
+func live_start() -> void:
+	if live_connected() and sequence != null:
+		_live.send("cine:start", [_live_path()])
+
+
+## Sends what changed, at most ten times a second (an edit: the copy; a scrub: the time).
+func _update_live(delta: float) -> void:
+	if not _live_on or sequence == null:
+		return
+	var playing := preview.is_playing()
+	if playing != _live_was_playing:
+		_live_was_playing = playing
+		_live.send("cine:play" if playing else "cine:pause", [_live_path()])
+	_live_wait -= delta
+	if _live_wait > 0.0:
+		return
+	if _live_reload:
+		_live_reload = false
+		_live_wait = 0.1
+		var file := LiveEditor.save_live_copy(root_sequence())
+		if file != "":
+			_live.send("cine:reload", [_live_path(), file])
+	elif not is_nan(_live_seek):
+		_live.send("cine:seek", [_live_path(), _live_seek])
+		_live_seek = NAN
+		_live_wait = 0.1
+
+
+func _on_live_state(data: Array) -> void:
+	live_state = data
+	if data.size() < 6 or str(data[0]) != _live_path():
+		return
+	var tip := "Live: game at %s, %s" % [Transport.format_time(float(data[1]), sequence.fps if sequence else 30, show_frames),
+			"playing" if bool(data[2]) and not bool(data[3]) else "paused"]
+	if bool(data[4]):
+		tip += ", waiting at a gate"
+	if not (data[5] as Array).is_empty():
+		tip += ", not found: " + ", ".join(PackedStringArray(data[5]))
+	_toolbar.live_btn.tooltip_text = tip
 
 
 # --- movie render (stage 8, DESIGN_EDITOR 12) ---------------------------------------------------------
@@ -1189,6 +1280,8 @@ func _trail_input(camera: Camera3D, event: InputEvent) -> bool:
 
 func _on_time_changed(t: float) -> void:
 	time = t
+	if _live_on and not preview.is_playing():
+		_live_seek = preview.to_root(t)
 	_transport.update_time(time, sequence, show_frames, preview.is_playing())
 	timeline.follow_time(time, preview.is_playing())
 	timeline.queue_redraw()

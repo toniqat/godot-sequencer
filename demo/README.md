@@ -19,7 +19,7 @@ plays three cutscenes. The plugin never references this folder.
 | `cutscenes/sequences.gd` | The sequences built with `CineBuilder`: `build_pickup()` (A, ported from the code, the walk as a gate) `build_duet()` (B: one dolly camera, poses on two characters, two dialogue lines with gates, fade in / out) and `build_camera()` (C: the camera rigs as three Shot sections, `build_camera_shots()`: a rail shot watching the hero's head with handheld noise, a cut to an orbit, an arc blend from the orbit shot into a framed two shot, an impulse; the shots map their actor bindings onto the root's) |
 | `sequences/pickup.tres`, `sequences/duet.tres`, `sequences/camera.tres` | The saved sequences (generated) |
 | `sequences/camera_shot_rail.tres`, `_orbit`, `_two` | Cutscene C's shots, each its own file (generated; the root's Shot sections reference them, a shot can get takes) |
-| `world/demo_world.tscn`, `world/demo_world.gd` | The demo "game": spawns the hero at runtime and binds it, game camera that follows it, item, friend, camera rail, HUD; plays the cutscenes; command line options below |
+| `world/demo_world.tscn`, `world/demo_world.gd` | The demo "game": spawns the hero at runtime and binds it, the live link hook (`CineLive.on_start` plays the cutscene of a file), game camera that follows it, item, friend, camera rail, HUD; plays the cutscenes; command line options below |
 | `golden/pickup.golden.json` | Recording of the code version of A (default start, 30 fps). `tests/run_golden.gd` compares the sequence version with it |
 | `build_demo.gd` | Regenerates the character, the world scene and the sequences |
 
