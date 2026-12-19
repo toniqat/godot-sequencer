@@ -26,6 +26,7 @@ const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
 const Shortcuts := preload("res://addons/cine_sequencer/editor/shortcuts.gd")
 const Overlay := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd")
 const PreviewWindow := preload("res://addons/cine_sequencer/editor/preview_window.gd")
+const MotionTrail := preload("res://addons/cine_sequencer/editor/motion_trail.gd")
 
 ## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
 ## and of the value type of a Property track.
@@ -143,6 +144,12 @@ var _cam_lock: Resource
 var view_opts := {"aspect": 0, "thirds": false, "cross": false, "safe": false, "shake": true,
 		"window": false, "viewport": 0}
 var _preview_win: Window
+## Motion Trail (View menu, DESIGN_EDITOR 9.3): the selected binding's path in the 3D view.
+var _trail := MotionTrail.new()
+var _trail_dirty := true
+var _trail_wait := 0.0
+## While a trail key is dragged: {index, start: world position, values: {channel: value}, node}.
+var _trail_drag := {}
 var _overlay_lock := -1
 var _scene_player: CinePlayer
 ## Entered subsequences (stage 7): [{seq: the parent sequence, section: the Sub / Shot section}],
@@ -715,6 +722,7 @@ func _on_edited() -> void:
 	_refresh_view()
 	preview.refresh()
 	thumbs.invalidate()
+	_trail_dirty = true
 
 
 func _on_history_changed() -> void:
@@ -905,6 +913,114 @@ func _process(_delta: float) -> void:
 		_transport.update_time(time, sequence, show_frames, true)
 	_check_gizmo_edits()
 	_sync_scene_nodes()
+	_update_trail(_delta)
+
+
+# --- Motion Trail (stage 8, DESIGN_EDITOR 9.3) ----------------------------------------------------------
+
+## The binding the trail follows: the selected binding, else the selected track's.
+func _trail_binding() -> CineBinding:
+	if sel.binding != null:
+		return sel.binding
+	if sel.track != null:
+		return cmd.binding_of_track(sel.track)
+	return null
+
+
+func _trail_id(b: CineBinding) -> StringName:
+	var sc := preview.focus_scope()
+	return CineEvaluator.scoped_id(sc, b.id) if sc != null else b.id
+
+
+## Recomputes the trail after an edit or a selection change (at most 4 times a second, not while
+## playing or dragging one of its keys).
+func _update_trail(delta: float) -> void:
+	var on := bool(view_opts.get("trail", false)) and sequence != null and preview.is_ready()
+	if not on:
+		if not _trail.is_empty():
+			_trail.clear()
+			if plugin != null:
+				plugin.update_overlays()
+		return
+	var b := _trail_binding()
+	if b != _trail.binding:
+		_trail_dirty = true
+	if not _trail_dirty or preview.is_playing() or not _trail_drag.is_empty():
+		return
+	_trail_wait -= delta
+	if _trail_wait > 0.0:
+		return
+	_trail_wait = 0.25
+	_trail_dirty = false
+	var node := preview.node_of(b.id) as Node3D if b != null else null
+	if node == null:
+		_trail.clear()
+	else:
+		var pb := TimelineView.play_bounds(sequence)
+		_trail.compute(b, _trail_id(b), node, preview.context(),
+				MotionTrail.sample_times(pb.x, pb.y, sequence.fps), preview.to_root)
+	if plugin != null:
+		plugin.update_overlays()
+
+
+## The editor 3D view an overlay or camera belongs to, and the overlay / viewport size ratio.
+static func _view_scale(vp: Viewport) -> Vector2:
+	var c := vp.get_parent() as Control if vp != null else null
+	if c == null or vp.get_visible_rect().size.x <= 0.0:
+		return Vector2.ONE
+	return c.size / vp.get_visible_rect().size
+
+
+func _trail_input(camera: Camera3D, event: InputEvent) -> bool:
+	if _trail.keys.is_empty() or camera == null:
+		return false
+	var scale := _view_scale(camera.get_viewport())
+	if event is InputEventMouseMotion:
+		if _trail_drag.is_empty():
+			var h := _trail.key_at(camera, event.position, scale)
+			if h != _trail.hover:
+				_trail.hover = h
+				plugin.update_overlays()
+			return false
+		var k: Dictionary = _trail.keys[_trail_drag.index]
+		var p: Variant = MotionTrail.drag_point(camera, _trail_drag.start, event.position, scale)
+		if p == null:
+			return true
+		var d := MotionTrail.local_delta(k.track, _trail_drag.node, preview.context().origin, p - _trail_drag.start)
+		var vals := {}
+		for i in 3:
+			var n: StringName = MotionTrail.LOC[i]
+			if _trail_drag.values.has(n):
+				vals[n] = float(_trail_drag.values[n]) + d[i]
+		cmd.set_key_values_live(k.section, k.local_t, vals)
+		k.pos = p
+		plugin.update_overlays()
+		return true
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			var i := _trail.key_at(camera, event.position, scale)
+			if i < 0:
+				return false
+			var k: Dictionary = _trail.keys[i]
+			if cmd.frozen(k.track):
+				warn("Motion Trail: the track is locked")
+				return true
+			var vals := {}
+			for n in MotionTrail.LOC:
+				var c: CineChannel = k.section.channels.get(n)
+				if c != null:
+					var ki := KeyOps.find_key(c, k.local_t)
+					vals[n] = c.values[ki] if ki >= 0 else c.sample(k.local_t)
+			_trail_drag = {"index": i, "start": k.pos, "values": vals, "node": preview.node_of(_trail.binding.id)}
+			cmd.begin("Move trail key")
+			return true
+		if not _trail_drag.is_empty():
+			_trail_drag = {}
+			cmd.commit()
+			_trail_dirty = true
+			_trail_wait = 0.0
+			return true
+	return false
 
 
 func _on_time_changed(t: float) -> void:
@@ -3314,6 +3430,8 @@ func toggle_lock() -> void:
 ## While the view is locked (and not piloting) a left click does not pick: the view shows the cut
 ## camera, not the editor camera the picking would use (DESIGN_EDITOR 9.2).
 func forward_3d_gui_input(_camera: Camera3D, event: InputEvent) -> int:
+	if bool(view_opts.get("trail", false)) and _trail_input(_camera, event):
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	if _lock != null and _lock.lock_mode != ViewportLock.LockMode.OFF and not _lock.is_piloting() \
 			and event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		return EditorPlugin.AFTER_GUI_INPUT_STOP
@@ -3322,6 +3440,13 @@ func forward_3d_gui_input(_camera: Camera3D, event: InputEvent) -> int:
 
 ## Guides over the locked 3D view (View menu).
 func draw_over_viewport(overlay: Control) -> void:
+	if not _trail.is_empty():
+		for i in 4:
+			var vp := EditorInterface.get_editor_viewport_3d(i)
+			if vp != null and vp.get_parent() != null and vp.get_parent().get_parent() != null \
+					and vp.get_parent().get_parent().is_ancestor_of(overlay):
+				_trail.draw(overlay, vp.get_camera_3d(), _view_scale(vp))
+				break
 	if _lock == null or _lock.lock_mode == ViewportLock.LockMode.OFF:
 		return
 	if not _overlay_matches(overlay):
@@ -3356,6 +3481,9 @@ func set_view_opt(key: String, value: Variant) -> void:
 	match key:
 		"thumbs":
 			timeline.queue_redraw()
+		"trail":
+			_trail_dirty = true
+			_trail_wait = 0.0
 		"shake":
 			if preview.is_ready():
 				preview.player.editor_shake = bool(value)

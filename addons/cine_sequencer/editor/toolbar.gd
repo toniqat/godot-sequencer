@@ -301,6 +301,8 @@ func _fill_view_menu() -> void:
 	pm.set_item_checked(pm.get_item_index(21), bool(o.get("window", false)))
 	pm.add_check_item("Cut Thumbnails", 22)
 	pm.set_item_checked(pm.get_item_index(22), bool(o.get("thumbs", true)))
+	pm.add_check_item("Motion Trail (selected binding)", 23)
+	pm.set_item_checked(pm.get_item_index(23), bool(o.get("trail", false)))
 	pm.add_separator("Viewport")
 	for i in 4:
 		pm.add_radio_check_item("3D View %d" % (i + 1), 30 + i)
@@ -334,6 +336,8 @@ func _on_view_id(id: int) -> void:
 		panel.set_view_opt("window", not bool(o.get("window", false)))
 	elif id == 22:
 		panel.set_view_opt("thumbs", not bool(o.get("thumbs", true)))
+	elif id == 23:
+		panel.set_view_opt("trail", not bool(o.get("trail", false)))
 	else:
 		for c in _VIEW_CHECKS:
 			if c[0] == id:

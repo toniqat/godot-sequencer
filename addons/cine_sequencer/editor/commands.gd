@@ -1040,6 +1040,30 @@ static func key_channels(k: Dictionary) -> Array:
 	return out
 
 
+## Sets the values of the keys at local time lt of a section's channels (live; Motion Trail drag).
+## values: {channel name: value}; a channel without a key there gets one, a missing channel is left
+## alone.
+func set_key_values_live(s: CineSection, lt: float, values: Dictionary) -> void:
+	if frozen(track_of_section(s)):
+		return
+	touch(s)
+	for n in values:
+		var c: CineChannel = s.channels.get(n)
+		if c != null:
+			touch(c)
+	revert()
+	for n in values:
+		var c: CineChannel = s.channels.get(n)
+		if c == null:
+			continue
+		var i := KeyOps.find_key(c, lt)
+		if i >= 0:
+			c.values[i] = float(values[n])
+		else:
+			c.add_key(lt, values[n], CineChannel.Interp.CUBIC)
+	live()
+
+
 ## Moves keys by dt seconds of sequence time (live). keep_original: copy instead (Alt + drag).
 ## Keys of one channel move together, so a key may pass over another selected key.
 ## Returns the moved keys (selection entries at their new times).

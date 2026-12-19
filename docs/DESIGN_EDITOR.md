@@ -495,6 +495,14 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
   4:3, 1:1, 9:16 or none, the area outside masked; thirds; centre cross; safe frames 90 % / 80 %.
   The letterbox track link is left to projects. The frustum is a gizmo on every `CineCamera`
   (`camera_gizmo.gd`), shown when locked too.
+- Motion Trail implemented (stage 8, `motion_trail.gd`): View > Motion Trail shows the path of the selected
+  binding (or the selected track's binding) over the playback range (the whole sequence without one), one sample
+  per frame up to 600, in every 3D view. Samples come from `CineEvaluator.read_binding_at` (only that binding's
+  tracks run at the sample time, then the current frame is put back): a rig camera's path is right, but other
+  bindings stay at the current frame. Bigger dots are the location keys of its Transform tracks; dragging one
+  moves the key in the plane facing the view (through the sequence origin or the parent node, one undo step).
+  Recomputed after an edit or a selection change, at most 4 times a second, not while playing. Not done: the
+  "N frames around the playhead" range, a "Transform only" mode.
 
 ## 10. 커브 에디터
 

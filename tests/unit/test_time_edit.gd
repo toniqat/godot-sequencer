@@ -240,3 +240,68 @@ func test_folders_and_labels() -> void:
 	ok(not seq.labels.has(c1.id), "label removed")
 	ur.undo()
 	ok(seq.labels.has(c1.id), "undo")
+
+
+# --- Motion Trail (stage 8, DESIGN_EDITOR 9.3) ---------------------------------------------------------
+
+const MotionTrail := preload("res://addons/cine_sequencer/editor/motion_trail.gd")
+
+
+func test_motion_trail_path_and_keys() -> void:
+	var b := CineBuilder.new(2.0, 10)
+	var box_b := b.possess("box", {path = "TrailBox"})
+	b.transform(box_b).pos_key(0.0, Vector3.ZERO).pos_key(1.0, Vector3(2, 0, 0), "linear").pos_key(2.0, Vector3(2, 0, 4))
+	var seq := b.build()
+	var box := add_node(Node3D.new(), "TrailBox") as Node3D
+	var p := make_player(seq)
+	p.seek(0.5)
+	var at := MotionTrail.sample_times(0.0, 2.0, seq.fps)
+	eq(at.size(), 21, "one sample per frame")
+	var tr = MotionTrail.new()
+	tr.compute(seq.bindings[0], &"box", box, p.context(), at)
+	eq(tr.points.size(), 21, "points")
+	near_v3(tr.points[10], Vector3(2, 0, 0), 1e-4, "at 1 s")
+	near_v3(tr.points[0], Vector3.ZERO, 1e-4, "at 0")
+	near_v3(box.position, Vector3(1, 0, 0), 1e-4, "the node is back at the current frame")
+	eq(tr.keys.size(), 3, "three position keys")
+	near_v3(tr.keys[2].pos, Vector3(2, 0, 4), 1e-4, "key position")
+	eq(MotionTrail.sample_times(0.0, 100.0, 30).size(), MotionTrail.MAX_SAMPLES, "capped")
+	# Drag math: a camera looking down -Z; a screen move goes along the plane facing it.
+	var cam := Camera3D.new()
+	var vp := SubViewport.new()
+	vp.size = Vector2i(200, 100)
+	tree.root.add_child(vp)
+	vp.add_child(cam)
+	cam.position = Vector3(0, 0, 10)
+	var sp: Vector2 = MotionTrail.screen_of(cam, Vector3.ZERO)
+	near(sp.x, 100.0, 1e-3, "centre")
+	var moved: Vector3 = MotionTrail.drag_point(cam, Vector3.ZERO, sp + Vector2(10, 0))
+	near(moved.z, 0.0, 1e-4, "stays on the plane")
+	ok(moved.x > 0.0, "moves right")
+	eq(tr.key_at(cam, MotionTrail.screen_of(cam, Vector3(2, 0, 0)) + Vector2(3, 0)), 1, "hit the key dot")
+	var parent := add_node(Node3D.new(), "TrailParent") as Node3D
+	parent.rotation_degrees.y = 90.0
+	var child := Node3D.new()
+	parent.add_child(child)
+	var xt := CineTransformTrack.new()
+	xt.use_origin = false
+	near_v3(MotionTrail.local_delta(xt, child, Transform3D(), Vector3(1, 0, 0)), Vector3(0, 0, 1), 1e-4, "through the parent")
+	xt.use_origin = true
+	near_v3(MotionTrail.local_delta(xt, child, Transform3D(), Vector3(1, 0, 0)), Vector3(1, 0, 0), 1e-4, "through the origin")
+	p.abort()
+
+
+func test_set_key_values_live() -> void:
+	var seq := _seq([[0.0, 4.0]])
+	var s: CineSection = _tr(seq).sections[0]
+	var c := s.ensure_channel(&"value")
+	c.add_key(1.0, 2.0)
+	var cmd = Commands.new(ur, seq)
+	cmd.begin("Move")
+	cmd.set_key_values_live(s, 1.0, {&"value": 5.0, &"nope": 1.0})
+	cmd.set_key_values_live(s, 1.0, {&"value": 7.0})
+	cmd.commit()
+	near(c.values[0], 7.0, 1e-9, "set")
+	ok(not s.channels.has(&"nope"), "a missing channel is left alone")
+	ur.undo()
+	near(c.values[0], 2.0, 1e-9, "undo")
