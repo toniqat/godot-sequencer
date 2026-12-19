@@ -1535,3 +1535,167 @@ func test_nudge_cut_and_jump_times() -> void:
 	near(TimelineView.next_time(marks, 0.0, 1), 3.0, 1e-6, "next marker")
 	var only_keys: Array = tl.nav_times(true, false, false)
 	ok(is_inf(TimelineView.next_time(only_keys, 2.0, 1)), "keys only: no bound after the last key")
+
+
+const RangeBar := preload("res://addons/cine_sequencer/editor/range_bar.gd")
+const Transport := preload("res://addons/cine_sequencer/editor/transport.gd")
+
+
+func test_playback_range_handles() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var y := TimelineView.RULER_H - 3.0
+	var pb := TimelineView.play_bounds(seq)
+	near(pb.x, 0.0, 1e-6, "no range: from the start")
+	near(pb.y, 4.0, 1e-6, "no range: to the end")
+	eq(tl.hit(Vector2(2, y)).kind, "range", "start handle in the ruler")
+	eq(tl.hit(Vector2(2, y)).edge, -1, "start edge")
+	eq(tl.hit(Vector2(398, y)).edge, 1, "end handle")
+	eq(tl.hit(Vector2(2, 5)).kind, "ruler", "above the handles: the ruler scrubs")
+	# Drag the start handle to 1 s (snapped to frames), one undo step.
+	_mouse(tl, Vector2(1, y), true)
+	_move(tl, Vector2(40, y))
+	_move(tl, Vector2(100.4, y))
+	_mouse(tl, Vector2(100.4, y), false)
+	near(seq.play_range.x, 1.0, 1e-6, "range start dragged")
+	near(seq.play_range.y, 4.0, 1e-6, "range end at the sequence end")
+	# The end handle, past the start: clamped one frame after it.
+	_mouse(tl, Vector2(399, y), true)
+	_move(tl, Vector2(300, y))
+	_move(tl, Vector2(20, y))
+	_mouse(tl, Vector2(20, y), false)
+	near(seq.play_range.y, 1.0 + 1.0 / 30.0, 1e-6, "end stays after the start")
+	ur.undo()
+	near(seq.play_range.y, 4.0, 1e-6, "undo the end drag")
+	ur.undo()
+	eq(seq.play_range, Vector2(-1, -1), "undo the start drag: no range")
+	# Covering the whole sequence stores "no range".
+	eq(TimelineView.range_value(0.0, 4.0, seq), Vector2(-1, -1), "whole sequence = no range")
+	eq(TimelineView.range_value(-2.0, 9.0, seq), Vector2(-1, -1), "clamped into the sequence")
+	near(TimelineView.range_value(2.0, 2.0, seq).y, 2.0 + 1.0 / 30.0, 1e-6, "at least one frame")
+
+
+func test_snap_options_and_follow_key() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	host.time = 1.0
+	# Defaults: frame grid and the playhead are targets.
+	near(tl.snap_time(1.04), 1.0, 1e-6, "snaps to the playhead")
+	host.snap_opts = {"playhead": false, "keys": false, "markers": false}
+	near(tl.snap_time(1.04), 1.033333, 1e-5, "frame grid only")
+	host.snap_opts = {"frames": false, "playhead": false, "keys": false, "markers": false}
+	near(tl.snap_time(1.04), 1.04, 1e-6, "nothing snaps")
+	host.snap_opts = {"frames": false, "playhead": false, "keys": false}
+	near(tl.snap_time(2.97), 3.0, 1e-6, "markers only")
+	host.snap_opts = {}
+	# Dragging keys moves the playhead to the grabbed key; the playhead is then no snap target.
+	var tt := seq.bindings[0].find_track("Transform")
+	var ri: int = host.rows.index_of_track(tt)
+	var k2: Dictionary = tl.row_keys(ri)[1]
+	host.time = 0.0
+	_mouse(tl, Vector2(k2.x, k2.y), true)
+	_move(tl, Vector2(k2.x + 10, k2.y))
+	_move(tl, Vector2(k2.x + 13, k2.y))
+	near(host.time, 2.133333, 1e-5, "playhead follows the key")
+	_move(tl, Vector2(k2.x + 16, k2.y))
+	_mouse(tl, Vector2(k2.x + 16, k2.y), false)
+	near(tt.sections[0].channels[&"loc.x"].times[1], 2.166667, 1e-5, "the old playhead did not hold the key")
+	ur.undo()
+	host.snap_opts = {"follow_key": false}
+	host.time = 0.5
+	_mouse(tl, Vector2(k2.x, k2.y), true)
+	_move(tl, Vector2(k2.x + 20, k2.y))
+	_mouse(tl, Vector2(k2.x + 20, k2.y), false)
+	near(host.time, 0.5, 1e-6, "follow off: the playhead stays")
+	# Scrub snapping off: the ruler drag gives the raw time.
+	host.snap_opts = {"scrub": false}
+	_mouse(tl, Vector2(150, 5), true)
+	_move(tl, Vector2(151.7, 5))
+	_mouse(tl, Vector2(151.7, 5), false)
+	near(host.time, 1.517, 1e-6, "scrub not snapped")
+	# A marker dragged in small steps moves: it is no snap target of itself.
+	host.snap_opts = {"playhead": false}
+	var mk: CineMarker = seq.markers[0]
+	var my := TimelineView.RULER_H + 5.0
+	_mouse(tl, Vector2(300, my), true)
+	for i in range(1, 5):
+		_move(tl, Vector2(300 + i * 4, my))
+	_mouse(tl, Vector2(316, my), false)
+	near(mk.time, 3.166667, 1e-5, "marker moved in 4 px steps")
+
+
+func test_range_bar() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var bar := RangeBar.new()
+	bar.host = host
+	bar.build()
+	host.add_child(bar)
+	bar.slider.size = Vector2(408, 20)   # 400 px of track
+	# View 0 .. 10 s (1000 px at 100 px/s): the slider spans 0 .. 10 s, 40 px a second.
+	near(tl.view_end(), 10.0, 1e-6, "view end")
+	eq(bar.span(), Vector2(0, 10), "span: sequence and view")
+	bar.refresh()
+	eq(bar.view_start.text, "0", "view start field")
+	eq(bar.view_end.text, "300", "view end field (frames)")
+	eq(bar.play_end.text, "120", "play end: the sequence end")
+	eq(bar.length_edit.text, "120", "length")
+	# Zoom: the thumb's end from 10 s to 5 s.
+	eq(bar.slider_hit(404.0), "end", "thumb end")
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	e.position = Vector2(404, 10)
+	bar.slider_input(e)
+	var m := InputEventMouseMotion.new()
+	m.position = Vector2(204, 10)
+	bar.slider_input(m)
+	e.pressed = false
+	bar.slider_input(e)
+	near(tl.t0, 0.0, 1e-6, "start stays")
+	near(tl.view_end(), 5.0, 1e-4, "view end dragged")
+	# Pan: drag the middle by 40 px (1 s at the span at the press).
+	var sp: Vector2 = bar.span()
+	e.pressed = true
+	e.position = Vector2(50, 10)
+	eq(bar.slider_hit(50.0), "move", "inside the thumb")
+	bar.slider_input(e)
+	m.position = Vector2(50 + 400.0 / (sp.y - sp.x), 10)
+	bar.slider_input(m)
+	e.pressed = false
+	bar.slider_input(e)
+	near(tl.t0, 1.0, 1e-4, "panned one second")
+	near(tl.view_end(), 6.0, 1e-4, "same zoom")
+	# Fields: view, playback range (one undo step each), length.
+	bar._typed(bar.view_start, "30")
+	near(tl.t0, 1.0, 1e-4, "view start 30 f")
+	bar._typed(bar.play_start, "15")
+	near(seq.play_range.x, 0.5, 1e-6, "playback start typed")
+	bar._typed(bar.play_end, "90")
+	near(seq.play_range.y, 3.0, 1e-6, "playback end typed")
+	bar._typed(bar.play_end, "abc")
+	near(seq.play_range.y, 3.0, 1e-6, "not a number: nothing")
+	ur.undo()
+	near(seq.play_range.y, 4.0, 1e-6, "undo playback end")
+	bar._typed(bar.length_edit, "150")
+	near(seq.length, 5.0, 1e-6, "length typed")
+	# Double click: the whole sequence.
+	e.pressed = true
+	e.double_click = true
+	bar.slider_input(e)
+	ok(tl.t0 < 0.0 and tl.view_end() > 5.0, "framed the sequence")
+	bar.queue_redraw()
+	bar.slider.queue_redraw()
+	await tree.process_frame
+
+
+func test_time_fields() -> void:
+	eq(Transport.format_time(1.5, 30, true), "45", "frames")
+	eq(Transport.format_time(-0.0001, 30, false), "0.000", "no -0")
+	eq(Transport.format_time(1.23456, 30, false), "1.235", "seconds")
+	near(Transport.parse_time(" 45 ", 30, true), 1.5, 1e-6, "frames typed")
+	near(Transport.parse_time("1.25", 30, false), 1.25, 1e-6, "seconds typed")
+	ok(is_nan(Transport.parse_time("x", 30, true)), "not a number")

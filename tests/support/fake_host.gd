@@ -5,6 +5,7 @@ extends Node
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
 const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
+const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
 
 var sequence: CineSequence
 var rows := Rows.new()
@@ -13,6 +14,8 @@ var cmd: Commands
 var time := 0.0
 var snap_on := true
 var show_frames := true
+## Snap menu options (timeline_view.gd SNAP_DEFAULTS keys); a missing key counts as its default.
+var snap_opts: Dictionary = {}
 var timeline: Control
 var outliner: Control
 var log: Array = []
@@ -91,3 +94,9 @@ func rebuild_rows() -> void:
 
 func node_of_binding(b: CineBinding, _scene_only := false) -> Node:
 	return nodes.get(b.id) if b != null else null
+
+func set_play_range(a: float, b: float) -> void:
+	cmd.set_props(sequence, {"play_range": TimelineView.range_value(a, b, sequence)}, "Playback range")
+
+func set_length(v: float) -> void:
+	cmd.set_props(sequence, {"length": v}, "Sequence length")

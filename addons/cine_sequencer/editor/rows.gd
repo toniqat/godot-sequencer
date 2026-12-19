@@ -28,10 +28,12 @@ extends RefCounted
 ## binding name) holds it are kept, with the rows above them (opened for the time of the filter,
 ## the user's expand state is not touched) and every row below them. Empty: every row.
 
-const BINDING_H := 36.0
-const LANE_H := 34.0
-const CHANNEL_H := 29.0
-const HEADER_H := 31.0
+## Row heights (unscaled pixels): bindings, tracks and sub tracks, channel groups and channels,
+## the Master header.
+const BINDING_H := 28.0
+const LANE_H := 26.0
+const CHANNEL_H := 22.0
+const HEADER_H := 26.0
 ## Height of the Camera Cut row (its thumbnails).
 const THUMB_H := 77.0
 

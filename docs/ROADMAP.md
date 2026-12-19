@@ -41,6 +41,15 @@ U1 (UX review, UE mouse and keys; implemented 2026-12-19, see the progress log):
       layout (`[` `]` `-` `=` `,` `.`) (EDITOR 13)
 - [ ] Unit tests on Godot 4.5 (D10): not run for U1, no 4.5 build on the development PC
 
+U2 (UX review, UE layout; implemented 2026-12-19, see the progress log):
+
+- [ ] Transport footer, time field in the outliner top bar, range bar: layout at the default panel height and
+      when the dock floats (EDITOR 3)
+- [ ] Range slider: pan, zoom by its ends, click outside the thumb, double click; the fields (EDITOR 3)
+- [ ] Ruler playback range handles: drag feel, snapping, one Ctrl+Z per drag (EDITOR 5)
+- [ ] Snap menu and fps menu; the snap choices survive an editor restart (EDITOR 3)
+- [ ] Godot 4.5: the floating window (`float_window.gd`) still lays out with the new footer; unit tests (D10)
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
 
 ## 5단계: 카메라

@@ -9,7 +9,9 @@
 editor/
   panel.gd                     하단 패널: 배치, 메뉴, 대화상자, 단축키, 씬에서 키 넣기, 오토키, 저장 / 다시 읽기.
                                아웃라이너와 타임라인의 host (씬 파일 없이 코드로 만든다)
-  toolbar.gd
+  toolbar.gd                   options (UE order), snap / fps menus, breadcrumb
+  transport.gd                 transport footer under the outliner, the current time field
+  range_bar.gd                 range bar under the timeline: playback / view fields, range slider
   outliner.gd                  바인딩 > 트랙 > 채널 행 (폴더는 8단계)
   timeline_view.gd             룰러, 재생 헤드, 키 레인, 구간 막대, 마커. _draw 한 장 + 자체 히트 테스트
   rows.gd                      아웃라이너와 타임라인이 같이 쓰는 행 배치
@@ -53,14 +55,37 @@ editor/
 
 ## 3. 툴바
 
-재생 / 정지 / 처음 / 끝 / 프레임 앞뒤, 루프, 현재 시간(프레임 / 초 전환), fps, 스냅 토글과 간격, 오토키, 뷰포트 락,
-Pilot, 재생 범위 설정, 게이트에서 멈춤 토글, 시뮬레이션 미리보기 토글 (CAMERA 4.3), 가이드 메뉴, 검증 패널 버튼,
-영상 렌더 버튼, 검색 필터.
+Layout as UE5 Sequencer (UX review stage U2):
 
-버튼은 에디터 뷰포트 상단 바처럼 플랫 아이콘 버튼이다 (`FlatButton`, 에디터 테마 `EditorIcons` 아이콘, 이름과
-단축키는 툴팁). 테마에 아이콘이 없으면(에디터 밖) 글자로 표시한다. 테마가 바뀌면 아이콘을 다시 읽는다.
-버튼은 정사각형이고 위아래 여백을 두고 가운데 놓인다: 바 높이는 가장 높은 컨트롤이 정한 그대로 두고, 시간 입력칸과
-Lock 메뉴는 스타일 박스 여백을 줄여 같은 높이로 맞춘다 (`toolbar.gd`의 `_fit_height`).
+```
+[Save][Settings] | [AutoKey] | [Snap][v][30 fps v] | [Pilot][Lock] | [Stop at gates]   status   scene > sequence *
+[+] [Filter rows.......] [  45 ] |  ruler (playhead badge, playback range handles)
+ outliner rows                   |  lanes
+[|<][<k][<][ > ][>][k>][>|][loop] |  [0][0] [=====range slider=====] [246][246] / [246]
+```
+
+- Top toolbar (`toolbar.gd`): options only. Snap is a toggle plus a menu: snap to frames, to keys
+  and sections (and the sequence bounds), to markers, to the playhead, snap while scrubbing,
+  "Playhead Follows the Dragged Key" (UE "snap playhead to dragged key", default on). All default
+  on; kept per project in the editor's project metadata (`cine_sequencer` / `snap`), not in the
+  sequence. The fps menu ("30 fps") switches frames / seconds (Ctrl + Shift + T) and sets
+  `CineSequence.fps` (an undo step; key times are seconds and stay). Stop at gates stays a toggle
+  until Playback Options has a second entry.
+- Transport footer under the outliner (`transport.gd`): to start, previous key, previous frame,
+  play / pause, next frame, next key, to end, loop. No Stop button (UE has none: Space pauses, Up
+  goes to the start). The theme has no previous / next key icons: they are drawn at runtime (a key
+  diamond and an arrow, as the outliner's key buttons).
+- Current time field: right of the filter in the outliner's top bar (UE: top left), Ctrl + T.
+- Range bar under the timeline (`range_bar.gd`), in the footer's row: playback start (green), view
+  start, the range slider (thumb = the view: drag the middle to pan, an end to zoom, click outside
+  it to centre, double click = whole sequence; it also shows the playback range and the playhead),
+  view end, playback end (red), sequence length. Fields take frames (seconds when shown so).
+- Height: buttons are flat icon buttons at the editor's own button height (as the 3D viewport bar),
+  not stretched; text controls (fps menu, breadcrumb, status) get lower style box margins so the
+  bar is no higher than the icon buttons (`toolbar.gd` `_fit_height`). Theme icons (`EditorIcons`),
+  the name and key in the tooltip, text where the theme has no icon; re-read on theme change.
+- Planned toolbar entries (later stages): simulation preview toggle (CAMERA 4.3), guides menu,
+  validation panel button, movie render button.
 
 Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button uses). The stage 0 tools (the
 "Stage 0" spike menu and the Lock A to D candidate list in place of the toggle) show only with the project setting
@@ -180,7 +205,14 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   적용하고, 놓을 때 하나의 Undo 액션이 된다.
 - 트랙 행의 화살표로 채널 행을 펼친다. 채널 행에는 그 채널의 키만 보이고 값 곡선이 흐리게 그려진다.
 - 마커 줄: 추가(M), 이름 / 색 / 종류(label, gate, loop_gate) 편집, 드래그. 게이트는 자물쇠 모양.
-- 스냅 대상: 프레임, 다른 키, 구간 경계, 마커, 재생 헤드.
+- Snap targets: frames, other keys, section bounds, markers, the playhead, each switchable in the
+  snap menu (3). The dragged keys / markers are no target of themselves (where the drag has them
+  now included), and the playhead is none while it follows dragged keys.
+- Playback range (UE): a green start and a red end line through the ruler and the lanes, outside
+  darkened when a range is set. Their handles sit at the bottom of the ruler (`RANGE_HANDLE_H`) and
+  are dragged directly (snapped, one undo step on release, `Commands.set_props_live`). The range is
+  kept inside the sequence and at least one frame long; covering the whole sequence stores
+  `Vector2(-1, -1)` (no range, `TimelineView.range_value`).
 
 ### 5.1 편집 편의 (D6)
 
@@ -395,7 +427,7 @@ Ctrl stands for Ctrl or Cmd.
 | Delete | Delete the selection (without one: the selected track / binding) |
 | 1 / 2 / 3 | Cubic with auto / user / break tangents (user and break keep the current slopes) |
 | 4 / 5 / 6 | Linear / constant / ease preset |
-| Ctrl + T / Ctrl + Shift + T | Focus the time field / switch frames and seconds |
+| Ctrl + T / Ctrl + Shift + T | Focus the time field (outliner top bar) / switch frames and seconds |
 | Ctrl + F | Focus the row filter |
 | Shift + C | Viewport lock on / off |
 | Shift + P | Pilot on / off |

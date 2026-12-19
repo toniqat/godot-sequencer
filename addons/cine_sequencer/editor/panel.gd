@@ -1,10 +1,13 @@
 @tool
 extends VBoxContainer
-## Bottom panel "Sequencer" (DESIGN_EDITOR 2 to 8): toolbar, outliner, timeline, the key inspector
+## Bottom panel "Sequencer" (DESIGN_EDITOR 2 to 8): toolbar, outliner (with the time field in its
+## header and the transport under it), timeline (with the range bar under it), the key inspector
 ## proxy, context menus, shortcuts, keying from the scene, auto key, save and reload from disk.
 ## Edits go through commands.gd, the preview through preview.gd. Editor only, no class_name.
 
 const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
+const Transport := preload("res://addons/cine_sequencer/editor/transport.gd")
+const RangeBar := preload("res://addons/cine_sequencer/editor/range_bar.gd")
 const Outliner := preload("res://addons/cine_sequencer/editor/outliner.gd")
 const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
@@ -37,6 +40,8 @@ const KEY_ZOOM := 1.5
 ## Project metadata (editor settings, not in the project files) of the recent sequences list.
 const META_SECTION := "cine_sequencer"
 const META_RECENT := "recent_sequences"
+## Project metadata of the snap toggle and the snap menu options: {on, <SNAP_DEFAULTS keys>}.
+const META_SNAP := "snap"
 ## Most scene children listed in the "Child node" menu.
 const MAX_CHILD_ITEMS := 200
 ## Inspector properties of a Node3D that add (channels of) the Transform track.
@@ -56,6 +61,8 @@ var sel := Selection.new()
 var cmd: Commands
 var time := 0.0
 var snap_on := true
+## Snap menu options (TimelineView.SNAP_DEFAULTS keys), kept per project in the editor metadata.
+var snap_opts: Dictionary = TimelineView.SNAP_DEFAULTS.duplicate()
 var show_frames := true
 var autokey := false
 var timeline: TimelineView
@@ -67,6 +74,8 @@ var proxy := KeyInspector.new()
 var inspector_plugin: InspectorKeys
 
 var _toolbar: Toolbar
+var _transport: Transport
+var _range_bar: RangeBar
 var _vscroll: VScrollBar
 var _add_btn: MenuButton
 var _filter: LineEdit
@@ -122,7 +131,8 @@ func _ready() -> void:
 	left.add_theme_constant_override("separation", 0)
 	left.custom_minimum_size.x = 200
 	split.add_child(left)
-	# Like the Scene dock's top bar: a flat "+" icon button, then the filter box.
+	# Like the Scene dock's top bar: a flat "+" icon button, then the filter box; then the current
+	# time field (UE: top left).
 	var head := HBoxContainer.new()
 	head.custom_minimum_size.y = TimelineView.HEAD_H
 	head.add_theme_constant_override("separation", 2)
@@ -150,25 +160,42 @@ func _ready() -> void:
 			set_filter("")
 			_filter.accept_event())
 	head.add_child(_filter)
+	_transport = Transport.new()
+	_transport.panel = self
+	_transport.build()
+	head.add_child(_transport.time_edit)
 	outliner = Outliner.new()
 	outliner.host = self
 	rows.label_fn = outliner.label_of
 	outliner.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_child(outliner)
+	# The transport under the outliner (UE: bottom left).
+	left.add_child(_transport)
 
-	var right := HBoxContainer.new()
+	var right := VBoxContainer.new()
 	right.add_theme_constant_override("separation", 0)
 	split.add_child(right)
+	var lanes := HBoxContainer.new()
+	lanes.add_theme_constant_override("separation", 0)
+	lanes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(lanes)
 	timeline = TimelineView.new()
 	timeline.host = self
 	timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.add_child(timeline)
+	lanes.add_child(timeline)
 	_vscroll = VScrollBar.new()
 	_vscroll.value_changed.connect(func(v):
 		timeline.set_scroll_y(v)
 		outliner.queue_redraw())
-	right.add_child(_vscroll)
+	lanes.add_child(_vscroll)
 	timeline.resized.connect(_update_scroll)
+	# The range bar under the timeline, in the transport's row.
+	_range_bar = RangeBar.new()
+	_range_bar.host = self
+	_range_bar.build()
+	right.add_child(_range_bar)
+	timeline.draw.connect(_range_bar.refresh)
+	_fit_footer.call_deferred()
 
 	thumbs = Thumbnails.new()
 	thumbs.preview = preview
@@ -214,6 +241,7 @@ func setup_editor() -> void:
 	inspector_plugin.panel = self
 	plugin.add_inspector_plugin(inspector_plugin)
 	_toolbar.float_btn.visible = plugin.can_float()
+	_load_snap()
 	_filter.right_icon = _theme_icon("Search")
 	var add_icon := _theme_icon("Add")
 	if add_icon != null:
@@ -565,6 +593,7 @@ func _on_history_changed() -> void:
 
 
 func edited_live() -> void:
+	_apply_range()   # a ruler handle drag changes the playback range
 	preview.refresh()
 	thumbs.invalidate()
 	# A clip dragged below the last sub track needs its row while the drag goes on.
@@ -593,7 +622,9 @@ func _refresh_view() -> void:
 	_update_scroll()
 	_update_crumb()
 	_update_enabled()
-	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	_transport.update_time(time, sequence, show_frames, preview.is_playing())
+	_toolbar.update_fps(sequence)
+	_range_bar.refresh()
 	outliner.clear_labels()
 	timeline.queue_redraw()
 	outliner.queue_redraw()
@@ -604,6 +635,8 @@ func _refresh_view() -> void:
 func _update_enabled() -> void:
 	var on := sequence != null
 	_toolbar.set_sequence_enabled(on)
+	_transport.set_sequence_enabled(on)
+	_range_bar.set_sequence_enabled(on)
 	_add_btn.disabled = not on
 	_filter.editable = on
 	_filter.modulate.a = 1.0 if on else 0.4
@@ -632,14 +665,14 @@ func _process(_delta: float) -> void:
 		_lock.process()
 	preview.process()
 	if preview.is_playing():
-		_toolbar.update_time(time, sequence, show_frames, true)
+		_transport.update_time(time, sequence, show_frames, true)
 	_check_gizmo_edits()
 	_sync_scene_nodes()
 
 
 func _on_time_changed(t: float) -> void:
 	time = t
-	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	_transport.update_time(time, sequence, show_frames, preview.is_playing())
 	timeline.follow_time(time, preview.is_playing())
 	timeline.queue_redraw()
 
@@ -851,7 +884,7 @@ func edit_marker(m: CineMarker) -> void:
 func scrub(t: float) -> void:
 	time = clampf(t, 0.0, sequence.length if sequence else 0.0)
 	preview.seek(time)
-	_toolbar.update_time(time, sequence, show_frames, false)
+	_transport.update_time(time, sequence, show_frames, false)
 	timeline.follow_time(time, false)
 	timeline.queue_redraw()
 	_refresh_proxy_values()
@@ -861,13 +894,7 @@ func toggle_play() -> void:
 	if sequence == null:
 		return
 	preview.toggle_play()
-	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
-
-
-func stop() -> void:
-	if sequence == null:
-		return
-	preview.stop()
+	_transport.update_time(time, sequence, show_frames, preview.is_playing())
 
 
 func step_frames(n: int) -> void:
@@ -889,6 +916,60 @@ func go_end() -> void:
 
 func set_snap(on: bool) -> void:
 	snap_on = on
+	_save_snap()
+
+
+## A snap menu option (TimelineView.SNAP_DEFAULTS key) on or off.
+func set_snap_option(option: String, on: bool) -> void:
+	snap_opts[option] = on
+	_save_snap()
+
+
+func _save_snap() -> void:
+	if not Engine.is_editor_hint():
+		return
+	var d := snap_opts.duplicate()
+	d["on"] = snap_on
+	EditorInterface.get_editor_settings().set_project_metadata(META_SECTION, META_SNAP, d)
+
+
+func _load_snap() -> void:
+	var d: Variant = EditorInterface.get_editor_settings().get_project_metadata(META_SECTION, META_SNAP, {})
+	if not d is Dictionary:
+		return
+	snap_on = bool(d.get("on", true))
+	for k in TimelineView.SNAP_DEFAULTS:
+		snap_opts[k] = bool(d.get(k, TimelineView.SNAP_DEFAULTS[k]))
+	_toolbar.snap_btn.set_pressed_no_signal(snap_on)
+
+
+## The fps menu: the sequence's frame rate (one undo step). Key times stay (they are in seconds).
+func set_fps(v: int) -> void:
+	if sequence != null and v > 0 and v != sequence.fps:
+		cmd.set_props(sequence, {"fps": v}, "Frame rate")
+
+
+## The range bar's length field.
+func set_length(v: float) -> void:
+	if sequence != null and v > 0.0 and not is_equal_approx(v, sequence.length):
+		cmd.set_props(sequence, {"length": v}, "Sequence length")
+
+
+## Previous / next key, section bound or marker (the transport, , and .).
+func jump_key(dir: int) -> void:
+	if sequence != null:
+		_jump(timeline.nav_times(), dir)
+
+
+## The transport footer and the range bar share a row: both as high as the taller one.
+func _fit_footer() -> void:
+	if _transport == null or _range_bar == null:
+		return
+	_transport.custom_minimum_size.y = 0
+	_range_bar.custom_minimum_size.y = 0
+	var h := maxf(_transport.get_combined_minimum_size().y, _range_bar.get_combined_minimum_size().y)
+	_transport.custom_minimum_size.y = h
+	_range_bar.custom_minimum_size.y = h
 
 
 func set_autokey(on: bool) -> void:
@@ -907,23 +988,26 @@ func set_stop_at_gates(on: bool) -> void:
 
 func set_show_frames(on: bool) -> void:
 	show_frames = on
-	_toolbar.update_time(time, sequence, show_frames, preview.is_playing())
+	_transport.update_time(time, sequence, show_frames, preview.is_playing())
 	timeline.queue_redraw()
+	_range_bar.refresh()
 
 
 func time_typed(text: String) -> void:
-	if sequence == null or not text.is_valid_float():
+	if sequence == null:
 		return
-	var v := text.to_float()
-	scrub(v / float(sequence.fps) if show_frames else v)
+	var v := Transport.parse_time(text, sequence.fps, show_frames)
+	if not is_nan(v):
+		scrub(v)
 	timeline.grab_focus()
 
 
 func _apply_range() -> void:
 	if sequence == null:
 		return
-	preview.range_a = maxf(sequence.play_range.x, 0.0)
-	preview.range_b = sequence.play_range.y
+	var pb := TimelineView.play_bounds(sequence)
+	preview.range_a = pb.x
+	preview.range_b = pb.y if sequence.play_range.y >= 0.0 else -1.0
 
 
 # --- shortcuts (DESIGN_EDITOR 13, only while the panel has focus) -----------------------------------
@@ -948,9 +1032,9 @@ func handle_key(e: InputEventKey) -> bool:
 		"nudge_forward":
 			nudge_selection(1)
 		"prev_key":
-			_jump(timeline.nav_times(), -1)
+			jump_key(-1)
 		"next_key":
-			_jump(timeline.nav_times(), 1)
+			jump_key(1)
 		"prev_marker":
 			_jump(timeline.nav_times(false, false, true), -1)
 		"next_marker":
@@ -1007,10 +1091,10 @@ func handle_key(e: InputEventKey) -> bool:
 		"toggle_pilot":
 			_toolbar.pilot_btn.button_pressed = not _toolbar.pilot_btn.button_pressed
 		"focus_time":
-			_toolbar.time_edit.grab_focus()
-			_toolbar.time_edit.select_all()
+			_transport.time_edit.grab_focus()
+			_transport.time_edit.select_all()
 		"toggle_time_display":
-			_toolbar.frames_btn.button_pressed = not _toolbar.frames_btn.button_pressed
+			set_show_frames(not show_frames)
 		"focus_filter":
 			_filter.grab_focus()
 			_filter.select_all()
@@ -1088,13 +1172,13 @@ func nudge_selection(frames: int) -> void:
 ## [ / ]: the playback range starts / ends at t. The other end stays, or goes to the end / start of
 ## the sequence when it would be on the wrong side.
 func set_range_start(t: float) -> void:
-	var b: float = sequence.play_range.y
-	_set_range(t, b if b > t else sequence.length)
+	var b: float = TimelineView.play_bounds(sequence).y
+	set_play_range(t, b if b > t else sequence.length)
 
 
 func set_range_end(t: float) -> void:
-	var a: float = maxf(sequence.play_range.x, 0.0)
-	_set_range(a if a < t else 0.0, t)
+	var a: float = TimelineView.play_bounds(sequence).x
+	set_play_range(a if a < t else 0.0, t)
 
 
 func frame_selection() -> void:
@@ -2052,7 +2136,7 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 		"ruler":
 			_menu_add(_menu, "Set playback range start here", func(): set_range_start(t), false, "PageFirst")
 			_menu_add(_menu, "Set playback range end here", func(): set_range_end(t), false, "PageLast")
-			_menu_add(_menu, "Clear playback range", func(): _set_range(-1.0, -1.0), false, "Clear")
+			_menu_add(_menu, "Clear playback range", func(): set_play_range(-1.0, -1.0), false, "Clear")
 			_menu_add(_menu, "Set sequence length here", func(): cmd.set_props(sequence, {"length": maxf(t, 0.1)}, "Sequence length"), false, "Time")
 		"lane":
 			var r: Dictionary = rows.rows[h.row] if h.row >= 0 else {}
@@ -2088,8 +2172,15 @@ func _key_track_at(tr: CineTrack, t: float, row := 0) -> void:
 	key_selected_track(row)
 
 
-func _set_range(a: float, b: float) -> void:
-	cmd.set_props(sequence, {"play_range": Vector2(a, b)}, "Playback range")
+## Sets the playback range (one undo step), clamped into the sequence; covering the whole sequence
+## stores "no range" (TimelineView.range_value).
+## b < 0 clears it.
+func set_play_range(a: float, b: float) -> void:
+	if sequence == null:
+		return
+	var v := TimelineView.range_value(a, b, sequence) if b >= 0.0 else Vector2(-1, -1)
+	if v != sequence.play_range:
+		cmd.set_props(sequence, {"play_range": v}, "Playback range")
 	_apply_range()
 
 
@@ -2474,6 +2565,8 @@ func unsaved_status() -> String:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		_check_disk()
+	elif what == NOTIFICATION_THEME_CHANGED:
+		_fit_footer.call_deferred()
 
 
 func _check_disk() -> void:

@@ -224,3 +224,23 @@ godot-sequencer/
     V, F2, 1 to 6, nudge, cut + undo, Add menu, middle click key, Lock toggle).
   - Not checked: Godot 4.5 (no 4.5 build on this PC; no 4.6+ API was added). Mouse feel on a real screen: ROADMAP
     "U1" under the GUI checks.
+- 2026-12-19, UX review stage U2 (`UX_REVIEW.md`, UE layout): user decisions: U2 and U3 in this session, one
+  commit per stage, the fps menu changes `CineSequence.fps` (an undo step).
+  - Layout (EDITOR 3): the toolbar keeps options only, in UE order (Save, Settings | Auto key | Snap + snap menu,
+    fps menu | Pilot, Lock | Stop at gates); the transport is a footer under the outliner (`editor/transport.gd`,
+    no Stop button, previous / next key added); the time field moved to the outliner's top bar; a range bar
+    under the timeline (`editor/range_bar.gd`: playback / view / length fields, range slider).
+  - Snap menu: frames, keys and sections, markers, playhead, while scrubbing, "playhead follows the dragged key"
+    (A8, default on), kept in the editor's project metadata. fps menu: frames / seconds and the frame rate.
+  - Playback range (A5, EDITOR 5): green / red lines, handles at the bottom of the ruler dragged directly (one
+    undo step), a range covering the whole sequence stores "no range".
+  - Density (D1): the toolbar is the editor's button height (30 px at 125 %, was about 80 at 133 %), rows 28 /
+    26 / 22 (were 36 / 34 / 29), the Master header 26.
+  - Found and fixed: a dragged key or marker was a snap target of itself (where the drag had it), so mouse
+    steps under 8 px did not move it. The dragged keys / markers are now excluded.
+  - Checked: unit tests 129 / 2185 checks on 4.7 (4 new: range handles, snap options + follow key + marker
+    steps, range bar, time fields). Windowed editor probe on a copy of the project (4.7, 125 %, removed after):
+    capture of the panel on `duet.tres`, fps change + undo, frames / seconds, snap metadata, playback range +
+    undo, length + undo, key jump, Ctrl + Shift + T.
+  - Not checked: Godot 4.5 (no build here; the 4.5 floating window with the new footer), the feel of the new
+    drags on a real screen: ROADMAP "U2".

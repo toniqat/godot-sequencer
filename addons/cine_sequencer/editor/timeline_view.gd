@@ -8,7 +8,8 @@ extends Control
 ## (selection.gd), cmd (commands.gd), time, snap_on, show_frames, scrub(t), edited_live(),
 ## selection_changed(), open_context_menu(hit, screen_pos), handle_key(event) -> bool,
 ## scroll_changed(), edit_marker(m), section_double_clicked(s), row_clicked(row_index). Optional:
-## key_here(hit) (a middle click on a lane keys its track at the mouse);
+## key_here(hit) (a middle click on a lane keys its track at the mouse); snap_opts (a Dictionary of
+## the snap menu's options, SNAP_DEFAULTS keys, a missing key counts as on);
 ## track_base(track) -> the value captured for the track when the preview started (the colours a
 ## gradient section does not key); thumbs (thumbnails.gd) for the Camera Cut row, without it the
 ## cuts are plain bars.
@@ -41,6 +42,14 @@ const ZOOM_SPEED := 18.0
 const WHEEL_PX := 40.0
 ## Seconds panned per wheel tick with Shift, in pixels.
 const WHEEL_PAN_PX := 60.0
+## Height of the playback range handles at the bottom of the ruler, and their grab half width.
+const RANGE_HANDLE_H := 10.0
+const RANGE_HANDLE_PX := 6.0
+## Snap menu options (toolbar.gd) and their defaults: the frame grid, keys and section bounds (and
+## the sequence bounds), markers, the playhead, snapping while scrubbing, the playhead following
+## the grabbed key while keys are dragged (UE "snap playhead to dragged key").
+const SNAP_DEFAULTS := {"frames": true, "keys": true, "markers": true, "playhead": true, "scrub": true,
+		"follow_key": true}
 
 const C_BG := Color(0.13, 0.14, 0.16)
 const C_LANE := Color(0.16, 0.17, 0.2)
@@ -52,6 +61,9 @@ const C_TICK := Color(0.55, 0.57, 0.62)
 const C_TEXT := Color(0.85, 0.87, 0.9)
 const C_DIM := Color(0.0, 0.0, 0.0, 0.35)
 const C_HEAD := Color(0.95, 0.3, 0.25)
+## Playback range start / end lines and handles (green / red as UE).
+const C_RANGE_START := Color(0.3, 0.78, 0.38)
+const C_RANGE_END := Color(0.85, 0.22, 0.22)
 const C_SEL := Color(1.0, 0.85, 0.3)
 const C_BOX := Color(0.4, 0.6, 1.0, 0.2)
 ## Line under the pinned rows.
@@ -83,7 +95,7 @@ var t0 := -0.2
 var pps := 100.0
 var scroll_y := 0.0
 
-var _drag := ""                 # "", scrub, box, keys, sections, resize, ease, marker, pan, pending
+var _drag := ""                 # "", scrub, box, keys, sections, resize, ease, marker, range, pan, pending
 var _press_pos := Vector2.ZERO
 var _press_t := 0.0
 var _press_hit: Dictionary = {}
@@ -141,6 +153,41 @@ func frame_range(a: float, b: float) -> void:
 	pps = clampf((w - 40.0) / span, PPS_MIN, PPS_MAX)
 	t0 = a - 20.0 / pps
 	queue_redraw()
+
+
+## Shows [a, b] seconds edge to edge (the range bar's fields and handles).
+func set_view(a: float, b: float) -> void:
+	_zoom_target = -1.0
+	var w := maxf(size.x, 1.0)
+	pps = clampf(w / maxf(b - a, 1e-3), PPS_MIN, PPS_MAX)
+	t0 = a
+	var th: Object = _thumbs()
+	if th != null:
+		th.poke()
+	queue_redraw()
+
+
+## Seconds at the right edge.
+func view_end() -> float:
+	return t_of(size.x)
+
+
+## The playback range [a, b] in seconds: the whole sequence when none is set.
+static func play_bounds(seq: CineSequence) -> Vector2:
+	var a := clampf(seq.play_range.x, 0.0, seq.length)
+	var b := seq.length if seq.play_range.y < 0.0 else clampf(seq.play_range.y, a, seq.length)
+	return Vector2(a, b)
+
+
+## The play_range value for [a, b]: clamped into the sequence, at least one frame long, and
+## Vector2(-1, -1) ("whole sequence") when it covers the sequence.
+static func range_value(a: float, b: float, seq: CineSequence) -> Vector2:
+	var frame := 1.0 / float(maxi(seq.fps, 1))
+	a = clampf(a, 0.0, maxf(seq.length - frame, 0.0))
+	b = clampf(b, minf(a + frame, seq.length), seq.length)
+	if a <= 1e-4 and b >= seq.length - 1e-4:
+		return Vector2(-1, -1)
+	return Vector2(a, b)
 
 
 func zoom_at(factor: float, at_x: float) -> void:
@@ -315,6 +362,13 @@ func hit(p: Vector2) -> Dictionary:
 		return out
 	if p.y < RULER_H:
 		out.kind = "ruler"
+		if p.y >= RULER_H - RANGE_HANDLE_H:
+			var pb := play_bounds(host.sequence)
+			var ds := absf(p.x - x_of(pb.x))
+			var de := absf(p.x - x_of(pb.y))
+			if minf(ds, de) <= RANGE_HANDLE_PX:
+				out.kind = "range"
+				out["edge"] = -1 if ds < de or (ds == de and p.x < x_of(pb.x)) else 1
 		return out
 	if p.y < HEAD_H:
 		for m in host.sequence.markers:
@@ -395,18 +449,35 @@ func keys_in_rect(rect: Rect2) -> Array:
 
 # --- snapping ---------------------------------------------------------------------------------------
 
-## Snapped sequence time: frame grid, then the closest key, section edge, marker or the playhead
-## within SNAP_PX.
+## True when a snap menu option is on (host.snap_opts, SNAP_DEFAULTS).
+func snap_option(n: String) -> bool:
+	var o: Variant = host.get("snap_opts") if host != null else null
+	return bool(o.get(n, SNAP_DEFAULTS.get(n, true))) if o is Dictionary else bool(SNAP_DEFAULTS.get(n, true))
+
+
+## Snapped sequence time, by the snap options: frame grid, then the closest key, section edge,
+## marker or the playhead within SNAP_PX. exclude: keys (selection entries), sections and markers
+## that are no target (the dragged ones). The playhead is no target while it follows dragged keys.
 func snap_time(t: float, exclude: Array = []) -> float:
 	if host == null or not host.snap_on or host.sequence == null:
 		return t
 	var fps := float(host.sequence.fps)
-	var best: float = roundf(t * fps) / fps
+	var best: float = roundf(t * fps) / fps if snap_option("frames") else t
 	var best_d := SNAP_PX / pps
-	var cand: Array = [host.time, 0.0, host.sequence.length]
-	for m in host.sequence.markers:
-		cand.append(m.time)
+	var cand: Array = []
+	if snap_option("playhead") and not (_drag == "keys" and snap_option("follow_key")):
+		cand.append(host.time)
+	if snap_option("markers"):
+		for m in host.sequence.markers:
+			if not exclude.has(m):
+				cand.append(m.time)
+	var keys := snap_option("keys")
+	if keys:
+		cand.append(0.0)
+		cand.append(host.sequence.length)
 	for ri in host.rows.rows.size():
+		if not keys:
+			break
 		var r: Dictionary = host.rows.rows[ri]
 		if r.kind != "track" and r.kind != "subtrack":
 			continue
@@ -555,6 +626,8 @@ func _press(e: InputEventMouseButton) -> void:
 		"ruler":
 			_drag = "scrub"
 			host.scrub(maxf(0.0, _press_t))
+		"range":
+			_drag = "pending:range"
 		"marker":
 			var m: CineMarker = _press_hit.marker
 			if e.double_click:
@@ -634,7 +707,8 @@ func _mouse_motion(e: InputEventMouseMotion) -> void:
 		host.scroll_changed()
 		return
 	if _drag == "scrub":
-		host.scrub(clampf(snap_time(t_of(e.position.x)), 0.0, host.sequence.length))
+		var st := t_of(e.position.x)
+		host.scrub(clampf(snap_time(st) if snap_option("scrub") else st, 0.0, host.sequence.length))
 		return
 	if _drag.begins_with("pending:"):
 		if e.position.distance_to(_press_pos) < DRAG_PX:
@@ -670,8 +744,11 @@ func _start_drag(kind: String) -> void:
 			cmd.begin("Section ease")
 		"marker":
 			_drag_anchor = (_press_hit.marker as CineMarker).time
-			_snap_exclude = []
+			_snap_exclude = sel.markers.duplicate()
 			cmd.begin("Move markers")
+		"range":
+			_snap_exclude = []
+			cmd.begin("Playback range")
 		"box":
 			_box_rect = Rect2(_press_pos, Vector2.ZERO)
 
@@ -682,10 +759,14 @@ func _drag_step(p: Vector2) -> void:
 	var t := t_of(p.x)
 	match _drag:
 		"keys":
-			var dt := snap_time(_drag_anchor + t - _press_t, _snap_exclude) - _drag_anchor
+			# Not a target: the keys as they were and where the drag has them now.
+			var dt := snap_time(_drag_anchor + t - _press_t, _snap_exclude + sel.keys) - _drag_anchor
 			var moved: Array = cmd.move_keys_live(_drag_keys, dt, _alt)
 			sel.keys = moved
 			host.edited_live()
+			if snap_option("follow_key"):
+				# The playhead shows the pose at the grabbed key (UE "snap playhead to dragged key").
+				host.scrub(clampf(_drag_anchor + dt, 0.0, host.sequence.length))
 		"sections":
 			var dt := snap_time(_drag_anchor + t - _press_t, _snap_exclude) - _drag_anchor
 			var drow := int(round((p.y - _press_pos.y) / host.rows.LANE_H))
@@ -701,6 +782,13 @@ func _drag_step(p: Vector2) -> void:
 			var dt := snap_time(_drag_anchor + t - _press_t, _snap_exclude) - _drag_anchor
 			cmd.move_markers_live(sel.markers, dt)
 			host.edited_live()
+		"range":
+			var pb := play_bounds(host.sequence)
+			var st := snap_time(t, _snap_exclude)
+			var v := range_value(st, pb.y, host.sequence) if _press_hit.edge < 0 \
+					else range_value(pb.x, st, host.sequence)
+			cmd.set_props_live(host.sequence, {"play_range": v})
+			host.edited_live()
 		"box":
 			_box_rect = Rect2(_press_pos, p - _press_pos).abs()
 	queue_redraw()
@@ -710,7 +798,7 @@ func _release(e: InputEventMouseButton) -> void:
 	var cmd = host.cmd
 	var sel = host.sel
 	match _drag:
-		"keys", "sections", "edge", "ease", "marker":
+		"keys", "sections", "edge", "ease", "marker", "range":
 			cmd.commit()
 			if _drag == "keys":
 				host.selection_changed()
@@ -778,7 +866,7 @@ func _select_for_menu(h: Dictionary) -> void:
 func _update_cursor(p: Vector2) -> void:
 	var h := hit(p)
 	match h.kind:
-		"edge", "ease":
+		"edge", "ease", "range":
 			mouse_default_cursor_shape = Control.CURSOR_HSIZE
 		"key", "marker":
 			mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -817,26 +905,34 @@ func _draw() -> void:
 		draw_rect(Rect2(x_end, HEAD_H, size.x - x_end, size.y), C_DIM)
 	if x_of(0.0) > 0.0:
 		draw_rect(Rect2(0, HEAD_H, x_of(0.0), size.y), C_DIM)
+	var pb := play_bounds(seq)
+	var xa := x_of(pb.x)
+	var xb := x_of(pb.y)
 	if seq.play_range.y >= 0.0:
-		var a := x_of(seq.play_range.x)
-		var b := x_of(seq.play_range.y)
-		draw_rect(Rect2(0, HEAD_H, maxf(a, 0.0), size.y), Color(0, 0, 0, 0.2))
-		draw_rect(Rect2(b, HEAD_H, maxf(size.x - b, 0.0), size.y), Color(0, 0, 0, 0.2))
+		draw_rect(Rect2(0, HEAD_H, maxf(xa, 0.0), size.y), Color(0, 0, 0, 0.25))
+		draw_rect(Rect2(xb, HEAD_H, maxf(size.x - xb, 0.0), size.y), Color(0, 0, 0, 0.25))
 	# Marker lines.
 	for m in seq.markers:
 		var x := x_of(m.time)
 		var mc: Color = C_SEL if host.sel.markers.has(m) else m.color
 		draw_line(Vector2(x, HEAD_H), Vector2(x, size.y), Color(mc, 0.45), 1.0)
 		if m.kind == CineMarker.Kind.LOOP_GATE:
-			var xa := x_of(m.loop_from)
-			draw_line(Vector2(xa, HEAD_H), Vector2(xa, size.y), Color(mc, 0.25), 1.0)
+			var xl := x_of(m.loop_from)
+			draw_line(Vector2(xl, HEAD_H), Vector2(xl, size.y), Color(mc, 0.25), 1.0)
 	# Box.
 	if _drag == "box" and _box_rect.size != Vector2.ZERO:
 		draw_rect(_box_rect, C_BOX)
 		draw_rect(_box_rect, Color(C_BOX, 0.8), false)
-	# Header.
+	# Header, then the playback range lines (green start, red end) with their handles in the ruler.
 	_draw_ruler(font, small, step)
 	_draw_markers(font, small)
+	draw_line(Vector2(xa, RULER_H - RANGE_HANDLE_H), Vector2(xa, size.y), Color(C_RANGE_START, 0.8), 1.0)
+	draw_line(Vector2(xb, RULER_H - RANGE_HANDLE_H), Vector2(xb, size.y), Color(C_RANGE_END, 0.8), 1.0)
+	var hy := RULER_H - RANGE_HANDLE_H
+	draw_colored_polygon(PackedVector2Array([Vector2(xa, hy), Vector2(xa + RANGE_HANDLE_PX, hy),
+			Vector2(xa + RANGE_HANDLE_PX, RULER_H - 4.0), Vector2(xa, RULER_H)]), C_RANGE_START)
+	draw_colored_polygon(PackedVector2Array([Vector2(xb, hy), Vector2(xb - RANGE_HANDLE_PX, hy),
+			Vector2(xb - RANGE_HANDLE_PX, RULER_H - 4.0), Vector2(xb, RULER_H)]), C_RANGE_END)
 	# Playhead: a line, and on top of the ruler a badge with the current frame (seconds when the
 	# toolbar shows seconds).
 	var hx := x_of(host.time)

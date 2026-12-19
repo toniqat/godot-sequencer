@@ -1,11 +1,12 @@
 # UX_REVIEW: sequencer editor against UE5 Sequencer and other timeline tools
 
 Date: 2026-12-19. Status: proposal. Items the user adopts move to `ROADMAP.md` (what) and
-`DESIGN_EDITOR.md` (how), then leave this file. Stages: section 7 (U2 to U5).
+`DESIGN_EDITOR.md` (how), then leave this file. Stages: section 7 (U3 to U5).
 
 Done and removed from this file: stage U1 (UE mouse and keys: A1 to A4, A9, A10, B1 to B7, B9 to B13,
 B16, B17, C6, the transport tooltips), 2026-12-19. See the progress log in `README.md`, `DESIGN_EDITOR.md`
-4, 5, 13 and `editor/shortcuts.gd`.
+4, 5, 13 and `editor/shortcuts.gd`. Stage U2 (UE layout: A5, A8, C1 to C5, C7, D1), 2026-12-19: see the
+progress log, `DESIGN_EDITOR.md` 3 and 5, `editor/transport.gd`, `editor/range_bar.gd`, `editor/toolbar.gd`.
 
 Scope decided with the user: keep the Godot editor look (theme, fonts, icons), match UE5 Sequencer
 in **layout and interaction** (mouse, shortcuts, terms).
@@ -29,23 +30,15 @@ The outliner (Pin / Lock / Enable left, key navigation right, "+" and filter on 
 row with thumbnails, section ease corners, Alt + drag copy and the `,` `.` Enter S M keys already
 match UE5. The gaps that a UE5 user hits in the first minute:
 
-1. **Transport sits in the top toolbar**; UE5 has it bottom left under the outliner, and has a range
-   slider under the tracks (C1, C2).
-2. **The playback range** has no handles in the ruler and no green / red lines (A5).
-3. **The toolbar is about 80 px high** and rows are tall, so a default bottom panel shows about 8
-   rows (D1).
-
-(The mouse and shortcut gaps of the first review, the wheel, right drag, 1 to 5, Home / End, `[` `]`,
-are closed by stage U1.)
+(The mouse and shortcut gaps of the first review are closed by stage U1; the layout gaps, transport
+in the top toolbar, no range slider, no playback range handles, an 80 px toolbar, by stage U2.)
+What is left is mostly readability (section 5) and editing depth (sections 5, 6).
 
 ## 2. A: mouse interaction
 
 | ID | Now | UE5 | Proposal | Size |
 |---|---|---|---|---|
-| A5 | Playback range: ruler right click menu only; shown as a faint darkening | Green start / red end lines with handles in the ruler, dragged directly; outside is darkened | Draw the two lines and ruler handles, drag to set (one undo step on release), snap like markers | M |
 | A6 | Section edge: drag = trim | Ctrl + drag edge = time scale the section (stretch its keys) | Ctrl + drag edge scales `rate` and the length together (content stretches). Belongs with stage 8 "key time scale" | M |
-| A7 | Scrub snaps to keys / sections / markers when Snap is on | Same, as separate options ("Snap to keys while scrubbing"...) | See C4 (snap menu) | - |
-| A8 | Dragging keys leaves the playhead where it is | The playhead jumps to the pressed / dragged key by default (so the viewport shows that key's pose) | Add as a snap menu option "Playhead follows the dragged key", default on like UE | S |
 
 ## 3. B: shortcuts
 
@@ -71,31 +64,14 @@ next key, to end, set end, loop). Under the tracks: the range slider.
 
 | ID | Now | Proposal | Size |
 |---|---|---|---|
-| C1 | Transport (to start, frame back, play, frame forward, to end, stop, loop) at the left of the top toolbar | A footer under the outliner, UE order: to start, previous key, previous frame, play, next frame, next key, to end, loop. Stop goes away as a button (UE has none; Space pauses, Up goes to the start). The top toolbar keeps options only and gets short | M |
-| C2 | No horizontal scroll bar or range indicator; the only way to see where the view is in the sequence is the ruler numbers | A range bar under the timeline (same row as the transport footer): drag the middle to pan, the ends to zoom, double click = frame all; at its two ends the numeric fields view start / view end, playback start / end (green / red, pairs with A5) | M |
-| C3 | Time field and " / 246 f" in the toolbar | Move the current time field to the outliner header row, left of "+" or right of the filter (UE: top left, Ctrl + T focuses it). The length stays as a field in the range bar (C2) | S |
-| C4 | Snap is one toggle for everything | A toggle + drop-down like UE: snap to frames, to keys and sections, to markers, to the playhead, snap while scrubbing, playhead follows the dragged key (A8) | S |
-| C5 | Frames / seconds is a toggle; fps only in the inspector | One "30 fps" drop-down like UE: display frames / seconds (later timecode), and the fps values. Frees one button | S |
-| C7 | Auto key and "Stop at gates" toggles, Pilot, Lock, Save, Sequence settings as separate buttons, in no group order | Order as UE: Save, Sequence settings, then `|` Auto key, key scope (E13), `|` Snap, fps, `|` Pilot, Lock, `|` Stop at gates (a Playback Options drop-down once it has more than one entry), status, breadcrumb | S |
 | C8 | Breadcrumb at the right end | Same place as UE: keep | - |
 | C9 | Left block Pin / Lock / Enable, right block key navigation | Matches the UE 5.4+ outliner columns (Pin, Lock, Deactivate left; key nav right): keep. Solo was removed on purpose; UE has Mute / Solo as editor-only state. Reconsider only if users ask | - |
 | C10 | No colour strip on rows | UE shows the track colour as a thin bar at the row's left edge. Comes with "color labels" (stage 8) | S |
-
-Resulting layout:
-
-```
-[Save][Settings] | [AutoKey][Key scope v] | [Snap v][30 fps v] | [Pilot][Lock] | [Playback v]   status   scene > sequence *
-[+] [Filter rows.......] [  45 ] |  ruler (playhead badge, range handles)
- outliner rows                   |  lanes
- ...                             |  ...
-[|<][<k][<][ > ][>][k>][>|][loop] |  [0][0] [=====range bar=====] [246][246]
-```
 
 ## 5. D: visual and UX design review
 
 | ID | Finding | Proposal | Size |
 |---|---|---|---|
-| D1 | **Density.** At 133 % scale the toolbar is about 80 px high: `_fit_height()` makes every icon button a square as high as the tallest control, so 16 px icons float in 75 px squares and the bar is twice the height of the editor's own viewport bar. Rows are 36 / 34 / 29 px (UE and the Godot Scene dock: about 24). A bottom panel of the default height shows the Camera Cut row and about 7 more rows | Toolbar: do not stretch buttons to the tallest control; use the editor's own button height (as the 3D viewport bar). Rows: binding 28, track 26, channel 22 (times the editor scale, D2). With C1 the top bar also loses 7 buttons | S |
 | D2 | **Editor scale is ignored by the drawn parts.** Row heights, key radius, button sizes, hit zones (`EDGE_PX`, `EASE_PX`) are raw pixels; only fonts and icons follow the editor scale. On a 4K display at 200 % keys and handles are half the intended size, on 100 % text is tight | Multiply the layout constants by `EditorInterface.get_editor_scale()` once (a `scale` on `Rows`, used by the outliner and the timeline; 1.0 in tests) | M |
 | D3 | **Hard-coded dark blue palette** (`C_BG`, `C_LANE`... in `outliner.gd`, `timeline_view.gd`). With the light theme, or any custom base colour, the panel stays dark blue and its selection yellow / accent orange ignore the user's accent colour. This is the main break with "keep the Godot look" | Derive from the theme: `base_color` / `dark_color_1..3` for rows, `accent_color` for selection and lit toggles, `font_color` for text, `get_theme_color("error_color")`-like for the playhead. Re-read on `NOTIFICATION_THEME_CHANGED`. Track colours stay fixed hues | M |
 | D4 | **Whole-sequence sections are loud.** A Transform or Property track with its usual single section spanning the sequence is a saturated full-width bar (the Event and Transform rows in the capture); keys sit on it with low contrast, and bounded clips do not stand out from it | Like UE's infinite sections: a section that covers the whole sequence is drawn as a thin low-alpha band (or only a bottom line in the track colour); bounded sections and clips keep the full bar | S |
@@ -108,7 +84,7 @@ Resulting layout:
 | D11 | **Discoverability of drags.** Ease corners appear only on selected sections; trim / ease / move share one bar with 5 to 6 px zones and only the cursor shape tells them apart | On hover, light the zone under the mouse (edge line or corner triangle); show a small time tooltip while dragging a key, edge or marker (frame number, delta), as UE does | S |
 | D12 | **Hover on rows and keys.** The outliner lights row buttons on hover, the timeline has no hover state for keys or sections | Hovered key slightly larger / brighter | S |
 | D13 | **Locked / disabled look.** A locked track is only known by its padlock in the outliner; a disabled one is darkened | UE draws a red border on locked sections: a hatched overlay or a border on locked lanes, so a refused drag is explained on the spot | S |
-| D14 | **Master header row** takes a line and has only "+" | Keep (it is the drop target for master tracks), but with D1 heights it costs less | - |
+| D14 | **Master header row** takes a line and has only "+" | Keep (it is the drop target for master tracks); with the U2 row heights it costs less | - |
 | D15 | **Context menus** are complete for rows, sparse for keys (interpolation, copy, delete) | Key menu as UE: Properties (focus the inspector), Interpolation, Cut / Copy / Paste / Duplicate, Set key time..., Snap to frame, Delete | S |
 
 ## 6. E: features from other tools
@@ -143,8 +119,8 @@ storyline (footage concepts; sections here are tied to bindings, not to a single
 
 ## 7. Proposed stages
 
-Stages named U1 to U5 so they do not collide with the roadmap's stage numbers (U1 is done). Each is
-independent of the later ones and can be adopted alone; U2 and U3 need no data model change. Check
+Stages named U1 to U5 so they do not collide with the roadmap's stage numbers (U1, U2 are done). Each is
+independent of the later ones and can be adopted alone; U3 needs no data model change. Check
 a box when the item is implemented, and remove the stage from this file once it is recorded in
 `ROADMAP.md` / the progress log.
 
@@ -160,31 +136,9 @@ Rules for every stage:
 
 | Stage | Goal | Items | Size | Depends on |
 |---|---|---|---|---|
-| U2 | UE layout: transport footer, range bar, short toolbar | 9 | 2 to 3 days | - |
 | U3 | Readability and feedback | 11 | 2 to 3 days | - |
 | U4 | Outliner depth: summary keys, bars, values, isolate | 5 | 3 to 4 days | U3 (D2 scale) preferred |
 | U5 | Editing features, together with roadmap stage 8 | 15 | with stage 8 | stage 8 commands |
-
-### U2: UE layout
-
-Goal: the screen is laid out as in section 4 ("Resulting layout"), and the default bottom panel
-shows about twice as many rows.
-Files: `panel.gd` (`_ready` layout), `toolbar.gd`, a new `editor/range_bar.gd` (range slider and
-its fields), `timeline_view.gd` (range handles in the ruler), `rows.gd` (heights).
-
-- [ ] C1 transport footer under the outliner (to start, previous key, previous frame, play, next frame, next key, to end, loop); Stop button removed
-- [ ] C2 range bar under the timeline: pan / zoom handles, view and playback range fields
-- [ ] C3 current time field in the outliner header row
-- [ ] C4 Snap toggle + drop-down (frames, keys and sections, markers, playhead, while scrubbing)
-- [ ] A8 "playhead follows the dragged key" in the snap menu, default on
-- [ ] C5 fps drop-down (display frames / seconds, fps values) replaces the Frames toggle
-- [ ] C7 toolbar order: Save, Settings | Auto key | Snap, fps | Pilot, Lock | Stop at gates, status, breadcrumb
-- [ ] A5 playback range: green / red lines and ruler handles, dragged directly
-- [ ] D1 density: toolbar at the editor's button height, rows 28 / 26 / 22
-
-Done when: the top toolbar is one editor-button row high; the range bar and the ruler handles
-change the same `play_range` (one undo step per drag); the snap options are kept per project
-(editor metadata, not in the sequence); the 4.5 floating window still lays out.
 
 ### U3: readability and feedback
 
@@ -250,7 +204,7 @@ by the roadmap, not before it; listed here so the additions are not lost.
 
 | Item | Why |
 |---|---|
-| A7 | Covered by C4 |
+| A7 | Covered by the snap menu (U2) |
 | B14, B15, C8, C9, D14 | Reviewed, kept as they are |
 | E16 hover skimming | Cost over value; reconsider after thumbnails get an off switch |
 | E17 nested sequences, takes, conditions, time warp | Roadmap stage 7 or its candidate table |

@@ -317,6 +317,16 @@ func set_props(obj: Object, props: Dictionary, action_name := "Edit", merge := 0
 	commit()
 
 
+## Live change inside an open transaction (a drag of the playback range handles): reverts to the
+## state at begin(), then sets props on obj. commit() makes it one action.
+func set_props_live(obj: Object, props: Dictionary) -> void:
+	revert()
+	touch(obj)
+	for k in props:
+		obj.set(k, props[k])
+	live()
+
+
 # --- lock / enable / pin --------------------------------------------------------------------------
 
 ## True when the keys and sections of a track cannot change (locked or disabled, itself or above).
