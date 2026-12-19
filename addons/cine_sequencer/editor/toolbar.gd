@@ -51,6 +51,7 @@ var autokey_btn: Button
 var gates_btn: Button
 var sim_btn: Button
 var curves_btn: Button
+var ripple_btn: Button
 var sub_back_btn: Button
 var view_menu: MenuButton
 var markers_menu: MenuButton
@@ -118,6 +119,7 @@ func build() -> void:
 	add_child(lock_opt)
 	sim_btn = make_toggle(self, "Timer", "Simulate", "Simulation preview: camera rig damping (Look-at, Framing) shows while playing. Off: every frame shows the settled framing", func(on): panel.set_simulate(on))
 	curves_btn = make_toggle(self, "Curve", "Curves", "Curve editor: the selected tracks' channels as graphs over the timeline (keys, tangents, framing)", func(on): panel.set_curves(on))
+	ripple_btn = make_toggle(self, "ShiftRight", "Ripple", "Ripple: deleting or trimming a section moves the later sections of its track with it", func(on): panel.ripple = on)
 	view_menu = MenuButton.new()
 	_tag(view_menu, "GuiVisibilityVisible", "View")
 	view_menu.tooltip_text = "Camera view: guides over the locked view (frame, thirds, centre, safe frames), noise and shakes, the preview window, the 3D view to lock"

@@ -79,6 +79,9 @@ var show_frames := true
 var autokey := false
 ## Playback loops over the selection range (UX review E1). Not saved.
 var loop_selection := false
+## Ripple edits (toolbar Ripple, DESIGN_EDITOR 5.1): deleting / trimming sections moves the later
+## sections of their track.
+var ripple := false
 var timeline: TimelineView
 ## The curve editor over the timeline lanes (DESIGN_EDITOR 10), shown by the toolbar's Curves toggle.
 var curve_view: CurveView
@@ -123,6 +126,9 @@ var _ghost_dlg: EditorFileDialog
 var _new_seq_dlg: EditorFileDialog
 var _time_dlg: ConfirmationDialog       # "Set key time..."
 var _time_dlg_edit: LineEdit
+var _num_dlg: ConfirmationDialog        # insert time / scale key times
+var _num_dlg_edit: LineEdit
+var _num_dlg_ok: Callable
 var _pending_scene := ""
 var _pending_seq := ""
 var _pending_seq_scene := ""
@@ -1591,6 +1597,12 @@ func handle_key(e: InputEventKey) -> bool:
 			_paste(time)
 		"delete":
 			delete_selected()
+		"split":
+			split_at_playhead()
+		"trim_start":
+			trim_at_playhead(-1)
+		"trim_end":
+			trim_at_playhead(1)
 		"toggle_lock":
 			toggle_lock()
 		"toggle_pilot":
@@ -1634,8 +1646,82 @@ func delete_selected() -> void:
 		elif r.kind == "binding":
 			cmd.remove_binding(r.binding)
 		return
-	cmd.delete_selection(sel)
+	if ripple and sel.keys.is_empty() and sel.markers.is_empty() and not sel.sections.is_empty():
+		cmd.ripple_delete_sections(sel.sections)
+	else:
+		cmd.delete_selection(sel)
 	sel.clear()
+
+
+# --- time editing (stage 8, DESIGN_EDITOR 5.1) ------------------------------------------------------
+
+## The sections an edit at the playhead works on: the selected ones under it, else the ones under
+## it on the selected track's row.
+func _sections_at_playhead() -> Array:
+	var out: Array = []
+	for s in sel.sections:
+		if time > s.start + 1e-4 and time < s.end - 1e-4:
+			out.append(s)
+	if out.is_empty():
+		var r := _selected_row()
+		var tr: CineTrack = r.get("track")
+		if tr != null:
+			for s in tr.sections:
+				if s != null and time > s.start + 1e-4 and time < s.end - 1e-4:
+					out.append(s)
+	return out
+
+
+## Ctrl + /: splits the sections at the playhead (selected, else the selected track's).
+func split_at_playhead() -> void:
+	var secs := _sections_at_playhead()
+	if secs.is_empty():
+		warn("Split: select a section under the playhead")
+		return
+	for s in secs:
+		cmd.split_section(s, time)
+
+
+## Ctrl + , / Ctrl + .: trims the start / end of the sections at the playhead to it (ripple when the
+## toolbar's Ripple is on).
+func trim_at_playhead(edge: int) -> void:
+	var secs := _sections_at_playhead()
+	if secs.is_empty():
+		warn("Trim: select a section under the playhead")
+		return
+	for s in secs:
+		cmd.trim_section(s, edge, time, ripple)
+
+
+## A one-field dialog: label, initial text, then ok(text).
+func _ask_number(title: String, text: String, ok: Callable) -> void:
+	_num_dlg.title = title
+	_num_dlg_edit.text = text
+	_num_dlg_ok = ok
+	_num_dlg.popup_centered()
+	_num_dlg_edit.grab_focus()
+	_num_dlg_edit.select_all()
+
+
+## Ruler menu "Insert Time...": a time (frames or seconds, as the time field) at t.
+func ask_insert_time(t: float) -> void:
+	_ask_number("Insert Time at %s" % Transport.format_time(t, sequence.fps, show_frames),
+			Transport.format_time(1.0, sequence.fps, show_frames), func(txt):
+		var d := Transport.parse_time(txt, sequence.fps, show_frames)
+		if not is_nan(d) and d > 0.0:
+			cmd.insert_time(t, d))
+
+
+## Key menu "Scale Key Times...": a percentage around the earliest selected key.
+func ask_scale_keys() -> void:
+	if sel.keys.is_empty():
+		return
+	var pivot := _first_key_time()
+	_ask_number("Scale Key Times (percent, from the first key)", "100", func(txt):
+		var f := float(txt) / 100.0 if txt.is_valid_float() else 0.0
+		if f > 0.0:
+			sel.set_keys(cmd.scale_keys(sel.keys, pivot, f))
+			selection_changed())
 
 
 func _selected_row() -> Dictionary:
@@ -2641,6 +2727,10 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 				_paste(_first_key_time() + 1.0 / sequence.fps), false, "Duplicate")
 			_menu.add_separator()
 			_menu_add(_menu, "Set Key Time...", _ask_key_time, false, "Time")
+			_menu_add(_menu, "Move to the Playhead", func():
+				sel.set_keys(cmd.set_keys_time(ks, time))
+				selection_changed(), false, "ArrowRight")
+			_menu_add(_menu, "Scale Key Times...", ask_scale_keys, ks.size() < 2, "DistractionFree")
 			_menu_add(_menu, "Snap to Frame", func():
 				sel.set_keys(cmd.snap_keys_to_frames(ks, sequence.fps))
 				selection_changed(), false, "Snap")
@@ -2682,6 +2772,13 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 				_menu_add(_menu, "Convert keys to clips", func():
 					cmd.convert_to_clips(tr, s)
 					sel.clear(), cmd.frozen(tr), "Animation")
+			var under := time > s.start + 1e-4 and time < s.end - 1e-4
+			_menu_add(_menu, "Split at the Playhead", func(): cmd.split_section(s, time), cmd.frozen(tr) or not under, "Split", KEY_MASK_CTRL | KEY_SLASH)
+			_menu_add(_menu, "Trim Start to the Playhead", func(): cmd.trim_section(s, -1, time, ripple), cmd.frozen(tr) or not under, "PageFirst", KEY_MASK_CTRL | KEY_COMMA)
+			_menu_add(_menu, "Trim End to the Playhead", func(): cmd.trim_section(s, 1, time, ripple), cmd.frozen(tr) or not under, "PageLast", KEY_MASK_CTRL | KEY_PERIOD)
+			var secs: Array = sel.sections.duplicate() if sel.sections.has(s) else [s]
+			_menu_add(_menu, "Align Start to the Playhead", func(): cmd.align_sections(secs, time, -1), false, "ArrowLeft")
+			_menu_add(_menu, "Align End to the Playhead", func(): cmd.align_sections(secs, time, 1), false, "ArrowRight")
 			_menu_check(_menu, "Hold until done", s.hold_until_done, func():
 				cmd.set_props(s, {"hold_until_done": not s.hold_until_done}, "Hold until done"), "Pause")
 			_menu_add(_menu, "Edit in the inspector", func():
@@ -2722,6 +2819,9 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			_menu_add(_menu, "Clear selection range", func(): set_selection_range(-1.0, -1.0), not has_sel, "Clear")
 			_menu.add_separator()
 			_menu_add(_menu, "Set sequence length here", func(): cmd.set_props(sequence, {"length": maxf(t, 0.1)}, "Sequence length"), false, "Time")
+			_menu_add(_menu, "Insert Time here...", func(): ask_insert_time(t), false, "Add")
+			var sb := TimelineView.selection_bounds(sequence)
+			_menu_add(_menu, "Delete the Selection Range's Time", func(): cmd.delete_time(sb.x, sb.y), not has_sel, "Remove")
 		"lane":
 			var r: Dictionary = rows.rows[h.row] if h.row >= 0 else {}
 			var tr: CineTrack = r.get("track")
@@ -2943,6 +3043,16 @@ func _build_dialogs() -> void:
 			sel.set_keys(cmd.set_keys_time(sel.keys, v))
 			selection_changed())
 	add_child(_time_dlg)
+
+	_num_dlg = ConfirmationDialog.new()
+	_num_dlg_edit = LineEdit.new()
+	_num_dlg_edit.custom_minimum_size.x = 160
+	_num_dlg.add_child(_num_dlg_edit)
+	_num_dlg.register_text_enter(_num_dlg_edit)
+	_num_dlg.confirmed.connect(func():
+		if _num_dlg_ok.is_valid():
+			_num_dlg_ok.call(_num_dlg_edit.text))
+	add_child(_num_dlg)
 
 	_reload_dlg = ConfirmationDialog.new()
 	_reload_dlg.title = "Sequence changed on disk"

@@ -1422,7 +1422,7 @@ func test_shortcut_table() -> void:
 		[KEY_PAGEUP, {}, "go_start"], [KEY_PAGEDOWN, {}, "go_end"],
 		[KEY_COMMA, {}, "prev_key"], [KEY_PERIOD, {}, "next_key"],
 		[KEY_COMMA, cs, "prev_marker"], [KEY_PERIOD, cs, "next_marker"],
-		[KEY_COMMA, c, ""], [KEY_PERIOD, c, ""],
+		[KEY_COMMA, c, "trim_start"], [KEY_PERIOD, c, "trim_end"], [KEY_SLASH, c, "split"], [KEY_SLASH, {}, ""],
 		[KEY_HOME, {}, "frame_range"], [KEY_HOME, c, ""], [KEY_END, {}, ""],
 		[KEY_A, {}, "frame_all"], [KEY_A, c, ""],
 		[KEY_F, {}, "frame_selection"], [KEY_F, c, "focus_filter"],

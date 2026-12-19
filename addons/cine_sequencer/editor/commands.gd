@@ -1427,6 +1427,332 @@ func bake_reference(ref: CineReferenceTrack, tolerance := 0.001) -> Array:
 	return out
 
 
+# --- time editing (stage 8, DESIGN_EDITOR 5.1) -----------------------------------------------------
+
+## Every track of the sequence: master tracks, then the bindings' (children included).
+func all_tracks() -> Array:
+	var out: Array = []
+	for t in sequence.master_tracks:
+		if t != null:
+			out.append(t)
+	for b in sequence.all_bindings():
+		for t in b.tracks:
+			if t != null:
+				out.append(t)
+	return out
+
+
+## Splits a section at sequence time t (Ctrl + /): s ends at t, a copy starts there (clip_in carries
+## the content on, so nothing moves). Each channel gets a key at the cut on both sides (the value and
+## slope there; the keys next to the cut keep their slopes) and loses the keys of the other side;
+## items go to the side they are on (one at the cut goes right). The left part keeps ease in, the
+## right part ease out; a camera cut's right part has no blend in, its left part no blend out.
+## Returns the right part, null when t is not inside or the track is locked.
+func split_section(s: CineSection, t: float) -> CineSection:
+	var tr := track_of_section(s)
+	if tr == null or frozen(tr) or t <= s.start + 1e-4 or t >= s.end - 1e-4:
+		return null
+	begin("Split section")
+	touch(tr)
+	touch(s)
+	var lt := s.local_time(t)
+	var right: CineSection = s.duplicate()
+	right.channels = {}
+	right.items = s.items.duplicate(true)
+	right.params = s.params.duplicate(true)
+	for n in s.channels:
+		var c: CineChannel = s.channels[n]
+		if c == null:
+			continue
+		touch(c)
+		var rc := _copy_channel(c)
+		right.channels[n] = rc
+		_cut_channel(c, lt, true)
+		_cut_channel(rc, lt, false)
+	var left_items: Array[Dictionary] = []
+	for it in s.items:
+		if float(it.get("t", 0.0)) < lt - 1e-6:
+			left_items.append(it)
+	s.items = left_items
+	var right_items: Array[Dictionary] = []
+	for it in right.items:
+		if float(it.get("t", 0.0)) >= lt - 1e-6:
+			right_items.append(it)
+	right.items = right_items
+	right.start = t
+	right.clip_in = lt
+	s.end = t
+	right.ease_in = 0.0
+	s.ease_out = 0.0
+	s.ease_in = minf(s.ease_in, s.length())
+	right.ease_out = minf(right.ease_out, right.length())
+	if tr is CineCameraCutTrack:
+		for k in ["blend_in", "from_game", "arc", "lock_prev", "blend_curve"]:
+			right.params.erase(k)
+		for k in ["blend_out", "blend_out_curve"]:
+			s.params.erase(k)
+	tr.sections.insert(tr.sections.find(s) + 1, right)
+	commit()
+	return right
+
+
+## A copy of a channel with its own key arrays (Resource.duplicate() shares packed arrays).
+static func _copy_channel(c: CineChannel) -> CineChannel:
+	var n := CineChannel.new()
+	for p in ["value_type", "default_value"]:
+		n.set(p, c.get(p))
+	for p in ["times", "values", "strings", "interps", "eases", "tangent_modes", "tan_in", "tan_out",
+			"weight_in", "weight_out"]:
+		n.set(p, c.get(p).duplicate())
+	return n
+
+
+## Keeps one side of a channel at local time lt (left: the keys before, else after) with a key at lt
+## holding the value and slope there. The kept neighbour of the cut keeps its slopes.
+static func _cut_channel(c: CineChannel, lt: float, left: bool) -> void:
+	if c.key_count() == 0:
+		return
+	var at := KeyOps.find_key(c, lt)
+	if at < 0:
+		var seg := c.segment_index(lt)
+		var interp := c.interps[clampi(seg, 0, c.key_count() - 1)]
+		var h := 1e-4
+		var slope := 0.0
+		if not c.is_discrete():
+			slope = (c.sample(lt + h) - c.sample(lt - h)) / (2.0 * h)
+		# Freeze the automatic slopes next to the cut: they depend on keys about to go.
+		for i in c.key_count():
+			if c.interps[i] == CineChannel.Interp.CUBIC or (i > 0 and c.interps[i - 1] == CineChannel.Interp.CUBIC):
+				if c.tangent_modes[i] == CineChannel.TangentMode.AUTO:
+					c.set_tangent_mode(i, CineChannel.TangentMode.BREAK)
+		var rec := {"t": lt, "v": 0.0 if c.is_discrete() else c.sample(lt), "s": "",
+			"interp": interp, "ease": c.eases[clampi(seg, 0, c.key_count() - 1)],
+			"tmode": CineChannel.TangentMode.USER, "tin": slope, "tout": slope}
+		if c.is_discrete():
+			var v: Variant = c.sample_variant(lt)
+			if v is String:
+				rec.s = v
+			else:
+				rec.v = float(v)
+		at = KeyOps.insert_record(c, rec)
+	for i in range(c.key_count() - 1, -1, -1):
+		if (left and c.times[i] > lt + 1e-6) or (not left and c.times[i] < lt - 1e-6):
+			c.remove_key(i)
+
+
+## Trims a section's start (edge < 0) or end to sequence time t, the content staying in place
+## (Ctrl + , / Ctrl + .). ripple: the later sections of the track follow the end (or the start's
+## cut is pulled back: the sections after it move left by what was cut).
+func trim_section(s: CineSection, edge: int, t: float, ripple := false) -> bool:
+	var tr := track_of_section(s)
+	if tr == null or frozen(tr) or t <= s.start + 1e-4 or t >= s.end - 1e-4:
+		return false
+	begin("Trim section")
+	var old_start := s.start
+	var old_end := s.end
+	resize_section_live(s, edge, t)
+	if ripple:
+		var dt := (t - old_end) if edge > 0 else (old_start - t)
+		if edge < 0:
+			# Cutting the head: the section and everything after it on the track moves left.
+			s.start -= t - old_start
+			s.end -= t - old_start
+		_ripple_track(tr, old_end, dt, [s])
+	commit()
+	return true
+
+
+## Moves every section of tr starting at or after `from` by dt (not the ones in skip).
+func _ripple_track(tr: CineTrack, from: float, dt: float, skip: Array = []) -> void:
+	for o in tr.sections:
+		if o == null or skip.has(o) or o.start < from - 1e-4:
+			continue
+		touch(o)
+		o.start += dt
+		o.end += dt
+
+
+## Ripple delete: removes the sections and pulls the later sections of each track left by the
+## deleted length (DESIGN_EDITOR 5.1, track scope). Locked tracks are left alone.
+func ripple_delete_sections(secs: Array) -> void:
+	secs = _free_sections(secs)
+	if secs.is_empty():
+		return
+	begin("Ripple delete")
+	var sorted := secs.duplicate()
+	sorted.sort_custom(func(a, b): return a.start > b.start)
+	for s in sorted:
+		var tr := track_of_section(s)
+		if tr == null:
+			continue
+		touch(tr)
+		tr.sections.erase(s)
+		_ripple_track(tr, s.end, -(s.end - s.start))
+	commit()
+
+
+## Inserts dt seconds at sequence time t: everything at or after t moves later (sections starting
+## there, the keys and items after t of a section across t, markers, ranges), the sequence grows.
+func insert_time(t: float, dt: float) -> void:
+	if dt <= 0.0:
+		return
+	begin("Insert time")
+	touch(sequence)
+	for tr in all_tracks():
+		if frozen(tr):
+			continue
+		for s in tr.sections:
+			if s == null:
+				continue
+			if s.start >= t - 1e-4:
+				touch(s)
+				s.start += dt
+				s.end += dt
+			elif s.end > t + 1e-4:
+				touch(s)
+				_shift_content(s, t, INF, dt)
+				s.end += dt
+	for m in sequence.markers:
+		if m != null and m.time >= t - 1e-4:
+			touch(m)
+			m.time += dt
+	sequence.length += dt
+	sequence.play_range = _map_range(sequence.play_range, func(x): return x + dt if x >= t - 1e-4 else x)
+	sequence.selection_range = _map_range(sequence.selection_range, func(x): return x + dt if x >= t - 1e-4 else x)
+	commit()
+
+
+## Deletes the time between a and b (the selection range): what is in it goes (sections inside it,
+## keys, items and markers in it), what is after it moves left, sections across it get shorter, the
+## sequence too.
+func delete_time(a: float, b: float) -> void:
+	if b <= a + 1e-6:
+		return
+	var d := b - a
+	var map := func(x: float) -> float: return x if x < a else (a if x < b else x - d)
+	begin("Delete time")
+	touch(sequence)
+	for tr in all_tracks():
+		if frozen(tr):
+			continue
+		touch(tr)
+		var keep: Array[CineSection] = []
+		for s in tr.sections:
+			if s == null:
+				continue
+			if s.start >= a - 1e-4 and s.end <= b + 1e-4:
+				continue    # inside: gone
+			keep.append(s)
+			if s.end <= a + 1e-4:
+				continue
+			touch(s)
+			if s.start >= b - 1e-4:
+				s.start -= d
+				s.end -= d
+				continue
+			# Across the range: its keys in it go, the ones after it come back by d.
+			_remove_content(s, a, b)
+			if s.start < a:
+				_shift_content(s, b, INF, -d)
+			else:
+				s.clip_in += (b - s.start) * s.rate
+				s.start = a
+			s.end = map.call(s.end)
+			s.ease_in = minf(s.ease_in, s.length())
+			s.ease_out = minf(s.ease_out, s.length())
+		tr.sections = keep
+	var ms: Array[CineMarker] = []
+	for m in sequence.markers:
+		if m == null:
+			continue
+		if m.time >= a - 1e-4 and m.time < b - 1e-4:
+			continue
+		if m.time >= b - 1e-4:
+			touch(m)
+			m.time -= d
+		ms.append(m)
+	sequence.markers = ms
+	sequence.length = maxf(sequence.length - d, 1.0 / float(maxi(sequence.fps, 1)))
+	sequence.play_range = _map_range(sequence.play_range, map)
+	sequence.selection_range = Vector2(-1, -1)
+	commit()
+
+
+static func _map_range(r: Vector2, map: Callable) -> Vector2:
+	return Vector2(map.call(r.x) if r.x >= 0.0 else r.x, map.call(r.y) if r.y >= 0.0 else r.y)
+
+
+## Moves a section's keys and items whose sequence time is in [from, to) by dt seconds.
+func _shift_content(s: CineSection, from: float, to: float, dt: float) -> void:
+	var dl := dt * s.rate
+	for c in s.channels.values():
+		if c == null:
+			continue
+		var at: Array = []
+		for i in c.key_count():
+			var x := KeyOps.to_seq(s, c.times[i])
+			if x >= from - 1e-6 and x < to:
+				at.append(c.times[i])
+		if not at.is_empty():
+			touch(c)
+			KeyOps.move_keys(c, at, dl)
+	var its: Array = []
+	for it in s.items:
+		var x := KeyOps.to_seq(s, float(it.get("t", 0.0)))
+		if x >= from - 1e-6 and x < to:
+			its.append(float(it.get("t", 0.0)))
+	if not its.is_empty():
+		KeyOps.move_items(s, its, dl)
+
+
+## Removes a section's keys and items whose sequence time is in [a, b).
+func _remove_content(s: CineSection, a: float, b: float) -> void:
+	for c in s.channels.values():
+		if c == null:
+			continue
+		var at: Array = []
+		for i in c.key_count():
+			var x := KeyOps.to_seq(s, c.times[i])
+			if x >= a - 1e-6 and x < b - 1e-6:
+				at.append(c.times[i])
+		if not at.is_empty():
+			touch(c)
+			KeyOps.remove_keys(c, at)
+	var its: Array = []
+	for it in s.items:
+		var x := KeyOps.to_seq(s, float(it.get("t", 0.0)))
+		if x >= a - 1e-6 and x < b - 1e-6:
+			its.append(float(it.get("t", 0.0)))
+	if not its.is_empty():
+		KeyOps.remove_items(s, its)
+
+
+## Scales the times of the selected keys around pivot (sequence time) by factor, one undo step.
+## Returns the keys at their new times.
+func scale_keys(keys: Array, pivot: float, factor: float) -> Array:
+	if factor <= 0.0:
+		return keys
+	var free := _free_keys(keys)
+	begin("Scale key times")
+	var out := retime_live({"keys": free, "sections": []}, pivot, factor, 0.0, keys)
+	commit()
+	return out
+
+
+## Aligns sections: each moves (with its content) so its start (edge < 0) or end is at t.
+func align_sections(secs: Array, t: float, edge: int) -> void:
+	secs = _free_sections(secs)
+	if secs.is_empty():
+		return
+	begin("Align sections")
+	for s in secs:
+		touch(s)
+		var dt: float = t - (s.start if edge < 0 else s.end)
+		s.start += dt
+		s.end += dt
+	commit()
+
+
 # --- subsequences and takes (stage 7, DESIGN_RUNTIME 5, EDITOR 11) --------------------------------------
 
 ## Sets the child sequence of a Sub / Shot section (one undo step). Refused (false) when it would make

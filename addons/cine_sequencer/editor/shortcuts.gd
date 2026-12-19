@@ -26,12 +26,14 @@ static func action_of(e: InputEventKey) -> String:
 			return "go_end"
 		KEY_COMMA:
 			if ctrl:
-				return "prev_marker" if shift else ""   # Ctrl + , is trim (stage 8)
+				return "prev_marker" if shift else "trim_start"
 			return "prev_key"
 		KEY_PERIOD:
 			if ctrl:
-				return "next_marker" if shift else ""
+				return "next_marker" if shift else "trim_end"
 			return "next_key"
+		KEY_SLASH:
+			return "split" if ctrl and not shift else ""
 		KEY_HOME:
 			return "" if ctrl else "frame_range"
 		KEY_A:

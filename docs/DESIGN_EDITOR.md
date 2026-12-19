@@ -320,6 +320,25 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 | Lock / Enable | Lock: keys and sections cannot change (still selectable). Enable off: not played, hidden, not editable. See 4 |
 | 정렬 | 선택 키를 헤드로 모으기, 선택 구간의 시작 / 끝 맞추기 |
 
+Implemented (stage 8, `commands.gd` time editing):
+
+- Split (`split_section`, Ctrl + / or the section menu): the selected sections under the playhead, else the ones
+  of the selected track. Each channel gets a key at the cut on both sides with the value and slope there; the
+  automatic tangents of the keys left on each side are frozen (BREAK) so the curve keeps its shape (a cubic
+  segment cut in two is then a Hermite pair: close, not exact). Items at the cut go right. A camera cut's right
+  part loses blend in / from_game / arc / lock_prev, its left part blend out.
+- Trim (`trim_section`, Ctrl + , / Ctrl + .): the content stays in place. With the toolbar's Ripple on, the later
+  sections of the track follow (trimming the head moves the section's rest left too).
+- Ripple (toolbar toggle, track scope): Delete of sections (`ripple_delete_sections`) and trims. Not done: ripple
+  while dragging sections or keys, a "whole sequence" scope.
+- Insert / delete time (ruler menu "Insert Time here...", "Delete the Selection Range's Time"): sections, keys,
+  items, markers, play range and the length move; a section across the point / range grows / shrinks; what is
+  inside the deleted range goes.
+- Key time scale: key menu "Scale Key Times..." (percent around the earliest selected key, `scale_keys`). Not
+  done: the drag handles on the selection's ends.
+- Align: key menu "Move to the Playhead" (the earliest key there, the others keep their distance); section menu
+  "Align Start / End to the Playhead" (`align_sections`).
+
 ## 6. 키 넣기
 
 - **인스펙터 키 버튼** (`EditorInspectorPlugin`): 바인딩된 노드(또는 대역)를 선택하면 인스펙터 머리에
@@ -549,6 +568,8 @@ Ctrl stands for Ctrl or Cmd.
 | Ctrl + Left / Right | Nudge the selection one frame (the keys; without keys the sections; without both the markers) |
 | Up / Ctrl + Up | To the start / the end (of the playback range). Page Up / Page Down do the same until shots exist (stage 7: previous / next shot) |
 | , / . | Previous / next key, section bound or marker |
+| Ctrl + / | Split the sections at the playhead (5.1) |
+| Ctrl + , / . | Trim the start / end of the sections at the playhead (5.1) |
 | Ctrl + Shift + , / . | Previous / next marker |
 | [ / ] | Playback range start / end at the playhead |
 | I / O | Selection range start / end at the playhead (5) |
@@ -576,5 +597,5 @@ stage U1) to follow UE: 1 to 4 were cubic / linear / constant / ease, Home / End
 Differences from UE kept on purpose: Ctrl + D copies one frame later (a copy on the same frame would not show),
 A frames all (not a UE key), End is unused (UE: fit the range to the shots).
 
-Planned for stage 8: split a section (Ctrl + /), trim to the playhead (Ctrl + , / Ctrl + .) and registering the table in `EditorSettings` so it
-can be rebound.
+Added in stage 8: Ctrl + / splits, Ctrl + , / Ctrl + . trim the start / end to the playhead (5.1).
+Planned for stage 8: registering the table in `EditorSettings` so it can be rebound.
