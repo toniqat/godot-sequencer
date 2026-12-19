@@ -479,6 +479,158 @@ func remove_lane(tr: CineTrack, lane: int) -> void:
 
 
 ## The binding holding a track, the sequence for master tracks, null when not in the sequence.
+# --- copy tracks / bindings (stage 8) ----------------------------------------------------------------
+
+## A section with its own channels, items and params (a Sub section's child sequence stays shared).
+static func copy_section(sec: CineSection) -> CineSection:
+	var n: CineSection = sec.duplicate()
+	n.channels = {}
+	for k in sec.channels:
+		var c: CineChannel = sec.channels[k]
+		if c != null:
+			n.channels[k] = _copy_channel(c)
+	n.items = sec.items.duplicate(true)
+	n.params = sec.params.duplicate(true)
+	return n
+
+
+## A track with copies of its sections and no id (ensure_ids gives it one where it is added).
+static func copy_track(tr: CineTrack) -> CineTrack:
+	var n: CineTrack = tr.duplicate()
+	n.id = &""
+	var secs: Array[CineSection] = []
+	for sec in tr.sections:
+		if sec != null:
+			secs.append(copy_section(sec))
+	n.sections = secs
+	n.settings = tr.settings.duplicate(true)
+	n.removed_channels = tr.removed_channels.duplicate()
+	n.set("_extra", (tr.get("_extra") as Dictionary).duplicate(true))
+	return n
+
+
+## True when a track of this type may sit on a binding (binding true) or on the master (false).
+static func track_fits(tr: CineTrack, on_binding: bool) -> bool:
+	var info := CineRegistry.track_info(tr.type_name())
+	if on_binding:
+		return not bool(info.get("master", false))
+	return bool(info.get("master", false)) or bool(info.get("master_ok", false)) or not tr.wants_target()
+
+
+## Duplicates a track next to itself (same owner, colour label copied). Returns the copy.
+func duplicate_track(tr: CineTrack) -> CineTrack:
+	var owner := owner_of_track(tr)
+	if owner == null:
+		return null
+	var arr: Array = owner.tracks if owner is CineBinding else sequence.master_tracks
+	var n := copy_track(tr)
+	begin("Duplicate track")
+	touch(owner)
+	touch(sequence)
+	arr.insert(arr.find(tr) + 1, n)
+	sequence.ensure_ids()
+	_copy_label(tr.id, n.id)
+	commit()
+	return n
+
+
+## Pastes copied tracks (copy_track results) onto a binding, or the master when binding is null.
+## Types that do not fit there are skipped. Returns the pasted tracks.
+func paste_tracks(clip: Array, binding: CineBinding) -> Array:
+	var out: Array = []
+	begin("Paste tracks")
+	touch(binding if binding != null else sequence)
+	touch(sequence)
+	for tr in clip:
+		if not tr is CineTrack or not track_fits(tr, binding != null):
+			continue
+		var n := copy_track(tr)
+		if binding != null:
+			binding.tracks.append(n)
+		else:
+			sequence.master_tracks.append(n)
+		out.append(n)
+	sequence.ensure_ids()
+	commit()
+	return out
+
+
+## A binding with copies of its tracks and child bindings. new_id: Callable(old CineBinding) ->
+## StringName for the copy and each child; ids: filled old id -> new id.
+static func copy_binding(b: CineBinding, new_id: Callable, ids: Dictionary) -> CineBinding:
+	var n: CineBinding = b.duplicate()
+	n.id = new_id.call(b)
+	ids[b.id] = n.id
+	n.lookup = b.lookup.duplicate(true)
+	var trs: Array[CineTrack] = []
+	for tr in b.tracks:
+		if tr != null:
+			trs.append(copy_track(tr))
+	n.tracks = trs
+	var kids: Array[CineBinding] = []
+	for c in b.children:
+		if c != null:
+			kids.append(copy_binding(c, new_id, ids))
+	n.children = kids
+	return n
+
+
+## Duplicates a binding with its tracks and child bindings next to itself (new ids, same folder,
+## colour labels copied). Tracks that name other bindings keep those names. Returns the copy.
+func duplicate_binding(b: CineBinding) -> CineBinding:
+	var where := _binding_list_of(b)
+	if where.is_empty():
+		return null
+	var used := {}
+	for x in sequence.all_bindings():
+		used[String(x.id)] = true
+	var new_id := func(old: CineBinding) -> StringName:
+		var base := String(old.id)
+		var k := 2
+		while used.has("%s_%d" % [base, k]):
+			k += 1
+		used["%s_%d" % [base, k]] = true
+		return StringName("%s_%d" % [base, k])
+	var ids := {}
+	var old_tracks: Array = []
+	_tracks_below(b, old_tracks)
+	var n := copy_binding(b, new_id, ids)
+	if n.name != "":
+		n.name = "%s copy" % n.name
+	var new_tracks: Array = []
+	_tracks_below(n, new_tracks)
+	begin("Duplicate binding")
+	touch(where.owner)
+	touch(sequence)
+	var arr: Array = where.array
+	arr.insert(arr.find(b) + 1, n)
+	sequence.ensure_ids()
+	for old in ids:
+		_copy_label(old, ids[old])
+	for i in old_tracks.size():
+		_copy_label(old_tracks[i].id, new_tracks[i].id)
+	if where.owner == sequence:
+		var f := folder_of(b)
+		if f != "":
+			var out: Array = []
+			for fo in sequence.folders:
+				var nf: Dictionary = fo.duplicate(true)
+				if str(nf.get("name", "")) == f:
+					nf.items.append(n.id)
+				out.append(nf)
+			sequence.folders = out
+	commit()
+	return n
+
+
+## Gives `to` the colour label of `from` (inside an open transaction that touched the sequence).
+func _copy_label(from: StringName, to: StringName) -> void:
+	if sequence.labels.has(from):
+		var l: Dictionary = sequence.labels.duplicate()
+		l[to] = l[from]
+		sequence.labels = l
+
+
 func owner_of_track(tr: CineTrack) -> Resource:
 	if sequence.master_tracks.has(tr):
 		return sequence

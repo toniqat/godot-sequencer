@@ -128,6 +128,8 @@ var ghosts := Ghosts.new()
 var ghost_lock := false
 var _ghost_dlg: EditorFileDialog
 var _new_seq_dlg: EditorFileDialog
+var _copy_seq_dlg: EditorFileDialog
+var _track_clip: Array = []   # copy_tracks: track copies for "Paste tracks"
 var _time_dlg: ConfirmationDialog       # "Set key time..."
 var _time_dlg_edit: LineEdit
 var _num_dlg: ConfirmationDialog        # insert time / scale key times
@@ -2804,6 +2806,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 	match r.kind:
 		"master":
 			_fill_track_menu(_menu_sub(m, "Add master track", "Add"), null)
+			_menu_add(m, "Paste tracks", func(): _paste_tracks(null), _track_clip.is_empty(), "ActionPaste")
 		"folder":
 			var fname: String = r.label
 			_menu_add(m, "Rename Folder...", func():
@@ -2839,6 +2842,10 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(b.id, Color(0, 0, 0, 0)),
 					func(c): cmd.set_label(b, c))
 			m.add_separator()
+			_menu_add(m, "Duplicate binding", func(): cmd.duplicate_binding(b), false, "Duplicate")
+			_menu_add(m, "Copy its tracks", func(): copy_tracks(b.tracks), b.tracks.is_empty(), "ActionCopy")
+			_menu_add(m, "Paste tracks", func(): _paste_tracks(b), _track_clip.is_empty(), "ActionPaste")
+			m.add_separator()
 			_add_flag_toggles(m, b, Rows.can_pin(r))
 			m.add_separator()
 			_menu_add(m, "Delete binding", func(): cmd.remove_binding(b), false, "Remove", KEY_DELETE)
@@ -2869,6 +2876,8 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 				_menu_add(m, "Move down", func(): cmd.move_track(tr, 1), false, "MoveDown")
 				_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(tr.id, Color(0, 0, 0, 0)),
 						func(c): cmd.set_label(tr, c))
+				_menu_add(m, "Duplicate track", func(): cmd.duplicate_track(tr), false, "Duplicate")
+				_menu_add(m, "Copy track", func(): copy_tracks([tr]), false, "ActionCopy")
 				m.add_separator()
 				_menu_add(m, "Delete track", func(): cmd.remove_track(tr), false, "Remove", KEY_DELETE)
 			else:
@@ -2886,6 +2895,49 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 	m.position = Vector2i(pos)
 	m.reset_size()
 	m.popup()
+
+
+## Track clipboard (stage 8): copies of tracks, pasted with the binding / master row menu.
+func copy_tracks(trs: Array) -> void:
+	_track_clip = []
+	for tr in trs:
+		if tr is CineTrack:
+			_track_clip.append(Commands.copy_track(tr))
+	log_line("Copied %d track%s" % [_track_clip.size(), "" if _track_clip.size() == 1 else "s"])
+
+
+func _paste_tracks(b: CineBinding) -> void:
+	var made := cmd.paste_tracks(_track_clip, b)
+	var skipped := _track_clip.size() - made.size()
+	if skipped > 0:
+		warn("%d track%s do not fit here (master only / binding only)" % [skipped, "" if skipped == 1 else "s"])
+
+
+## Writes the open sequence (the root, with what is not saved yet) to another file and opens the
+## copy. Embedded subsequences are copied in; subsequences with their own file stay shared.
+func save_sequence_copy(path: String) -> void:
+	var root := root_sequence()
+	if root == null:
+		return
+	var err := ResourceSaver.save(root, path)
+	if err != OK:
+		warn("Could not save %s (%s)" % [path, error_string(err)], true)
+		return
+	EditorInterface.get_resource_filesystem().update_file(path)
+	var loaded := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as CineSequence
+	if loaded != null:
+		EditorInterface.edit_resource(loaded)
+		open_sequence(loaded, null)
+		log_line("Copy saved: %s" % path)
+
+
+func save_copy_dialog() -> void:
+	if sequence == null:
+		return
+	var base := root_sequence().resource_path
+	if base != "":
+		_copy_seq_dlg.current_path = base.get_basename() + "_copy." + base.get_extension()
+	_copy_seq_dlg.popup_file_dialog()
 
 
 ## The outliner's channels "+": the channels of a track row (its groups for Transform) or of a
@@ -3488,6 +3540,13 @@ func _build_dialogs() -> void:
 	_new_seq_dlg.add_filter("*.tres", "Sequences")
 	_new_seq_dlg.file_selected.connect(create_sequence)
 	add_child(_new_seq_dlg)
+
+	_copy_seq_dlg = EditorFileDialog.new()
+	_copy_seq_dlg.file_mode = EditorFileDialog.FILE_MODE_SAVE_FILE
+	_copy_seq_dlg.title = "Save a Copy of the Sequence"
+	_copy_seq_dlg.add_filter("*.tres", "Sequences")
+	_copy_seq_dlg.file_selected.connect(save_sequence_copy)
+	add_child(_copy_seq_dlg)
 
 	_time_dlg = ConfirmationDialog.new()
 	_time_dlg.title = "Set Key Time"

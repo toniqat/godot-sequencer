@@ -320,6 +320,7 @@ func _fill_view_menu() -> void:
 	pm.set_item_checked(pm.get_item_index(23), bool(o.get("trail", false)))
 	pm.add_item("Render Movie...", 50)
 	pm.add_item("Live: Start in the Game", 51)
+	pm.add_item("Save a Copy of the Sequence...", 52)
 	pm.set_item_disabled(pm.get_item_index(51), not panel.live_connected())
 	pm.add_separator("Viewport")
 	for i in 4:
@@ -360,6 +361,8 @@ func _on_view_id(id: int) -> void:
 		panel.ask_render_movie()
 	elif id == 51:
 		panel.live_start()
+	elif id == 52:
+		panel.save_copy_dialog()
 	else:
 		for c in _VIEW_CHECKS:
 			if c[0] == id:

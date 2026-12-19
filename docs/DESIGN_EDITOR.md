@@ -140,6 +140,14 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   "Colour Label" on binding, track and folder rows (a preset list): a strip at the row's left edge and a light
   tint on its timeline lane (`sequence.labels`, id -> Color). Not done: dragging rows into a folder, master
   tracks in folders.
+- Copies (implemented, stage 8): track row menu "Duplicate track" (next to it, own sections and keys, label
+  copied) and "Copy track"; binding row menu "Duplicate binding" (its tracks and child bindings, new ids `<id>_2`,
+  name "<name> copy", same folder and labels; ids other tracks hold, such as an Attach parent, are not remapped),
+  "Copy its tracks" and "Paste tracks"; master row "Paste tracks". A paste skips tracks that do not fit (master only
+  types on a binding, node tracks on the master). View menu "Save a Copy of the Sequence..." writes the root
+  sequence (unsaved edits included) to another file and opens it: embedded subsequences are copied, subsequences
+  with their own file stay shared. Commands: `copy_section`, `copy_track`, `copy_binding` (static), `track_fits`,
+  `duplicate_track`, `paste_tracks`, `duplicate_binding`.
 - 이름 변경, 순서 드래그, 색 라벨. Rename: double click, F2 on the selected row, or the row menu. Right click on the
   empty area under the rows opens the Add menu (the same entries as "+").
 - **상단 바**: 씬 독처럼 납작한 "+"(Add) 아이콘 버튼, 그 오른쪽에 검색창.
