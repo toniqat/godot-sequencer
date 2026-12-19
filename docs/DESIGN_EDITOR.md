@@ -125,6 +125,24 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 - **검색**: "+"(Add) 오른쪽 검색창이 행을 이름으로 거른다 (`rows.gd`의 `filter`, 대소문자 무시). 일치한 행, 그 위의
   행들(필터가 있는 동안만 펼침, 사용자의 펼침 상태는 그대로), 일치한 행 아래의 행들을 남긴다. 필터 중에 접은 행은
   검색어가 바뀔 때까지 접힌 채로 둔다. 선택은 행이 아니라 객체에 붙어 있어 필터를 지워도 남는다. Escape 로 지운다.
+- **Row filters** (UX review E6): a filter drop-down right of the search box with three check items,
+  combined with each other and with the search text (`rows.gd`: `isolate`, `scene_only` +
+  `scene_bindings`, `only_keyed`): "Isolate Selected Rows" (taken when switched on: the focused track or
+  binding and the tracks of the selected keys / sections; nothing selected is refused), "Only Rows with
+  Keys" (keys, item keys or bounded sections: clips, cuts, events; a band without keys does not count; a
+  binding when a track below it has), "Only the Scene Selection" (the bindings of the nodes selected in the
+  scene, followed while on). A row that fails is left out with what is below it; the rows above a kept
+  row stay (opened when they fail themselves). "Show All Rows" switches all off. Session only (not
+  saved); isolate is cleared when another sequence opens. The button is lit while one is on.
+- **Value field** (D7, UE): a channel row, and the row of a track with a single channel, shows the
+  channel's value at the playhead (`panel.channel_value_now`, the evaluated value) right aligned just left
+  of the right block. Drag it sideways to change it (0.01 per pixel, rotation 0.5 degrees; Shift 10 times),
+  click it to type a number or arithmetic ("1.5 * 2"). Either keys the channel at the playhead through
+  `commands.gd` (`key_values_live` during the drag, one undo step "Key value"), whether auto key is on or
+  not (decision of 2026-12-19: the field is an explicit sequencer edit). Read only (a warning on click)
+  on a locked / disabled track and on a channel that is not a float. Left out when the outliner is too
+  narrow (the name first). Inside an ease in from the current value (`from_current`) the shown value is
+  the blend, so a key there may not show at once.
 - **행 선택**: 채널 그룹 / 채널 / 하위 트랙 행도 클릭하면 그 행이 선택된다 (`selection.gd`의 `sub`).
   하위 트랙 행에서 Delete 는 그 하위 트랙을 지우고, 마지막 하나면 남겨 두고 클립만 비운다 (`remove_lane`).
 - Row buttons (binding and track rows), in two blocks set apart by vertical lines:
@@ -188,6 +206,7 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   트랙 핸들러 몫).
 - **폴더**: 트랙과 바인딩을 폴더로 묶는다 (접기, 색, 폴더 단위 뮤트 / Lock). 데이터는 `CineSequence.folders`.
 - **검색 필터**: 이름 부분 일치, `type:pose`, `keyed`(키가 있는 것만), `selected`(씬에서 선택된 노드의 바인딩만).
+  The last two exist as row filters (above); the keywords in the search text are still stage 8.
 - 바인딩 행을 클릭하면 씬 트리에서 그 노드(또는 대역)가 선택된다. 반대로 씬에서 노드를 고르면 그 바인딩이 강조된다.
 
 ## 5. 타임라인
@@ -231,6 +250,20 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   ease corners, markers or a range handle a small tooltip near the mouse shows the time and the change
   ("45  (+9)"; for an ease corner the blend length).
 - **Locked rows** (D13): a frozen (Lock, not Enable off) row is hatched and its sections have a red border.
+- **Summary keys** (D6, UE combined keys): a binding row shows one dim mark per key time of the tracks
+  below it (its children's too, enabled ones), expanded or not; a mark stands for every key at that time,
+  so clicking selects them all and dragging moves them all (the binding row stays the focused row).
+- **Layer bar** (E3, UE layer bars): a thin bar at the bottom of a binding row, under the summary keys,
+  from the first to the last thing that can move below the binding (`Commands.layer_of`: the keys of
+  band sections, and bounded sections whole; locked / disabled tracks left out; no bar on a locked
+  binding or when the span is one time). Drag the middle = move everything, an end = scale around the
+  other end (keys of bands are retimed, a bounded section's start is scaled and its length kept, its
+  content with it: decision of 2026-12-19). `Commands.retime_live`, one undo step ("Move layer" /
+  "Scale layer"); the span stays inside the sequence (or inside what it already covers) and one frame
+  long; the layer's tracks are no snap target; Esc cancels. The bar's ends light under the mouse.
+- **Key bars** (E4, UE): a thin line between two neighbouring keys of a section that hold the same value
+  (every channel the marks stand for; channel, group, track and sub track rows, not items). Dragging it
+  selects both keys and moves them like a key drag.
 - **Key context menu** (D15, UE order): Properties (the keys in the inspector), Interpolation, Tangents, Cut /
   Copy / Paste at the playhead / Duplicate (one frame after the earliest key), "Set Key Time..." (the earliest
   selected key goes to the typed time, the others keep their distance: `Commands.set_keys_time`), "Snap to

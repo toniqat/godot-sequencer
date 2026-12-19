@@ -1773,3 +1773,244 @@ func test_key_shapes_hover_and_bands() -> void:
 	host.outliner.set_ui_scale(2.0)
 	near(host.outliner.left_w, Outliner.LEFT_W * 2.0, 1e-6, "outliner sizes scaled")
 	host.outliner.set_ui_scale(1.0)
+
+
+# --- UX review U4: summary keys, layer bars, key bars, value fields, row toggles ---------------------
+
+## box: a Transform track (band, position keys at 0.5 and 1.5) and a scale Property track whose
+## section is bounded (0.5 to 2.5, keys at 1.0 and 2.0 sequence time).
+func _layer_seq() -> CineSequence:
+	var b := CineBuilder.new(4.0, 30)
+	var box := b.possess("box", {path = "Box"})
+	b.transform(box).pos_key(0.5, Vector3.ZERO).pos_key(1.5, Vector3(4, 0, 0))
+	b.property(box, "scale", TYPE_VECTOR3).key(1.0, Vector3.ONE).key(2.0, Vector3(2, 2, 2))
+	var seq := b.build()
+	var s: CineSection = seq.bindings[0].find_track("Property").sections[0]
+	s.start = 0.5
+	s.clip_in = 0.5
+	s.end = 2.5
+	return seq
+
+
+## Key times of a track (one channel) as text, "0.500 1.500", for exact comparisons.
+func _seq_times(tr: CineTrack, ch := &"") -> String:
+	return " ".join(Rows.key_times(tr, ch).map(func(t): return "%.3f" % t))
+
+
+func test_summary_keys_and_layer_bar() -> void:
+	var seq := _layer_seq()
+	var host := _widgets(seq)
+	host.snap_on = false
+	var tl: Control = host.timeline
+	var tt := seq.bindings[0].find_track("Transform")
+	var pt := seq.bindings[0].find_track("Property")
+	var ps: CineSection = pt.sections[0]
+	var bi: int = host.rows.index_of_binding(seq.bindings[0])
+	# D6: one summary mark per key time of the tracks below, standing for every key there.
+	var marks: Array = tl.row_keys(bi)
+	eq(marks.map(func(m): return snappedf(m.t, 1e-4)), [0.5, 1.0, 1.5, 2.0], "summary key times")
+	ok(marks.all(func(m): return m.summary), "summary marks")
+	eq(marks[0].keys.size(), 1, "the transform key at 0.5")
+	# Dragging a summary key moves every key at its time.
+	var cy: float = tl.row_top(bi) + host.rows.rows[bi].h * 0.5
+	_mouse(tl, Vector2(150, cy), true)
+	eq(tl._press_hit.kind, "key", "summary key hit")
+	_move(tl, Vector2(160, cy))
+	_mouse(tl, Vector2(160, cy), false)
+	eq(_seq_times(tt), "0.500 1.600", "summary key moved its transform keys")
+	ok(host.sel.binding == seq.bindings[0] and host.sel.track == null, "binding row stays focused")
+	ur.undo()
+	eq(_seq_times(tt), "0.500 1.500", "undo")
+	# E3: the layer bar spans the band keys and the bounded section.
+	var lb: Dictionary = tl.layer_bar(bi)
+	near(lb.layer.start, 0.5, 1e-6, "layer start")
+	near(lb.layer.end, 2.5, 1e-6, "layer end (the bounded section's end)")
+	eq(lb.layer.keys.size(), 2, "band keys in the layer")
+	eq(lb.layer.sections, [ps], "bounded section in the layer")
+	var by: float = lb.rect.get_center().y
+	ok(by > cy + tl.key_r + 2.0, "bar under the summary keys")
+	# Drag the middle: everything moves, one undo step.
+	_mouse(tl, Vector2(125, by), true)
+	eq(tl._press_hit.kind, "layer", "layer bar hit")
+	eq(tl._press_hit.edge, 0, "its middle")
+	_move(tl, Vector2(175, by))
+	_mouse(tl, Vector2(175, by), false)
+	eq(_seq_times(tt), "1.000 2.000", "band keys moved")
+	near(ps.start, 1.0, 1e-6, "bounded section moved")
+	near(ps.end, 3.0, 1e-6, "its length kept")
+	eq(_seq_times(pt), "1.500 2.500", "its keys with it")
+	eq(ur.get_current_action_name(), "Move layer", "one undo step")
+	ur.undo()
+	eq(_seq_times(tt), "0.500 1.500", "undo the move (one step)")
+	near(ps.start, 0.5, 1e-6, "section back")
+	# Drag the left end: scale around the right end.
+	_mouse(tl, Vector2(50, by), true)
+	eq(tl._press_hit.edge, -1, "left end")
+	_move(tl, Vector2(0, by))
+	_mouse(tl, Vector2(0, by), false)
+	eq(_seq_times(tt), "0.000 1.250", "band keys scaled around the right end")
+	near(ps.start, 0.0, 1e-6, "section start scaled")
+	near(ps.end - ps.start, 2.0, 1e-6, "section length kept")
+	ur.undo()
+	# Moving stays inside the sequence.
+	_mouse(tl, Vector2(125, by), true)
+	_move(tl, Vector2(900, by))
+	_mouse(tl, Vector2(900, by), false)
+	near(ps.end, 4.0, 1e-6, "clamped at the sequence end")
+	ur.undo()
+	# Escape cancels a layer drag.
+	_mouse(tl, Vector2(125, by), true)
+	_move(tl, Vector2(175, by))
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	tl._gui_input(esc)
+	eq(_seq_times(tt), "0.500 1.500", "cancelled")
+	_mouse(tl, Vector2(175, by), false)
+	# A locked track leaves the layer; a locked binding has no bar.
+	tt.locked = true
+	host.rebuild_rows()
+	eq(tl.layer_bar(bi).layer.keys.size(), 0, "locked track's keys not in the layer")
+	tt.locked = false
+	seq.bindings[0].locked = true
+	host.rebuild_rows()
+	ok(tl.layer_bar(bi).is_empty(), "locked binding: no layer bar")
+	seq.bindings[0].locked = false
+
+
+func test_key_bars() -> void:
+	var seq := _layer_seq()
+	var host := _widgets(seq)
+	host.snap_on = false
+	var tl: Control = host.timeline
+	var tt := seq.bindings[0].find_track("Transform")
+	host.rows.set_open(tt, true)
+	host.rebuild_rows()
+	# loc.y holds 0 from 0.5 to 1.5: a bar; loc.x goes 0 -> 4: none; the track row: none (x differs).
+	var ry: int = host.rows.index_of_track(tt, &"loc.y")
+	var rx: int = host.rows.index_of_track(tt, &"loc.x")
+	eq(tl.key_bars(ry).size(), 1, "bar between equal keys")
+	eq(tl.key_bars(rx).size(), 0, "no bar between different values")
+	eq(tl.key_bars(host.rows.index_of_track(tt)).size(), 0, "no bar on the track row")
+	var kb: Dictionary = tl.key_bars(ry)[0]
+	near(kb.x0, 50.0, 1e-3, "from the first key")
+	near(kb.x1, 150.0, 1e-3, "to the second")
+	# Dragging the bar moves both keys of that channel only.
+	_mouse(tl, Vector2(100, kb.y), true)
+	eq(tl._press_hit.kind, "keybar", "key bar hit")
+	eq(host.sel.keys.size(), 2, "both keys selected")
+	_move(tl, Vector2(120, kb.y))
+	_mouse(tl, Vector2(120, kb.y), false)
+	eq(_seq_times(tt, &"loc.y"), "0.700 1.700", "both keys moved")
+	eq(_seq_times(tt, &"loc.x"), "0.500 1.500", "other channel untouched")
+	ur.undo()
+	eq(_seq_times(tt, &"loc.y"), "0.500 1.500", "undo")
+
+
+func test_outliner_value_field() -> void:
+	var seq := _layer_seq()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	ol.size = Vector2(360, 400)
+	var tt := seq.bindings[0].find_track("Transform")
+	host.rows.set_open(tt, true)
+	host.rebuild_rows()
+	var ri: int = host.rows.index_of_track(tt, &"loc.x")
+	host.values["%s|loc.x" % tt.id] = 1.25
+	var vr: Rect2 = ol.value_rect(ri)
+	ok(vr.size.x > 0.0, "a channel row has a value field")
+	eq(ol.row_value(host.rows.rows[ri]), 1.25, "the value at the playhead")
+	eq(Outliner.value_text(1.25), "1.25", "value text")
+	eq(Outliner.value_text(-0.0001), "0", "no -0")
+	eq(ol.value_rect(host.rows.index_of_binding(seq.bindings[0])).size.x, 0.0, "a binding row has none")
+	# A drag keys the channel at the playhead, one undo step.
+	host.time = 1.0
+	_mouse(ol, vr.get_center(), true)
+	_move(ol, vr.get_center() + Vector2(100, 0))
+	_move(ol, vr.get_center() + Vector2(200, 0))
+	_mouse(ol, vr.get_center() + Vector2(200, 0), false)
+	eq(ur.get_current_action_name(), "Key value", "one undo step")
+	var c: CineChannel = tt.sections[0].channels[&"loc.x"]
+	var i := KeyOps.find_key(c, 1.0)
+	ok(i >= 0, "keyed at the playhead")
+	near(c.values[i], 1.25 + 200 * Outliner.VALUE_STEP, 1e-6, "value from the drag")
+	ur.undo()
+	eq(KeyOps.find_key(c, 1.0), -1, "undo removes the key")
+	# A click opens the line edit; the typed expression is keyed.
+	_mouse(ol, vr.get_center(), true)
+	_mouse(ol, vr.get_center(), false)
+	ok(ol._vedit != null, "line edit open")
+	ol._vedit.text = "3 * 2"
+	ol.finish_value_edit(true)
+	near(c.values[KeyOps.find_key(c, 1.0)], 6.0, 1e-6, "typed value keyed")
+	ur.undo()
+	_mouse(ol, vr.get_center(), true)
+	_mouse(ol, vr.get_center(), false)
+	ol._vedit.text = "abc"
+	ol.finish_value_edit(true)
+	ok(host.warnings.back().begins_with("Not a number"), "bad text refused")
+	# Locked: read only, a warning.
+	tt.locked = true
+	host.rebuild_rows()
+	ok(not Outliner.value_editable(host.rows.rows[ri]), "locked: read only")
+	var hist := ur.get_history_count()
+	_mouse(ol, vr.get_center(), true)
+	_move(ol, vr.get_center() + Vector2(50, 0))
+	_mouse(ol, vr.get_center() + Vector2(50, 0), false)
+	eq(ur.get_history_count(), hist, "nothing keyed")
+	ok(host.warnings.back().contains("locked"), "warned")
+	tt.locked = false
+	# A narrow outliner keeps the name and drops the field.
+	ol.size = Vector2(200, 400)
+	eq(ol.value_rect(ri).size.x, 0.0, "narrow: no field")
+	await tree.process_frame
+
+
+func test_row_toggles() -> void:
+	var seq := _seq()
+	var cmd := _cmd(seq)
+	var lamp := cmd.add_possess("Lamp", NodePath("Lamp"))
+	var box := seq.bindings[0]
+	var tt := box.find_track("Transform")
+	var pt := box.find_track("Property")
+	var rows := Rows.new()
+	rows.build(seq)
+	var all := rows.rows.size()
+	var labels := func() -> Array: return rows.rows.map(func(r): return Rows.row_text(r))
+	# Only keyed: the Lamp binding has nothing; inside Transform only Position has keys.
+	rows.only_keyed = true
+	rows.set_open(tt, true)
+	rows.build(seq)
+	ok(rows.index_of_binding(lamp) < 0, "binding without keys left out")
+	ok(rows.index_of_binding(box) >= 0, "keyed binding kept")
+	ok(labels.call().has("Position") and not labels.call().has("Rotation"), "only keyed groups")
+	ok(labels.call().has("Master"), "master header above the keyed event track")
+	# Combined with the text filter.
+	rows.filter = "pos"
+	rows.build(seq)
+	eq(labels.call(), ["box", "Transform", "Position", "X", "Y", "Z"], "text and only keyed (open group)")
+	rows.filter = ""
+	rows.only_keyed = false
+	rows.set_open(tt, false)
+	# Isolate a track: it and the rows above it (opened).
+	rows.collapsed[box] = true
+	rows.isolate = [pt]
+	rows.build(seq)
+	eq(labels.call(), ["box", "scale"], "isolated track with its binding opened")
+	ok(rows.collapsed.has(box), "the user's state untouched")
+	rows.isolate = [box]
+	rows.collapsed.erase(box)
+	rows.build(seq)
+	eq(labels.call(), ["box", "Transform", "scale"], "isolated binding with its tracks")
+	rows.isolate = []
+	# Scene selection: only the selected bindings.
+	rows.scene_only = true
+	rows.build(seq)
+	eq(rows.rows.size(), 0, "nothing selected: no rows")
+	rows.scene_bindings = [lamp]
+	rows.build(seq)
+	eq(labels.call(), ["Lamp"], "the selected binding")
+	rows.scene_only = false
+	ok(not rows.toggles_on(), "all off")
+	rows.build(seq)
+	eq(rows.rows.size(), all, "every row again")

@@ -81,6 +81,7 @@ var _empty: EmptyState
 var _vscroll: VScrollBar
 var _add_btn: MenuButton
 var _filter: LineEdit
+var _row_filter_btn: MenuButton   # the row toggles (rows.gd: isolate, only keyed, scene selection)
 var _opening_recent := false
 var _menu: PopupMenu
 var _row_menu: PopupMenu
@@ -166,6 +167,15 @@ func _ready() -> void:
 			set_filter("")
 			_filter.accept_event())
 	head.add_child(_filter)
+	_row_filter_btn = MenuButton.new()
+	_row_filter_btn.text = "Filter"
+	_row_filter_btn.flat = true
+	_row_filter_btn.focus_mode = Control.FOCUS_NONE
+	_row_filter_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_row_filter_btn.tooltip_text = "Show only some rows: the isolated ones, rows with keys, the nodes selected in the scene"
+	_row_filter_btn.about_to_popup.connect(_fill_row_filter_menu)
+	_row_filter_btn.get_popup().id_pressed.connect(_on_menu_id)
+	head.add_child(_row_filter_btn)
 	_transport = Transport.new()
 	_transport.panel = self
 	_transport.build()
@@ -254,6 +264,7 @@ func setup_editor() -> void:
 		EditorInterface.get_inspector().property_edited.connect(_on_inspector_edited)
 		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_check_disk)
 		plugin.scene_changed.connect(_on_scene_changed)
+		EditorInterface.get_selection().selection_changed.connect(_on_scene_selection_changed)
 		plugin.scene_closed.connect(func(_p): _on_scene_changed(EditorInterface.get_edited_scene_root()))
 	inspector_plugin = InspectorKeys.new()
 	inspector_plugin.panel = self
@@ -261,6 +272,11 @@ func setup_editor() -> void:
 	_toolbar.float_btn.visible = plugin.can_float()
 	_load_snap()
 	_filter.right_icon = _theme_icon("Search")
+	var filter_icon := _theme_icon("AnimationFilter")
+	if filter_icon != null:
+		_row_filter_btn.icon = filter_icon
+		_row_filter_btn.text = ""
+		_row_filter_btn.theme_type_variation = &"FlatMenuButton"
 	var add_icon := _theme_icon("Add")
 	if add_icon != null:
 		_add_btn.icon = add_icon
@@ -339,6 +355,8 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	sel.clear(false)
 	rows.collapsed.clear()
 	rows.expanded.clear()
+	rows.isolate = []   # objects of the sequence left
+	_update_row_filter_btn()
 	if seq == null:
 		_refresh_view()
 		return
@@ -669,6 +687,103 @@ func set_filter(text: String) -> void:
 	rebuild_rows()
 
 
+# --- row toggles (UX review E6) -----------------------------------------------------------------------
+
+## The filter drop-down next to the search box: check items for the row toggles of rows.gd, and
+## "Show All" to switch them off. They last for the session (not saved) and combine with the text.
+func _fill_row_filter_menu() -> void:
+	var m := _row_filter_btn.get_popup()
+	_menu_reset(m)
+	_menu_check(m, "Isolate Selected Rows", not rows.isolate.is_empty(),
+			func(): set_isolate(rows.isolate.is_empty()), "AnimationFilter")
+	_menu_check(m, "Only Rows with Keys", rows.only_keyed, func(): set_only_keyed(not rows.only_keyed), "KeyValue")
+	_menu_check(m, "Only the Scene Selection", rows.scene_only, func(): set_scene_only(not rows.scene_only),
+			"ListSelect")
+	m.add_separator()
+	_menu_add(m, "Show All Rows", func(): show_all_rows(), not rows.toggles_on(), "GuiVisibilityVisible")
+
+
+## Isolate: only the selected rows (the focused track or binding, the tracks of the selected keys and
+## sections) and what is under them. Taken when switched on; nothing selected: refused.
+func set_isolate(on: bool) -> void:
+	if on:
+		var objs := isolate_targets()
+		if objs.is_empty():
+			warn("Select rows, keys or sections to isolate")
+			return
+		rows.isolate = objs
+	else:
+		rows.isolate = []
+	_row_toggles_changed()
+
+
+## The objects "Isolate Selected Rows" keeps.
+func isolate_targets() -> Array:
+	var out: Array = []
+	if sel.track != null:
+		out.append(sel.track)
+	elif sel.binding != null:
+		out.append(sel.binding)
+	for k in sel.keys:
+		if not out.has(k.track):
+			out.append(k.track)
+	for s in sel.sections:
+		var tr := cmd.track_of_section(s)
+		if tr != null and not out.has(tr):
+			out.append(tr)
+	return out
+
+
+func set_only_keyed(on: bool) -> void:
+	rows.only_keyed = on
+	_row_toggles_changed()
+
+
+## Only the bindings of the nodes selected in the scene (followed while on).
+func set_scene_only(on: bool) -> void:
+	rows.scene_only = on
+	_update_scene_bindings()
+	_row_toggles_changed()
+
+
+func show_all_rows() -> void:
+	rows.isolate = []
+	rows.only_keyed = false
+	rows.scene_only = false
+	_row_toggles_changed()
+
+
+func _row_toggles_changed() -> void:
+	_update_row_filter_btn()
+	rebuild_rows()
+
+
+## The filter button is lit (accent) while a toggle is on.
+func _update_row_filter_btn() -> void:
+	if _row_filter_btn == null:
+		return
+	var on := rows.toggles_on()
+	_row_filter_btn.modulate = outliner.pal.accent.lightened(0.2) if on else Color.WHITE
+	_row_filter_btn.tooltip_text = "Row filters are on (Show All Rows switches them off)" if on \
+			else "Show only some rows: the isolated ones, rows with keys, the nodes selected in the scene"
+
+
+func _update_scene_bindings() -> void:
+	var out: Array = []
+	if rows.scene_only and Engine.is_editor_hint():
+		for n in EditorInterface.get_selection().get_selected_nodes():
+			var b := binding_for_node(n)
+			if b != null and not out.has(b):
+				out.append(b)
+	rows.scene_bindings = out
+
+
+func _on_scene_selection_changed() -> void:
+	if rows.scene_only and sequence != null:
+		_update_scene_bindings()
+		rebuild_rows()
+
+
 func rebuild_rows() -> void:
 	rows.build(sequence)
 	_update_scroll()
@@ -703,6 +818,7 @@ func _update_enabled() -> void:
 		_empty.refresh()
 	_filter.editable = on
 	_filter.modulate.a = 1.0 if on else 0.4
+	_row_filter_btn.disabled = not on
 	if not on and _filter.text != "":
 		_filter.clear()
 		set_filter("")
@@ -1484,6 +1600,8 @@ func _belongs_to_sequence(obj: Object) -> bool:
 
 
 func _on_evaluated(_t: float, ctx: CineContext) -> void:
+	# The outliner's value fields show the evaluated values.
+	outliner.queue_redraw()
 	_eval_xf.clear()
 	for b in sequence.all_bindings():
 		if b.find_track("Transform") == null:

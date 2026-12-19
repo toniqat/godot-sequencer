@@ -1,12 +1,14 @@
 # UX_REVIEW: sequencer editor against UE5 Sequencer and other timeline tools
 
 Date: 2026-12-19. Status: proposal. Items the user adopts move to `ROADMAP.md` (what) and
-`DESIGN_EDITOR.md` (how), then leave this file. Stages: section 7 (U4, U5).
+`DESIGN_EDITOR.md` (how), then leave this file. Stages: section 7 (U5).
 
 Done and removed from this file: stage U1 (UE mouse and keys: A1 to A4, A9, A10, B1 to B7, B9 to B13,
 B16, B17, C6, the transport tooltips), 2026-12-19. See the progress log in `README.md`, `DESIGN_EDITOR.md`
 4, 5, 13 and `editor/shortcuts.gd`. Stage U2 (UE layout: A5, A8, C1 to C5, C7, D1), 2026-12-19: see the
 progress log, `DESIGN_EDITOR.md` 3 and 5, `editor/transport.gd`, `editor/range_bar.gd`, `editor/toolbar.gd`.
+Stage U3 (D2 to D5, D8 to D13, D15), 2026-12-19. Stage U4 (outliner depth: D6, D7, E3, E4, E6), 2026-12-19:
+see the progress log, `DESIGN_EDITOR.md` 4 and 5.
 
 Scope decided with the user: keep the Godot editor look (theme, fonts, icons), match UE5 Sequencer
 in **layout and interaction** (mouse, shortcuts, terms).
@@ -31,8 +33,10 @@ row with thumbnails, section ease corners, Alt + drag copy and the `,` `.` Enter
 match UE5. The gaps that a UE5 user hits in the first minute:
 
 (The mouse and shortcut gaps of the first review are closed by stage U1; the layout gaps, transport
-in the top toolbar, no range slider, no playback range handles, an 80 px toolbar, by stage U2; the readability and feedback items D2 to D5, D8 to D13 and D15 by stage U3.)
-What is left is editing depth (sections 5, 6).
+in the top toolbar, no range slider, no playback range handles, an 80 px toolbar, by stage U2; the
+readability and feedback items D2 to D5, D8 to D13 and D15 by stage U3; summary keys, layer and key
+bars, channel values and row filters by stage U4.)
+What is left is the editing set of roadmap stage 8 (sections 6, 7).
 
 ## 2. A: mouse interaction
 
@@ -72,8 +76,6 @@ next key, to end, set end, loop). Under the tracks: the range slider.
 
 | ID | Finding | Proposal | Size |
 |---|---|---|---|
-| D6 | **Binding rows are empty in the timeline.** A collapsed binding shows nothing, so the user cannot see where its keys are without expanding | UE "combined keyframes" + "layer bars": a collapsed binding row shows the union of its tracks' keys (dim), and a thin bar from first to last key; dragging the bar moves all keys under it (E3) | M |
-| D7 | **Channel rows show no value.** UE shows each channel's current value in the outliner as an editable field (the fastest way to nudge one number) | Show the value at the playhead right-aligned before the key buttons (read only first: `channel_value_now` exists); editing by drag / typing as a second step, keyed through `commands.gd` | S, then M |
 | D14 | **Master header row** takes a line and has only "+" | Keep (it is the drop target for master tracks); with the U2 row heights it costs less | - |
 
 ## 6. E: features from other tools
@@ -87,10 +89,7 @@ Candidates that are **not** in the roadmap yet:
 |---|---|---|---|---|
 | E1 | Selection range (I / O) with "select keys in range", loop over it | UE (I / O), AE work area (B / N), Unity play range | A second range besides the playback range: loop one beat while the playback range stays; the target of "delete time" / "insert time" | M |
 | E2 | Select everything before / after the playhead (Ctrl + [ / ]), then drag | UE, Blender "extend" (E), Premiere track select forward | A cheap "make room here" that works before a full ripple mode exists | S |
-| E3 | Layer bars: a summary bar on parent rows; drag the middle to move, an end to scale all keys below | UE Layer Bars, Blender summary row, AE layer bar | Retime a whole character or the whole cutscene in one drag; covers most of "key time scale" | M |
-| E4 | Key bars: drag the span between two keys to move both | UE Key Bars | Moves a hold without box selecting | S |
 | E5 | Transform selection dialog: move by N frames, scale by factor around the playhead | UE Ctrl + M, AE keyframe assistant, Blender S | Exact retiming by number | S |
-| E6 | Isolate / hide rows (show only selected, only keyed, only what the scene selection binds) | UE 5.5 filter bar + Isolate / Hide, AE U / UU and shy, Blender "only show selected" | Large sequences: the filter box exists, add the three toggles as a filter drop-down next to it | M |
 | E7 | Edit modes Mix / Ripple / Replace, held temporarily with 1 / 2 / 3 while dragging | Unity Timeline | The planned ripple mode, generalised: overlap = blend (already so on rows), ripple = push later sections, replace = cut what is covered. Take ripple first, replace when clips are common | M to L |
 | E8 | Slip: drag a section's content under fixed edges (changes `clip_in`) | Premiere slip, Unity clip-in | Animation clips on sub tracks: fix the phase without moving the cut. Alt + drag on a clip body | S |
 | E9 | Hidden-content marks on clips and "Match content" | Unity | Shows that a clip is trimmed inside its source and resets it; needs the source length from the handler | S |
@@ -108,7 +107,7 @@ storyline (footage concepts; sections here are tied to bindings, not to a single
 
 ## 7. Proposed stages
 
-Stages named U1 to U5 so they do not collide with the roadmap's stage numbers (U1 to U3 are done). Each is
+Stages named U1 to U5 so they do not collide with the roadmap's stage numbers (U1 to U4 are done). Each is
 independent of the later ones and can be adopted alone. Check
 a box when the item is implemented, and remove the stage from this file once it is recorded in
 `ROADMAP.md` / the progress log.
@@ -125,25 +124,7 @@ Rules for every stage:
 
 | Stage | Goal | Items | Size | Depends on |
 |---|---|---|---|---|
-| U4 | Outliner depth: summary keys, bars, values, isolate | 5 | 3 to 4 days | - |
 | U5 | Editing features, together with roadmap stage 8 | 15 | with stage 8 | stage 8 commands |
-
-### U4: outliner depth
-
-Goal: a collapsed sequence is still readable and retimable, and one channel value can be changed
-without the inspector.
-Files: `rows.gd` (summary keys, row filters), `timeline_view.gd` (bars), `outliner.gd` (value
-column), `commands.gd` (move / scale many keys), `panel.gd` (filter drop-down).
-
-- [ ] D6 collapsed binding rows show the union of their keys
-- [ ] E3 layer bars on parent rows: drag = move, end = scale every key below
-- [ ] E4 key bars: drag the span between two keys
-- [ ] D7 channel rows show the value at the playhead (read only, then editable)
-- [ ] E6 isolate / hide: only selected, only keyed, only what the scene selection binds
-
-Done when: dragging a binding's layer bar moves all its keys in one undo step; editing a channel
-value keys it like the inspector does (auto key rules apply); the filter toggles combine with
-the text filter.
 
 ### U5: editing features (with roadmap stage 8)
 

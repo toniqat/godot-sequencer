@@ -25,13 +25,19 @@ extends Control
 ##   camera binding and the Camera Cut row a camera button instead (camera lock: the 3D view looks
 ##   through it, one at a time). The key buttons are dim, lit on the row under the mouse and on the
 ##   selected row and the rows below it.
+## - value field (UX review D7), just left of the right block on a channel row and on the row of a
+##   track with one channel: the channel's value at the playhead (host.channel_value_now). Drag
+##   it sideways to change it (Shift: 10 times faster), click it to type a value: either keys the
+##   channel at the playhead (one undo step), auto key or not. Read only on a locked / disabled
+##   track and on a channel that is not a float.
 ##
 ## host: the panel (sequence, rows, sel, cmd, timeline, row_clicked(i), open_row_menu(i, pos),
 ## open_add_track_menu(binding, pos), rename_row(i), handle_key(event) -> bool, scroll_changed()).
 ## Optional: node_of_binding(binding, scene_only) -> Node (scene_only: null for a stand-in or a
 ## spawned node), apply_rename(binding or track, new name) (called by edit_name()), row_icon(row) -> Texture2D, is_camera_binding(binding) -> bool,
 ## camera_locked(row) -> bool, toggle_camera_lock(row), row_key_action(row index, "prev" | "key" |
-## "next").
+## "next"), channel_value_now(track, channel) -> Variant (the value field), time (its key time),
+## edited_live() (a value drag step), warn(text).
 ## Editor only, no class_name.
 
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
@@ -51,6 +57,10 @@ const BTN_STEP := BTN_W + 2.0
 ## Widths of the left (toggles) and right (keys / camera) button blocks.
 const LEFT_W := BTN_STEP * 3 + 6.0
 const RIGHT_W := BTN_STEP * 3 + 8.0
+## Width of the value field, and the change per pixel of a drag on it (rotation channels: degrees).
+const VALUE_W := 58.0
+const VALUE_STEP := 0.01
+const VALUE_STEP_ROT := 0.5
 
 var host: Object
 ## Colours (palette.gd), read from the editor theme when it changes.
@@ -65,6 +75,7 @@ var btn_h := BTN_H
 var btn_step := BTN_STEP
 var left_w := LEFT_W
 var right_w := RIGHT_W
+var value_w := VALUE_W
 var _drag_row := -1
 var _drag_on := false
 var _press_y := 0.0
@@ -75,6 +86,10 @@ var _hover_row := -1               # row under the mouse, -1 for none
 var _edit: LineEdit                # the in-place name editor, null when closed
 var _edit_target: Resource         # the binding / track being renamed
 var _edit_from := ""               # its name when the edit opened
+var _vdrag: Dictionary = {}        # value field drag: {row, track, channel, from, x, moved, value}
+var _hover_value := -1             # row whose value field is under the mouse, -1 for none
+var _vedit: LineEdit               # the value field's line edit, null when closed
+var _vedit_target: Array = []      # [track, channel] it keys
 
 
 func _init() -> void:
@@ -93,6 +108,7 @@ func set_ui_scale(s: float) -> void:
 	btn_step = BTN_STEP * ui_scale
 	left_w = LEFT_W * ui_scale
 	right_w = RIGHT_W * ui_scale
+	value_w = VALUE_W * ui_scale
 	queue_redraw()
 
 
@@ -131,6 +147,131 @@ func is_camera_row(r: Dictionary) -> bool:
 ## Left edge of the right block's first button: the three buttons centred in the block.
 func _right_x() -> float:
 	return size.x - right_w + (right_w - (btn_step * 3 - 2.0 * ui_scale)) * 0.5
+
+
+# --- value field ----------------------------------------------------------------------------------
+
+## The channel a row's value field shows: the channel of a channel row, the only channel of a track
+## row (not a laned track, not the Camera Cut row); &"" for none.
+static func value_channel(r: Dictionary) -> StringName:
+	if r.kind == "channel":
+		return r.channel
+	if r.kind == "track" and not r.laned and not r.single and not r.merged:
+		var e := Rows.channel_entries(r.track)
+		if e.size() == 1:
+			return e[0].name
+	return &""
+
+
+## The value the field of row r shows (a number), null for none.
+func row_value(r: Dictionary) -> Variant:
+	var ch := value_channel(r)
+	if ch == &"" or host == null or not host.has_method("channel_value_now"):
+		return null
+	var v: Variant = host.channel_value_now(r.track, ch)
+	return float(v) if v is float or v is int or v is bool else null
+
+
+## True when the value field of row r can be changed: a float channel of a track that is not locked
+## or disabled.
+static func value_editable(r: Dictionary) -> bool:
+	if r.frozen or value_channel(r) == &"":
+		return false
+	var ch := value_channel(r)
+	for c in r.track.channels():
+		if StringName(c.name) == ch:
+			return int(c.get("type", CineChannel.ValueType.FLOAT)) == CineChannel.ValueType.FLOAT
+	for sec in r.track.sections:
+		if sec != null and sec.channels.has(ch):
+			return sec.channels[ch].value_type == CineChannel.ValueType.FLOAT
+	return true
+
+
+## The value field of row i (Rect2() when the row has none, or the outliner is too narrow for it).
+func value_rect(i: int) -> Rect2:
+	var r: Dictionary = host.rows.rows[i]
+	if value_channel(r) == &"":
+		return Rect2()
+	var rect := row_rect(i)
+	var u := ui_scale
+	var x1 := size.x - right_w - 4.0 * u
+	if x1 - value_w < _label_x(r, false) + 24.0 * u:
+		return Rect2()   # a narrow outliner: the name first
+	return Rect2(x1 - value_w, rect.position.y + 3.0 * u, value_w, rect.size.y - 6.0 * u)
+
+
+## A value as the field shows it: up to three decimals, no "-0".
+static func value_text(v: float) -> String:
+	if absf(v) < 5e-4:
+		return "0"
+	var txt := "%.3f" % v
+	return txt.trim_suffix("0").trim_suffix("0").trim_suffix("0").trim_suffix(".")
+
+
+## Change per pixel of a value drag on a channel.
+static func value_step(ch: StringName) -> float:
+	return VALUE_STEP_ROT if String(ch).begins_with("rot") else VALUE_STEP
+
+
+## Keys a value typed in the field (an expression such as "1.5 * 2" too) at the playhead.
+func apply_value(tr: CineTrack, ch: StringName, text: String) -> bool:
+	text = text.strip_edges()
+	# Numbers and arithmetic only (an Expression with names would log errors).
+	for c in text:
+		if not c in "0123456789.+-*/() eE":
+			return false
+	var ex := Expression.new()
+	if text == "" or ex.parse(text) != OK:
+		return false
+	var v: Variant = ex.execute([], null, false)
+	if ex.has_execute_failed() or not (v is float or v is int):
+		return false
+	host.cmd.key_values(tr, host.time, {ch: float(v)})
+	return true
+
+
+## Opens a line edit over the value field of row i. Enter or focus out keys the typed value,
+## Escape cancels.
+func edit_value(i: int) -> void:
+	finish_value_edit(false)
+	var r: Dictionary = host.rows.rows[i]
+	var v: Variant = row_value(r)
+	if v == null or not value_editable(r):
+		return
+	var vr := value_rect(i)
+	_vedit_target = [r.track, value_channel(r)]
+	_vedit = LineEdit.new()
+	_vedit.text = value_text(v)
+	_vedit.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_vedit.position = vr.position - Vector2(0, 2.0 * ui_scale)
+	_vedit.size = vr.size + Vector2(0, 4.0 * ui_scale)
+	_vedit.add_theme_constant_override("minimum_character_width", 0)
+	_vedit.text_submitted.connect(func(_t): finish_value_edit(true))
+	_vedit.focus_exited.connect(func(): finish_value_edit(true))
+	_vedit.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE:
+			finish_value_edit(false)
+			grab_focus()
+			get_viewport().set_input_as_handled())
+	add_child(_vedit)
+	_vedit.grab_focus()
+	_vedit.select_all()
+	queue_redraw()
+
+
+## Closes the value line edit; apply: key the typed value.
+func finish_value_edit(apply: bool) -> void:
+	if _vedit == null:
+		return
+	var ed := _vedit
+	var target := _vedit_target
+	_vedit = null
+	_vedit_target = []
+	ed.hide()
+	ed.queue_free()
+	queue_redraw()
+	if apply and not apply_value(target[0], target[1], ed.text) and host.has_method("warn"):
+		host.warn("Not a number: %s" % ed.text)
 
 
 ## Buttons of a row: [{name, rect, on, enabled}]. name: pin, lock, enable (left block, on = the
@@ -284,6 +425,7 @@ func _gui_input(event: InputEvent) -> void:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
 				finish_edit(true)
+				finish_value_edit(true)
 				host.timeline.wheel_scroll(e)
 				_update_hover(e.position)
 			accept_event()
@@ -291,6 +433,7 @@ func _gui_input(event: InputEvent) -> void:
 		var i: int = _row_at(e.position.y)
 		if e.pressed:
 			finish_edit(true)
+			finish_value_edit(true)
 			grab_focus()
 		if e.button_index == MOUSE_BUTTON_LEFT and e.pressed:
 			_press(i, e)
@@ -309,6 +452,9 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 	elif event is InputEventMouseMotion:
 		var e := event as InputEventMouseMotion
+		if not _vdrag.is_empty():
+			_value_drag(e)
+			return
 		if _drag_row < 0:
 			_update_hover(e.position)
 			return
@@ -323,24 +469,46 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED:
 		pal = Palette.of(self)
 		queue_redraw()
-	elif what == NOTIFICATION_MOUSE_EXIT and (_hover_btn != "" or _hover_row >= 0):
+	elif what == NOTIFICATION_MOUSE_EXIT and (_hover_btn != "" or _hover_row >= 0 or _hover_value >= 0):
 		_hover_btn = ""
 		_hover_row = -1
+		_hover_value = -1
 		queue_redraw()
 
 
-## Remembers which row button is under the mouse, for the hover look of the toggles.
+## A drag on a value field: past 3 px it opens one undo step and keys the channel live.
+func _value_drag(e: InputEventMouseMotion) -> void:
+	var dx: float = e.position.x - float(_vdrag.x)
+	if not _vdrag.moved:
+		if absf(dx) < 3.0:
+			return
+		_vdrag.moved = true
+		host.cmd.begin("Key value")
+	var step := value_step(_vdrag.channel) * (10.0 if e.shift_pressed else 1.0)
+	_vdrag.value = float(_vdrag.from) + dx * step
+	host.cmd.key_values_live(_vdrag.track, host.time, {_vdrag.channel: _vdrag.value})
+	if host.has_method("edited_live"):
+		host.edited_live()   # the preview shows the value while dragging
+	queue_redraw()
+
+
+## Remembers which row button / value field is under the mouse, for the hover look.
 func _update_hover(pos: Vector2) -> void:
 	var key := ""
 	var i: int = _row_at(pos.y)
+	var hv := -1
 	if i >= 0:
 		for b in row_buttons(i):
 			if b.rect.has_point(pos):
 				key = "%d|%s" % [i, b.name]
 				break
-	if key != _hover_btn or i != _hover_row:
+		if value_rect(i).has_point(pos) and value_editable(host.rows.rows[i]):
+			hv = i
+	mouse_default_cursor_shape = Control.CURSOR_HSIZE if hv >= 0 else Control.CURSOR_ARROW
+	if key != _hover_btn or i != _hover_row or hv != _hover_value:
 		_hover_btn = key
 		_hover_row = i
+		_hover_value = hv
 		queue_redraw()
 
 
@@ -355,6 +523,14 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 	if _has_arrow(r) and _arrow_rect(i).grow(3).has_point(e.position):
 		_toggle_expand(r)
 		return
+	if value_rect(i).has_point(e.position) and row_value(r) != null:
+		host.row_clicked(i)
+		if value_editable(r):
+			_vdrag = {"row": i, "track": r.track, "channel": value_channel(r), "from": row_value(r),
+					"x": e.position.x, "moved": false, "value": row_value(r)}
+		elif host.has_method("warn"):
+			host.warn("Track is locked or disabled" if r.frozen else "This channel is not a number")
+		return
 	if e.double_click and (r.kind == "binding" or r.kind == "track") and e.position.x > left_w:
 		host.rename_row(i)
 		return
@@ -366,6 +542,15 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 
 
 func _release() -> void:
+	if not _vdrag.is_empty():
+		var d := _vdrag
+		_vdrag = {}
+		if d.moved:
+			host.cmd.commit()
+		else:
+			edit_value(d.row)
+		queue_redraw()
+		return
 	if _drag_on and _drag_row >= 0 and _drop_row >= 0 and _drop_row != _drag_row:
 		_reorder(_drag_row, _drop_row)
 	_drag_row = -1
@@ -490,6 +675,10 @@ func _draw_rows(pinned: bool) -> void:
 		for b in buttons:
 			if b.name == "add" or b.name == "channels":
 				max_w = b.rect.position.x - x - 4.0
+		var vr := value_rect(i)
+		if vr.size.x > 0.0:
+			max_w = minf(max_w, vr.position.x - x - 4.0)
+			_draw_value(i, r, vr, font, small)
 		var fsz := small if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack" else fs
 		# The line edit of an in-place rename covers the name.
 		var editing: bool = _edit != null and (r.kind == "binding" or r.kind == "track") and row_object(r) == _edit_target
@@ -528,6 +717,26 @@ func _draw_rows(pinned: bool) -> void:
 			draw_set_transform(b.rect.get_center(), 0.0, Vector2(ui_scale, ui_scale))
 			draw_button_icon(self, b.name, b.on, Vector2.ZERO, col)
 			draw_set_transform(Vector2.ZERO)
+
+
+## The value field of row i: the number right aligned on a faint box (brighter under the mouse),
+## the dragged value while a drag runs; nothing without a value or under its line edit.
+func _draw_value(i: int, r: Dictionary, vr: Rect2, font: Font, fs: int) -> void:
+	if _vedit != null and not _vedit_target.is_empty() and _vedit_target[0] == r.track \
+			and _vedit_target[1] == value_channel(r):
+		return
+	var dragging: bool = not _vdrag.is_empty() and _vdrag.track == r.track and _vdrag.channel == value_channel(r)
+	var v: Variant = _vdrag.value if dragging else row_value(r)
+	if v == null:
+		return
+	var editable := value_editable(r)
+	if editable:
+		draw_rect(vr, Color(pal.icon, 0.1 if _hover_value == i or dragging else 0.045))
+	var col: Color = pal.text if editable else Color(pal.dim_text, 0.7)
+	if dragging:
+		col = pal.accent
+	draw_string(font, Vector2(vr.position.x, vr.position.y + vr.size.y * 0.5 + fs * 0.35), value_text(v),
+			HORIZONTAL_ALIGNMENT_RIGHT, vr.size.x - 4.0 * ui_scale, fs, col)
 
 
 ## Where the name of a row starts (after the indent, the expand arrow and the icon).

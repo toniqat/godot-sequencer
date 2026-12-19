@@ -59,6 +59,15 @@ U3 (UX review, readability and feedback; implemented 2026-12-19, see the progres
 - [ ] Key menu: Set Key Time... dialog (Enter, frames / seconds), Snap to Frame, Duplicate on group and item
       keys (EDITOR 5)
 
+U4 (UX review, outliner depth; implemented 2026-12-19, see the progress log):
+
+- [ ] Layer bar: grab the middle and both ends on a real screen (the ends sit under the summary keys), the
+      move / scale feel, snapping, one Ctrl+Z per drag (EDITOR 5)
+- [ ] Key bars: visible enough, not in the way of box selection (EDITOR 5)
+- [ ] Value field: drag speed per channel kind, typing, the field width at the default outliner width and at
+      200 % (EDITOR 4)
+- [ ] Row filters: the drop-down, "Only the Scene Selection" following the scene selection (EDITOR 4)
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
 
 ## 5단계: 카메라

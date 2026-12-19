@@ -21,6 +21,9 @@ var outliner: Control
 var log: Array = []
 ## Nodes the bindings "resolved" to (binding id -> Node): the outliner shows their names.
 var nodes: Dictionary = {}
+## Values of the outliner's value fields: "<track id>|<channel>" -> float (missing: no value).
+var values: Dictionary = {}
+var warnings: Array = []
 
 
 func setup(seq: CineSequence, ur: UndoRedo) -> void:
@@ -100,3 +103,9 @@ func set_play_range(a: float, b: float) -> void:
 
 func set_length(v: float) -> void:
 	cmd.set_props(sequence, {"length": v}, "Sequence length")
+
+func channel_value_now(tr: CineTrack, ch: StringName) -> Variant:
+	return values.get("%s|%s" % [tr.id, ch])
+
+func warn(msg: String, _error := false) -> void:
+	warnings.append(msg)

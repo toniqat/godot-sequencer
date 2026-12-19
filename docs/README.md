@@ -264,3 +264,25 @@ godot-sequencer/
     theme, with a light `Editor` colour theme on the panel, and at ui scale 1 and 2.
   - Not checked: a real light theme and a real 200 % editor (faked by the probe), Godot 4.5, the feel of hover
     and tooltips on a real screen: ROADMAP "U3".
+- 2026-12-19, UX review stage U4 (`UX_REVIEW.md`, outliner depth). User decisions: the layer bar moves keys and
+  bounded sections (a bounded section keeps its length when scaling), the value field always keys (auto key or
+  not), key bars only between equal values, the row filters last for the session.
+  - Timeline (D6, E3, E4, EDITOR 5): summary keys on binding rows (dim, one mark per key time of the tracks
+    below; dragging one moves every key at that time), a layer bar at the bottom of binding rows (middle: move,
+    ends: scale around the other end; new `Commands.layer_of` / `retime_live`, one undo step, kept inside the
+    sequence, Esc cancels), key bars between neighbouring keys holding the same value (drag: both keys). A
+    dragged layer's tracks are no snap target (`snap_time` takes tracks in `exclude`).
+  - Outliner (D7, EDITOR 4): value field on channel rows and single-channel track rows (`channel_value_now`),
+    drag or type (numbers and arithmetic), keyed at the playhead (`Commands.key_values_live` while dragging,
+    the preview follows); read only on locked / disabled tracks and non-float channels.
+  - Panel (E6, EDITOR 4): filter drop-down next to the search box: Isolate Selected Rows, Only Rows with Keys,
+    Only the Scene Selection (follows `EditorSelection.selection_changed`), Show All Rows; `rows.gd` keeps
+    the rows that pass, the rows above them and opens those that only stay as parents.
+  - Found and fixed in the editor probe: a value drag did not refresh the preview until release (the panel
+    skips `edited` while a transaction is open; the outliner now calls `edited_live()`). Not a bug: on `duet`
+    the hero's Transform section eases in from the current pose, so a key at 0 s shows no change.
+  - Checked: unit tests 135 / 2277 checks on 4.7 (4 new: summary keys + layer bar, key bars, value field, row
+    filters). Windowed editor probe on a copy of the project (4.7, removed after) on `duet.tres`: captures of
+    collapsed bindings, a layer drag with its tooltip and an undo through the editor history, channel value
+    fields, a value drag at 2 s (preview during the drag, key, undo), only keyed / isolate / scene selection.
+  - Not checked: Godot 4.5, the feel of the new drags and the value field on a real screen: ROADMAP "U4".

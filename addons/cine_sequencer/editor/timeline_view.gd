@@ -3,6 +3,9 @@ extends Control
 ## The timeline (DESIGN_EDITOR 5): ruler, marker strip, key lanes and section bars, all drawn by one
 ## _draw with its own hit testing. Every edit goes through host.cmd (commands.gd); drags revert and
 ## re-apply on each mouse move and commit one action on release.
+## Binding rows show summary keys and a layer bar (drag the middle: move everything under the
+## binding, an end: scale it around the other end); a key bar between two keys that hold the same
+## value drags both (UX review D6, E3, E4).
 ##
 ## host: the panel (duck typed, so tests can use a stand-in): sequence, rows (rows.gd), sel
 ## (selection.gd), cmd (commands.gd), time, snap_on, show_frames, scrub(t), edited_live(),
@@ -110,6 +113,7 @@ var _pan_moved := false          # false until the mouse left DRAG_PX: a click, 
 var _hover: Dictionary = {}      # hit() under the mouse while no drag runs (hover look)
 var _tip := ""                   # time tooltip of the running drag, "" for none
 var _tip_pos := Vector2.ZERO
+var _layer: Dictionary = {}       # Commands.layer_of() of the layer bar being dragged
 
 
 func _init() -> void:
@@ -299,10 +303,14 @@ func spans_sequence(s: CineSection) -> bool:
 # --- keys of a row ----------------------------------------------------------------------------------
 
 ## Drawable keys of a row: [{key (selection entry), keys (every selection entry the mark stands
-## for: the channels of a group row), x, y, interp (CineChannel.Interp, -1 for an item), item, t}]
+## for: the channels of a group row), x, y, interp (CineChannel.Interp, -1 for an item), item, t,
+## summary}]. A binding row has summary keys (UE combined keys, D6): one mark per key time of the
+## tracks below it (enabled ones, children's too), standing for every key at that time.
 func row_keys(ri: int) -> Array:
 	var out: Array = []
 	var r: Dictionary = host.rows.rows[ri]
+	if r.kind == "binding" and not r.off:
+		return _summary_keys(ri, r)
 	if not r.kind in ["track", "subtrack", "group", "channel"] or r.laned or r.off:
 		return out
 	var tr: CineTrack = r.track
@@ -360,7 +368,121 @@ func _add_key(out: Array, tr: CineTrack, s: CineSection, lt: float, ch: StringNa
 		return
 	var k := Selection.key(tr, s, lt, ch, is_item)
 	out.append({"key": k, "keys": entries if not entries.is_empty() else [k], "x": x_of(st), "y": y,
-			"interp": interp, "item": is_item, "t": st})
+			"interp": interp, "item": is_item, "t": st, "summary": false})
+
+
+func _summary_keys(ri: int, r: Dictionary) -> Array:
+	var tracks: Array = []
+	_enabled_tracks(r.binding, tracks)
+	var by_time := {}   # snapped sequence time -> mark
+	var y: float = row_top(ri) + r.h * 0.5
+	for tr in tracks:
+		for s in tr.sections:
+			if s == null:
+				continue
+			var marks: Array = []
+			for lt in KeyOps.union_times(s.channels.values()):
+				var interp := CineChannel.Interp.LINEAR
+				for c in s.channels.values():
+					var i := KeyOps.find_key(c, lt)
+					if i >= 0:
+						interp = c.interps[i]
+						break
+				marks.append([Selection.key(tr, s, lt, &"", false), interp])
+			for it in s.items:
+				marks.append([Selection.key(tr, s, float(it.get("t", 0.0)), &"", true), -1])
+			for m in marks:
+				var st := KeyOps.to_seq(s, float(m[0].t))
+				if st < s.start - 1e-4 or st > s.end + 1e-4:
+					continue
+				var key := snappedf(st, 1e-4)
+				if not by_time.has(key):
+					by_time[key] = {"key": m[0], "keys": [], "x": x_of(st), "y": y, "interp": m[1],
+							"item": m[0].item, "t": st, "summary": true}
+				by_time[key].keys.append(m[0])
+	var out: Array = by_time.values()
+	out.sort_custom(func(a, b): return a.t < b.t)
+	return out
+
+
+## Tracks of a binding and of its children that play (enabled, under enabled bindings).
+static func _enabled_tracks(b: CineBinding, out: Array) -> void:
+	for t in b.tracks:
+		if t != null and t.enabled:
+			out.append(t)
+	for c in b.children:
+		if c != null and c.enabled:
+			_enabled_tracks(c, out)
+
+
+## Key bars (UE, E4) of a row: between two neighbouring keys of a section that hold the same
+## value (every channel the marks stand for), [{x0, x1, y, key (the first mark's entry), keys
+## (the entries of both marks)}]. Channel, group, track and sub track rows; not items.
+func key_bars(ri: int) -> Array:
+	var out: Array = []
+	var r: Dictionary = host.rows.rows[ri]
+	if not r.kind in ["track", "subtrack", "group", "channel"] or r.single or r.merged:
+		return out
+	var marks := row_keys(ri)
+	marks.sort_custom(func(a, b): return a.t < b.t)
+	var last := {}   # section -> previous mark
+	for m in marks:
+		if m.item:
+			continue
+		var s: CineSection = m.key.section
+		var prev: Variant = last.get(s)
+		last[s] = m
+		if prev == null or m.x - prev.x < 2.0 * key_r + 4.0 * ui_scale:
+			continue
+		var va := _mark_values(prev)
+		if not va.is_empty() and _same_values(va, _mark_values(m)):
+			out.append({"x0": prev.x, "x1": m.x, "y": m.y, "key": prev.key, "keys": prev.keys + m.keys})
+	return out
+
+
+## Channel name -> value of the keys a mark stands for.
+static func _mark_values(m: Dictionary) -> Dictionary:
+	var out := {}
+	for e in m.keys:
+		for c in Commands.key_channels(e):
+			var i := KeyOps.find_key(c, float(e.t))
+			if i < 0:
+				continue
+			var s: CineSection = e.section
+			var n: String = String(s.channels.find_key(c))
+			out[n] = c.strings[i] if c.value_type == CineChannel.ValueType.STRING and i < c.strings.size() else c.values[i]
+	return out
+
+
+static func _same_values(a: Dictionary, b: Dictionary) -> bool:
+	if a.size() != b.size():
+		return false
+	for n in a:
+		if not b.has(n):
+			return false
+		if a[n] is String or b[n] is String:
+			if str(a[n]) != str(b[n]):
+				return false
+		elif absf(float(a[n]) - float(b[n])) > 1e-6:
+			return false
+	return true
+
+
+## The layer bar of a binding row (UE layer bars, E3), a thin bar at the bottom of the row under
+## the summary keys: {rect, layer (Commands.layer_of)}, empty when nothing under the binding can
+## move or the span is a single time.
+func layer_bar(ri: int) -> Dictionary:
+	var r: Dictionary = host.rows.rows[ri]
+	if r.kind != "binding" or r.frozen:
+		return {}
+	var layer: Dictionary = host.cmd.layer_of(r.binding)
+	if layer.end - layer.start < 1e-6:
+		return {}
+	# Under the summary keys (their marks sit on the middle line), so its ends can be grabbed.
+	var h := 5.0 * ui_scale
+	var x0 := x_of(layer.start)
+	var rect := Rect2(x0, row_top(ri) + r.h - h - 2.0 * ui_scale, maxf(x_of(layer.end) - x0, 2.0), h)
+	return {"rect": rect, "layer": layer}
 
 
 func _section_rect(ri: int, s: CineSection) -> Rect2:
@@ -380,8 +502,9 @@ func _section_rect(ri: int, s: CineSection) -> Rect2:
 
 # --- hit testing ------------------------------------------------------------------------------------
 
-## What is under a point: {kind: key | section | edge | ease | marker | ruler | markers | lane |
-## none, row, key, keys (every entry the key mark stands for), section, edge (-1 / 1), marker, t}.
+## What is under a point: {kind: key | keybar | layer | section | edge | ease | marker | ruler |
+## markers | lane | none, row, key, keys (every entry the key mark / key bar stands for), section,
+## edge (-1 / 1; a layer bar: 0 for its middle), marker, t}.
 ## ease: a top corner that sets a blend (ease in / out, the blend of a camera cut once its
 ## blending is on); a corner without one resizes like the edge below it.
 func hit(p: Vector2) -> Dictionary:
@@ -421,6 +544,25 @@ func hit(p: Vector2) -> Dictionary:
 			out["keys"] = k.keys
 	if out.kind == "key":
 		return out
+	var u := ui_scale
+	for kb in key_bars(ri):
+		if p.x > kb.x0 + key_r and p.x < kb.x1 - key_r and absf(p.y - kb.y) <= 4.0 * u:
+			out.kind = "keybar"
+			out["key"] = kb.key
+			out["keys"] = kb.keys
+			return out
+	var lb := layer_bar(ri)
+	if not lb.is_empty():
+		var rect: Rect2 = lb.rect
+		if rect.grow_individual(edge_px, 3.0 * u, edge_px, 3.0 * u).has_point(p):
+			out.kind = "layer"
+			out["edge"] = 0
+			if rect.size.x >= 3.0 * edge_px:
+				if absf(p.x - rect.position.x) <= edge_px:
+					out.edge = -1
+				elif absf(p.x - rect.end.x) <= edge_px:
+					out.edge = 1
+			return out
 	var r: Dictionary = host.rows.rows[ri]
 	var tr: CineTrack = r.track
 	# The section drawn last is on top.
@@ -484,8 +626,8 @@ func snap_option(n: String) -> bool:
 
 
 ## Snapped sequence time, by the snap options: frame grid, then the closest key, section edge,
-## marker or the playhead within SNAP_PX. exclude: keys (selection entries), sections and markers
-## that are no target (the dragged ones). The playhead is no target while it follows dragged keys.
+## marker or the playhead within SNAP_PX. exclude: keys (selection entries), sections, markers and
+## tracks (all of their keys and sections) that are no target (the dragged ones). The playhead is no target while it follows dragged keys.
 func snap_time(t: float, exclude: Array = []) -> float:
 	if host == null or not host.snap_on or host.sequence == null:
 		return t
@@ -507,7 +649,7 @@ func snap_time(t: float, exclude: Array = []) -> float:
 		if not keys:
 			break
 		var r: Dictionary = host.rows.rows[ri]
-		if r.kind != "track" and r.kind != "subtrack":
+		if (r.kind != "track" and r.kind != "subtrack") or exclude.has(r.track):
 			continue
 		for s in Rows.row_sections(r):
 			if not exclude.has(s):
@@ -682,8 +824,28 @@ func _press(e: InputEventMouseButton) -> void:
 				for x in _press_hit.keys:
 					sel.add_key(x)
 			sel.track = k.track
+			if host.rows.rows[_press_hit.row].kind == "binding":
+				# A summary key: the binding row stays the focused row.
+				sel.track = null
+				sel.binding = host.rows.rows[_press_hit.row].binding
 			host.selection_changed()
 			_drag = "pending:keys"
+		"keybar":
+			# Both keys of the bar, then the same as a key drag.
+			if not _press_hit.keys.all(func(x): return sel.has_key(x)):
+				if not additive:
+					sel.clear(false)
+				for x in _press_hit.keys:
+					sel.add_key(x)
+			sel.track = _press_hit.key.track
+			host.selection_changed()
+			_drag = "pending:keys"
+		"layer":
+			var r: Dictionary = host.rows.rows[_press_hit.row]
+			sel.track = null
+			sel.binding = r.binding
+			host.selection_changed()
+			_drag = "pending:layer"
 		"section":
 			# A section moves when dragged (as UE). The exception is an unselected section that covers
 			# the whole sequence: a drag over it box-selects keys and a click selects it.
@@ -779,6 +941,11 @@ func _start_drag(kind: String) -> void:
 		"range":
 			_snap_exclude = []
 			cmd.begin("Playback range")
+		"layer":
+			_layer = cmd.layer_of(host.rows.rows[_press_hit.row].binding)
+			_drag_keys = sel.keys.duplicate()
+			_snap_exclude = _layer.tracks
+			cmd.begin("Move layer" if _press_hit.edge == 0 else "Scale layer")
 		"box":
 			_box_rect = Rect2(_press_pos, Vector2.ZERO)
 
@@ -829,18 +996,51 @@ func _drag_step(p: Vector2) -> void:
 			host.edited_live()
 			var nb := play_bounds(host.sequence)
 			_set_tip(nb.x if _press_hit.edge < 0 else nb.y, NAN, p)
+		"layer":
+			_layer_step(t, p)
 		"box":
 			_box_rect = Rect2(_press_pos, p - _press_pos).abs()
 	queue_redraw()
+
+
+## A layer bar drag: the middle moves the layer, an end scales it around the other end. The span
+## stays inside the sequence (or inside what it already covers) and one frame long at least.
+func _layer_step(t: float, p: Vector2) -> void:
+	var a: float = _layer.start
+	var b: float = _layer.end
+	var lo := minf(0.0, a)
+	var hi := maxf(host.sequence.length, b)
+	var frame := 1.0 / float(host.sequence.fps)
+	var pivot := a
+	var factor := 1.0
+	var dt := 0.0
+	match int(_press_hit.edge):
+		0:
+			dt = snap_time(a + t - _press_t, _snap_exclude) - a
+			dt = clampf(dt, lo - a, hi - b)
+			_set_tip(a + dt, dt, p)
+		1:
+			var ne := clampf(snap_time(t, _snap_exclude), a + frame, hi)
+			factor = (ne - a) / (b - a)
+			_tip = "%s  x%.2f" % [_fmt(ne), factor]
+			_tip_pos = p
+		-1:
+			pivot = b
+			var ns := clampf(snap_time(t, _snap_exclude), lo, b - frame)
+			factor = (b - ns) / (b - a)
+			_tip = "%s  x%.2f" % [_fmt(ns), factor]
+			_tip_pos = p
+	host.sel.keys = host.cmd.retime_live(_layer, pivot, factor, dt, _drag_keys)
+	host.edited_live()
 
 
 func _release(e: InputEventMouseButton) -> void:
 	var cmd = host.cmd
 	var sel = host.sel
 	match _drag:
-		"keys", "sections", "edge", "ease", "marker", "range":
+		"keys", "sections", "edge", "ease", "marker", "range", "layer":
 			cmd.commit()
-			if _drag == "keys":
+			if _drag == "keys" or _drag == "layer":
 				host.selection_changed()
 		"box":
 			var ks := keys_in_rect(_box_rect)
@@ -873,6 +1073,8 @@ func _release(e: InputEventMouseButton) -> void:
 func _cancel_drag() -> void:
 	if host.cmd.is_open():
 		host.cmd.cancel()
+		if _drag == "layer":
+			host.sel.keys = _drag_keys
 		host.sel.prune(host.sequence)
 	_drag = ""
 	_box_rect = Rect2()
@@ -898,7 +1100,7 @@ func _fmt(t: float) -> String:
 func _select_for_menu(h: Dictionary) -> void:
 	var sel = host.sel
 	match h.kind:
-		"key":
+		"key", "keybar":
 			if not sel.has_key(h.key):
 				sel.clear(false)
 				for x in h.keys:
@@ -911,7 +1113,7 @@ func _select_for_menu(h: Dictionary) -> void:
 		"marker":
 			if not sel.markers.has(h.marker):
 				sel.select_marker(h.marker, false)
-		"lane":
+		"lane", "layer":
 			var r: Dictionary = host.rows.rows[h.row]
 			if r.track != null:
 				sel.track = r.track
@@ -928,6 +1130,10 @@ func _update_cursor(p: Vector2) -> void:
 	match h.kind:
 		"edge", "ease", "range":
 			mouse_default_cursor_shape = Control.CURSOR_HSIZE
+		"layer":
+			mouse_default_cursor_shape = Control.CURSOR_MOVE if h.edge == 0 else Control.CURSOR_HSIZE
+		"keybar":
+			mouse_default_cursor_shape = Control.CURSOR_MOVE
 		"key", "marker":
 			mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		"section":
@@ -938,17 +1144,19 @@ func _update_cursor(p: Vector2) -> void:
 			mouse_default_cursor_shape = Control.CURSOR_ARROW
 
 
-## True when two hits light the same thing: a key, an edge / ease corner of a section, a range
-## handle (anything else lights nothing).
+## True when two hits light the same thing: a key, a key bar, a layer bar part, an edge / ease
+## corner of a section, a range handle (anything else lights nothing).
 static func _same_hover(a: Dictionary, b: Dictionary) -> bool:
-	var lit := ["key", "edge", "ease", "range"]
+	var lit := ["key", "keybar", "layer", "edge", "ease", "range"]
 	var ka: String = a.kind if not a.is_empty() and a.kind in lit else ""
 	var kb: String = b.kind if not b.is_empty() and b.kind in lit else ""
 	if ka != kb:
 		return false
 	match ka:
-		"key":
+		"key", "keybar":
 			return Selection.same_key(a.key, b.key)
+		"layer":
+			return a.row == b.row and a.edge == b.edge
 		"edge", "ease":
 			return a.section == b.section and a.edge == b.edge
 		"range":
@@ -1171,12 +1379,46 @@ func _draw_rows(pinned: bool, font: Font, small: int, step: float) -> void:
 			_draw_sections(ri, r, font, small)
 		if r.kind == "channel" and not r.off:
 			_draw_channel_curve(ri, r)
+		if r.kind == "binding":
+			_draw_layer_bar(ri)
+		else:
+			_draw_key_bars(ri)
 		var hover_key: Variant = _hover.get("key") if _hover.get("kind", "") == "key" else null
 		for k2 in row_keys(ri):
 			if k2.x < -key_r or k2.x > size.x + key_r:
 				continue
 			var hovered: bool = hover_key != null and Selection.same_key(hover_key, k2.key)
-			_draw_key(Vector2(k2.x, k2.y), int(k2.interp), host.sel.has_key(k2.key), k2.item, hovered)
+			_draw_key(Vector2(k2.x, k2.y), int(k2.interp), host.sel.has_key(k2.key), k2.item, hovered, k2.summary)
+
+
+## The layer bar of a binding row, its ends a little brighter; the part under the mouse lit.
+func _draw_layer_bar(ri: int) -> void:
+	var lb := layer_bar(ri)
+	if lb.is_empty():
+		return
+	var rect: Rect2 = lb.rect
+	if rect.end.x < 0.0 or rect.position.x > size.x:
+		return
+	var u := ui_scale
+	var hov: bool = _hover.get("kind", "") == "layer" and _hover.row == ri
+	draw_rect(rect, Color(pal.key, 0.16 if not (hov and _hover.edge == 0) else 0.28))
+	draw_rect(rect, Color(pal.key, 0.35), false, 1.0)
+	if rect.size.x >= 3.0 * edge_px:
+		for e in [-1, 1]:
+			var x: float = rect.position.x if e < 0 else rect.end.x - 3.0 * u
+			var lit: bool = hov and _hover.edge == e
+			draw_rect(Rect2(x, rect.position.y, 3.0 * u, rect.size.y), pal.accent if lit else Color(pal.key, 0.55))
+
+
+## Key bars of a row: a thin line between two keys holding the same value, lit under the mouse.
+func _draw_key_bars(ri: int) -> void:
+	var u := ui_scale
+	for kb in key_bars(ri):
+		if kb.x1 < 0.0 or kb.x0 > size.x:
+			continue
+		var lit: bool = _hover.get("kind", "") == "keybar" and Selection.same_key(_hover.key, kb.key)
+		var col: Color = Color(pal.accent, 0.8) if lit else Color(pal.key, 0.3)
+		draw_rect(Rect2(kb.x0, kb.y - 1.5 * u, kb.x1 - kb.x0, 3.0 * u), col)
 
 
 ## Thin diagonal lines over a locked row (UE marks locked sections; here the whole lane).
@@ -1414,10 +1656,13 @@ func _draw_channel_curve(ri: int, r: Dictionary) -> void:
 
 ## A key mark, its shape by interpolation (as UE): circle = cubic, triangle = linear, square =
 ## constant, diamond = ease preset or an item key (event, pose...). One neutral fill, the accent
-## colour when selected; the key under the mouse a little larger and brighter.
-func _draw_key(p: Vector2, interp: int, selected: bool, is_item: bool, hovered := false) -> void:
+## colour when selected; the key under the mouse a little larger and brighter; dim: a summary key.
+func _draw_key(p: Vector2, interp: int, selected: bool, is_item: bool, hovered := false, dim := false) -> void:
 	var r := key_r * (1.25 if hovered else 1.0)
 	var fill: Color = pal.accent if selected else pal.key
+	if dim and not selected:
+		# A summary key (binding row): darker, it stands for the keys below.
+		fill = fill.lerp(pal.bg, 0.4)
 	if hovered and not selected:
 		fill = fill.lerp(Color.WHITE, 0.35)
 	var line: Color = pal.key_line

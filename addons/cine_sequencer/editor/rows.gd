@@ -27,6 +27,12 @@ extends RefCounted
 ## filter: the outliner's search text. When set, only rows whose text (label_fn(row), the stored
 ## binding name) holds it are kept, with the rows above them (opened for the time of the filter,
 ## the user's expand state is not touched) and every row below them. Empty: every row.
+##
+## Row toggles (the filter drop-down, UX review E6), combined with the text and with each other:
+## isolate (bindings / tracks: only they and the rows under them), scene_only (only the bindings in
+## scene_bindings, the nodes selected in the scene, and the rows under them), only_keyed (only rows
+## with content: keys, item keys or bounded sections; a binding with such a row below it). A row
+## that fails them is left out, the rows above a kept row stay (opened when they fail themselves).
 
 ## Row heights (unscaled pixels): bindings, tracks and sub tracks, channel groups and channels,
 ## the Master header.
@@ -71,6 +77,19 @@ var _force_open: Dictionary = {}
 var _filter_closed: Dictionary = {}
 var _filter_of_closed := ""
 var _all_open := false
+## Row toggles (see the header): bindings / tracks to isolate (empty: off), only the bindings of the
+## scene selection, only rows with content.
+var isolate: Array = []
+var scene_only := false
+var scene_bindings: Array = []
+var only_keyed := false
+var _seq_len := 0.0
+var _parents: Dictionary = {}
+
+
+## True when a row toggle is on.
+func toggles_on() -> bool:
+	return not isolate.is_empty() or scene_only or only_keyed
 
 
 func build(seq: CineSequence) -> void:
@@ -79,9 +98,11 @@ func build(seq: CineSequence) -> void:
 	if f != _filter_of_closed:
 		_filter_closed.clear()
 		_filter_of_closed = f
-	if f == "" or seq == null:
+	if seq == null or (f == "" and not toggles_on()):
 		_build(seq)
 		return
+	_seq_len = seq.length
+	_parents = parent_map(seq)
 	# Pass 1, every row open: which rows match, which are above / below a match.
 	_all_open = true
 	_build(seq)
@@ -100,15 +121,19 @@ func build(seq: CineSequence) -> void:
 		if under >= 0 and int(r.depth) <= under:
 			under = -1
 		var key: Variant = row_key(r)
+		var passes := _passes(r)
 		if under >= 0:
-			keep[key] = true
-		elif _matches(r, f):
+			if passes:
+				keep[key] = true
+		elif passes and (f == "" or _matches(r, f)):
 			keep[key] = true
 			under = int(r.depth)
 			for a in stack:
-				keep[row_key(a)] = true
-				if not _filter_closed.has(row_key(a)):
-					_force_open[row_key(a)] = true
+				var ak: Variant = row_key(a)
+				keep[ak] = true
+				# Opened: above a text match, or kept only because of the row below it.
+				if (f != "" or not _passes(a)) and not _filter_closed.has(ak):
+					_force_open[ak] = true
 		stack.append(r)
 	# Pass 2: the user's expand state, matches opened up to, the rest left out.
 	_build(seq)
@@ -124,6 +149,70 @@ func build(seq: CineSequence) -> void:
 			pinned_h = height
 		out.append(r)
 	rows = out
+
+
+## True when a row passes the row toggles (always when none is on).
+func _passes(r: Dictionary) -> bool:
+	if not isolate.is_empty() and not _in_set(r, isolate):
+		return false
+	if scene_only and not _in_set(r, scene_bindings):
+		return false
+	if only_keyed and not has_content(r, _seq_len):
+		return false
+	return true
+
+
+## True when the row's track, its binding or a binding above it is in set.
+func _in_set(r: Dictionary, set: Array) -> bool:
+	if r.kind == "master":
+		return false
+	if r.track != null and set.has(r.track):
+		return true
+	var b: Variant = r.binding
+	while b != null:
+		if set.has(b):
+			return true
+		b = _parents.get(b)
+	return false
+
+
+## True when a row has something on it: keys, item keys or bounded sections (clips, cuts, events:
+## not a section that only covers the whole sequence); a binding when a track below it has. The
+## Master header has none of its own (it stays above a master track that has).
+static func has_content(r: Dictionary, seq_len: float) -> bool:
+	match r.kind:
+		"master":
+			return false
+		"binding":
+			return _binding_content(r.binding, seq_len)
+		"track":
+			return track_has_content(r.track, seq_len)
+		"subtrack":
+			return r.track.sections.any(func(s): return s != null and s.row == r.lane)
+		"group":
+			return r.channels.any(func(n): return not key_times(r.track, n).is_empty())
+		"channel":
+			return not key_times(r.track, r.channel).is_empty()
+	return true
+
+
+static func _binding_content(b: CineBinding, seq_len: float) -> bool:
+	for t in b.tracks:
+		if t != null and track_has_content(t, seq_len):
+			return true
+	for c in b.children:
+		if c != null and _binding_content(c, seq_len):
+			return true
+	return false
+
+
+static func track_has_content(t: CineTrack, seq_len: float) -> bool:
+	if not key_times(t).is_empty():
+		return true
+	for s in t.sections:
+		if s != null and (is_laned(t) or is_single(t) or not (s.start <= 1e-4 and s.end >= seq_len - 1e-4)):
+			return true
+	return false
 
 
 func _matches(r: Dictionary, f: String) -> bool:

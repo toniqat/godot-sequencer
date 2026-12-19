@@ -819,6 +819,17 @@ func key_values(tr: CineTrack, t: float, values: Dictionary, interp := -1, merge
 	return s
 
 
+## key_values() inside an open transaction, live (a drag on the outliner's value field): back to
+## the state at drag start, then the keys set.
+func key_values_live(tr: CineTrack, t: float, values: Dictionary) -> void:
+	if frozen(tr):
+		return
+	touch(tr)
+	revert()
+	_key_values_in(tr, t, values)
+	live()
+
+
 func _key_values_in(tr: CineTrack, t: float, values: Dictionary, interp := -1) -> CineSection:
 	touch(tr)
 	var s := section_for_key(tr, t)
@@ -1259,3 +1270,125 @@ func move_markers_live(ms: Array, dt: float) -> void:
 		m.time = clampf(m.time + dt, 0.0, sequence.length)
 	sequence.markers.sort_custom(func(a, b): return a.time < b.time)
 	live()
+
+
+# --- layer bars (UX review E3) --------------------------------------------------------------------
+
+## True for a section that is a band: it covers the whole sequence on a plain track (not a clip of
+## a laned track, not a camera cut). A layer bar moves its keys, not the section.
+func is_band_section(tr: CineTrack, s: CineSection) -> bool:
+	return not Rows.is_laned(tr) and not Rows.is_single(tr) \
+			and s.start <= 1e-4 and s.end >= sequence.length - 1e-4
+
+
+## What the layer bar of a binding moves: {keys: selection entries of the keys of band sections
+## (one per key time of a section, items apart), sections: the bounded sections, start / end: the
+## time span of both (start > end when there is nothing)}. Every track under the binding and its
+## children, locked and disabled ones left out (tracks: the ones in it).
+func layer_of(b: CineBinding) -> Dictionary:
+	var out := {"keys": [], "sections": [], "start": INF, "end": -INF, "tracks": []}
+	var tracks: Array = []
+	_tracks_below(b, tracks)
+	for tr in tracks:
+		if frozen(tr):
+			continue
+		out.tracks.append(tr)
+		for s in tr.sections:
+			if s == null:
+				continue
+			if not is_band_section(tr, s):
+				out.sections.append(s)
+				out.start = minf(out.start, s.start)
+				out.end = maxf(out.end, s.end)
+				continue
+			var marks: Array = []
+			for lt in KeyOps.union_times(s.channels.values()):
+				marks.append(Selection.key(tr, s, lt, &"", false))
+			for it in s.items:
+				marks.append(Selection.key(tr, s, float(it.get("t", 0.0)), &"", true))
+			for k in marks:
+				var st := KeyOps.to_seq(s, float(k.t))
+				if st < s.start - 1e-4 or st > s.end + 1e-4:
+					continue
+				out.keys.append(k)
+				out.start = minf(out.start, st)
+				out.end = maxf(out.end, st)
+	return out
+
+
+static func _tracks_below(b: CineBinding, out: Array) -> void:
+	for t in b.tracks:
+		if t != null:
+			out.append(t)
+	for c in b.children:
+		if c != null:
+			_tracks_below(c, out)
+
+
+## Retimes a layer (layer_of()) live: every time x goes to pivot + (x - pivot) * factor + dt. Keys
+## of band sections move one by one; a bounded section moves by where its start goes and keeps its
+## length (its content with it). factor 1 moves, another factor scales around pivot.
+## keep: selection entries to carry along. Returns them at their new times.
+func retime_live(layer: Dictionary, pivot: float, factor: float, dt: float, keep: Array = []) -> Array:
+	var map := func(x: float) -> float: return pivot + (x - pivot) * factor + dt
+	for k in layer.keys:
+		touch(k.section)
+	for s in layer.sections:
+		touch(s)
+	# Back to the state at drag start: the channels holding a key are found at its old time.
+	revert()
+	var chan_moves := {}    # CineChannel -> {old local t: new local t}
+	var item_moves := {}    # CineSection -> {old local t: new local t}
+	var moved: Array = []   # [old entry, new local t]
+	for k in layer.keys:
+		var s: CineSection = k.section
+		var nl := s.local_time(map.call(KeyOps.to_seq(s, float(k.t))))
+		moved.append([k, nl])
+		if k.item:
+			if not item_moves.has(s):
+				item_moves[s] = {}
+			item_moves[s][float(k.t)] = nl
+			continue
+		for c in key_channels(k):
+			touch(c)
+			if not chan_moves.has(c):
+				chan_moves[c] = {}
+			chan_moves[c][float(k.t)] = nl
+	for c in chan_moves:
+		var recs: Array = []
+		var idx: Array = []
+		for t in chan_moves[c]:
+			var i := KeyOps.find_key(c, t)
+			if i >= 0 and not idx.has(i):
+				idx.append(i)
+				var rec := KeyOps.key_record(c, i)
+				rec.t = chan_moves[c][t]
+				recs.append(rec)
+		idx.sort()
+		for j in range(idx.size() - 1, -1, -1):
+			c.remove_key(idx[j])
+		for rec in recs:
+			KeyOps.insert_record(c, rec)
+	for s in item_moves:
+		var its: Array = []
+		for t in item_moves[s]:
+			var i := KeyOps.find_item(s, t)
+			if i >= 0:
+				its.append([s.items[i], item_moves[s][t]])
+		for pair in its:
+			pair[0]["t"] = pair[1]
+		s.items.sort_custom(func(a, b): return float(a.get("t", 0.0)) < float(b.get("t", 0.0)))
+	for s in layer.sections:
+		var length: float = s.end - s.start
+		s.start = map.call(s.start)
+		s.end = s.start + length
+	live()
+	var out: Array = []
+	for e in keep:
+		var ne: Dictionary = e.duplicate()
+		for pair in moved:
+			if Selection.same_key(pair[0], e):
+				ne.t = pair[1]
+				break
+		out.append(ne)
+	return out
