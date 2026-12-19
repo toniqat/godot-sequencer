@@ -11,6 +11,7 @@ config/features=PackedStringArray("4.5", "Forward Plus")
 [cine_sequencer]
 
 register_script="res://demo/demo_register.gd"
+render_args_template="res://demo/world/demo_world.tscn -- --cutscene={name} --auto=45 --quit"
 update_check=false
 
 [editor_plugins]

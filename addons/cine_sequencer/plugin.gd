@@ -9,6 +9,7 @@ const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.
 const FloatWindow := preload("res://addons/cine_sequencer/editor/float_window.gd")
 const Updater := preload("res://addons/cine_sequencer/editor/updater.gd")
 const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
+const RenderMovie := preload("res://addons/cine_sequencer/editor/render_movie.gd")
 const CameraGizmo := preload("res://addons/cine_sequencer/editor/camera_gizmo.gd")
 
 ## Project metadata section for the floating window state (4.5 only).
@@ -31,6 +32,10 @@ func _enter_tree() -> void:
 	ProjectSettings.set_initial_value(CineRegistry.REGISTER_SETTING, "")
 	ProjectSettings.add_property_info({"name": CineRegistry.REGISTER_SETTING, "type": TYPE_STRING,
 			"hint": PROPERTY_HINT_FILE, "hint_string": "*.gd"})
+	if not ProjectSettings.has_setting(RenderMovie.TEMPLATE_SETTING):
+		ProjectSettings.set_setting(RenderMovie.TEMPLATE_SETTING, "")
+	ProjectSettings.set_initial_value(RenderMovie.TEMPLATE_SETTING, "")
+	ProjectSettings.add_property_info({"name": RenderMovie.TEMPLATE_SETTING, "type": TYPE_STRING})
 	if not ProjectSettings.has_setting(Toolbar.DEBUG_SETTING):
 		ProjectSettings.set_setting(Toolbar.DEBUG_SETTING, false)
 	ProjectSettings.set_initial_value(Toolbar.DEBUG_SETTING, false)

@@ -28,6 +28,7 @@ const Overlay := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd
 const PreviewWindow := preload("res://addons/cine_sequencer/editor/preview_window.gd")
 const MotionTrail := preload("res://addons/cine_sequencer/editor/motion_trail.gd")
 const Validator := preload("res://addons/cine_sequencer/editor/validator.gd")
+const RenderMovie := preload("res://addons/cine_sequencer/editor/render_movie.gd")
 
 ## Editor theme icons of the built-in tracks (a project track: `icon` in its register_track info)
 ## and of the value type of a Property track.
@@ -995,6 +996,88 @@ func _on_check_picked(i: int) -> void:
 		scrub(clampf(float(m.t), 0.0, sequence.length))
 	if m.section != null:
 		timeline.frame_range(m.section.start, m.section.end)
+
+
+# --- movie render (stage 8, DESIGN_EDITOR 12) ---------------------------------------------------------
+
+var _render_dlg: ConfirmationDialog
+var _render_out: LineEdit
+var _render_fps: SpinBox
+var _render_w: SpinBox
+var _render_h: SpinBox
+var _render_range: OptionButton
+
+
+## View > Render Movie...: output file, fps, resolution, range; then runs the game with Movie Maker.
+func ask_render_movie() -> void:
+	if sequence == null:
+		return
+	var template := str(ProjectSettings.get_setting(RenderMovie.TEMPLATE_SETTING, ""))
+	if template.strip_edges() == "":
+		warn("Render Movie: set the project setting %s (how the game plays one sequence and quits)" % RenderMovie.TEMPLATE_SETTING, true)
+		return
+	if sequence.resource_path == "" or sequence.resource_path.contains("::"):
+		warn("Render Movie: save the sequence to its own file first")
+		return
+	if _render_dlg == null:
+		_render_dlg = ConfirmationDialog.new()
+		_render_dlg.title = "Render Movie"
+		_render_dlg.ok_button_text = "Render"
+		var g := GridContainer.new()
+		g.columns = 2
+		_render_dlg.add_child(g)
+		var add_row := func(label: String, c: Control):
+			var l := Label.new()
+			l.text = label
+			g.add_child(l)
+			c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			g.add_child(c)
+		_render_out = LineEdit.new()
+		_render_out.custom_minimum_size.x = 360 * EditorInterface.get_editor_scale()
+		add_row.call("Output (.avi or .png)", _render_out)
+		_render_fps = SpinBox.new()
+		_render_fps.min_value = 1
+		_render_fps.max_value = 240
+		add_row.call("FPS", _render_fps)
+		_render_w = SpinBox.new()
+		_render_w.max_value = 16384
+		_render_h = SpinBox.new()
+		_render_h.max_value = 16384
+		add_row.call("Width (0 = project)", _render_w)
+		add_row.call("Height", _render_h)
+		_render_range = OptionButton.new()
+		_render_range.add_item("Whole sequence", 0)
+		_render_range.add_item("Playback range", 1)
+		add_row.call("Range ({start} / {end})", _render_range)
+		_render_dlg.confirmed.connect(_launch_render)
+		add_child(_render_dlg)
+	_render_out.text = RenderMovie.default_output(sequence)
+	_render_fps.value = sequence.fps
+	_render_range.select(1 if sequence.play_range.y >= 0.0 else 0)
+	_render_dlg.popup_centered()
+
+
+## The arguments of the render the dialog describes.
+func render_args() -> PackedStringArray:
+	var pb := TimelineView.play_bounds(sequence) if _render_range.selected == 1 else Vector2(0.0, sequence.length)
+	var scene := ""
+	var root := EditorInterface.get_edited_scene_root()
+	if root != null:
+		scene = root.scene_file_path
+	var values := RenderMovie.values_for(sequence, scene, pb.x, pb.y)
+	return RenderMovie.build_args(str(ProjectSettings.get_setting(RenderMovie.TEMPLATE_SETTING, "")), values,
+			_render_out.text, int(_render_fps.value), Vector2i(int(_render_w.value), int(_render_h.value)),
+			ProjectSettings.globalize_path("res://"))
+
+
+func _launch_render() -> void:
+	DirAccess.make_dir_recursive_absolute(_render_out.text.get_base_dir())
+	var args := render_args()
+	var pid := OS.create_process(OS.get_executable_path(), args)
+	if pid <= 0:
+		warn("Render Movie: could not start the game", true)
+		return
+	log_line("Rendering to %s (process %d): %s" % [_render_out.text, pid, " ".join(args)])
 
 
 # --- Motion Trail (stage 8, DESIGN_EDITOR 9.3) ----------------------------------------------------------

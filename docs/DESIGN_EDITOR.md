@@ -581,6 +581,14 @@ section holds (info).
 (예: `--map={map} --cine={seq}`)을 프로젝트가 정의하고, 대화상자에서 해상도 / fps / 범위 / 출력 경로를 고른다.
 게임 쪽이 그 인자를 받아 시퀀스를 재생하는 것은 프로젝트 몫.
 
+Implemented (stage 8, `render_movie.gd`): View > Render Movie... (output file .avi or .png, FPS, width / height,
+whole sequence or playback range) runs `OS.get_executable_path()` with `--path <project> --write-movie <file>
+--fixed-fps <n> [--resolution WxH]` and then the project setting `cine_sequencer/render_args_template`, its
+placeholders `{seq}`, `{name}`, `{scene}` (preview scene, else the edited scene), `{start}`, `{end}`, `{fps}`
+replaced. The game must play that sequence and quit (Movie Maker writes the file on exit). The demo project sets
+`res://demo/world/demo_world.tscn -- --cutscene={name} --auto=45 --quit`. A headless run cannot render (no frames):
+the real render is a GUI check.
+
 ## 13. Shortcuts (UE5 Sequencer defaults, decision D13)
 
 The table is `editor/shortcuts.gd` (`action_of(event)` -> action name, run by `panel.gd` `handle_key()`).
