@@ -29,6 +29,7 @@ const DEFAULTS := {
 	"box_line": Color(0.4, 0.6, 1.0, 0.8),
 	"range_start": Color(0.3, 0.78, 0.38),
 	"range_end": Color(0.85, 0.22, 0.22),
+	"sel_range": Color(0.35, 0.65, 1.0),    # the selection range (I / O)
 	"key": Color(0.88, 0.88, 0.88),         # key fill (neutral)
 	"key_line": Color(0, 0, 0, 0.6),        # key outline
 	"icon": Color(1, 1, 1),                 # outliner icons (drawn with alphas)

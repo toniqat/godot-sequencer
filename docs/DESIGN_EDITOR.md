@@ -73,7 +73,7 @@ editor/
 Layout as UE5 Sequencer (UX review stage U2):
 
 ```
-[Save][Settings] | [AutoKey] | [Snap][v][30 fps v] | [Pilot][Lock] | [Stop at gates]   status   scene > sequence *
+[Save][Settings] | [AutoKey] | [Snap][v][30 fps v] | [Pilot][Lock] | [Stop at gates][Markers v]   status   scene > sequence *
 [+] [Filter rows.......] [  45 ] |  ruler (playhead badge, playback range handles)
  outliner rows                   |  lanes
 [|<][<k][<][ > ][>][k>][>|][loop] |  [0][0] [=====range slider=====] [246][246] / [246]
@@ -85,7 +85,9 @@ Layout as UE5 Sequencer (UX review stage U2):
   on; kept per project in the editor's project metadata (`cine_sequencer` / `snap`), not in the
   sequence. The fps menu ("30 fps") switches frames / seconds (Ctrl + Shift + T) and sets
   `CineSequence.fps` (an undo step; key times are seconds and stay). Stop at gates stays a toggle
-  until Playback Options has a second entry.
+  until Playback Options has a second entry. The Markers menu (UX review E12) lists every marker in
+  time order (its colour as the icon, the kind, the time, the comment as the item tooltip); picking
+  one selects it and moves the playhead to it.
 - Transport footer under the outliner (`transport.gd`): to start, previous key, previous frame,
   play / pause, next frame, next key, to end, loop. No Stop button (UE has none: Space pauses, Up
   goes to the start). The theme has no previous / next key icons: they are drawn at runtime (a key
@@ -228,6 +230,11 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   (`TimelineView.spans_sequence`: the usual single section of a Transform or Property track): while it is not
   selected a drag over its body box-selects keys and a click selects it, because there would be no place to start
   a box select otherwise; once selected it moves too. Ctrl + click toggles a section instead of grabbing it.
+  **Ctrl + drag an end** (UX review A6, UE) scales the section's time: the edge moves, `rate` changes so the
+  local times at both edges stay (`clip_in` too), the content stretches; ease lengths scale with it, one frame
+  long at least (`Commands.scale_section_live`, "Scale section", the tooltip shows the factor). **Alt + drag the
+  body** (E8, slip) moves the content under edges that stay: `clip_in -= dt * rate`, whole frames when snapping
+  to frames (`Commands.slip_section_live`, "Slip section"). Both are refused on locked / disabled tracks.
   겹친 부분의 교차 페이드 그림은 8단계.
 - 블렌드 핸들: 구간 위쪽 모서리를 좌우로 끌면 ease in / out 이 생긴다. 클립(하위 트랙의 구간)과 선택된 구간에는
   모서리에 삼각형 핸들을 그리고, 블렌드가 아직 닿지 않은 부분은 어둡게 칠한다. 클립은 선택하지 않아도 몸통 드래그로
@@ -268,7 +275,10 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   Copy / Paste at the playhead / Duplicate (one frame after the earliest key), "Set Key Time..." (the earliest
   selected key goes to the typed time, the others keep their distance: `Commands.set_keys_time`), "Snap to
   Frame" (each key to its nearest frame: `Commands.snap_keys_to_frames`), Delete. Each is one undo step.
-- 마커 줄: 추가(M), 이름 / 색 / 종류(label, gate, loop_gate) 편집, 드래그. 게이트는 자물쇠 모양.
+- 마커 줄: 추가(M), 이름 / 색 / 종류(label, gate, loop_gate) / 메모 편집, 드래그. 게이트는 자물쇠 모양.
+  UX review E12: `CineMarker.comment` (편집용 메모, 런타임은 안 씀)는 인스펙터에서 쓰고, 마커에 마우스를 올리면
+  툴팁(종류, 이름, 시간, loop gate 의 되돌아갈 시간, 메모)으로 보인다. 우클릭 메뉴 "Color"에 색 프리셋
+  (`panel.gd` `MARKER_COLORS`), 툴바의 Markers 목록(3).
 - Snap targets: frames, other keys, section bounds, markers, the playhead, each switchable in the
   snap menu (3). The dragged keys / markers are no target of themselves (where the drag has them
   now included), and the playhead is none while it follows dragged keys.
@@ -277,6 +287,14 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   are dragged directly (snapped, one undo step on release, `Commands.set_props_live`). The range is
   kept inside the sequence and at least one frame long; covering the whole sequence stores
   `Vector2(-1, -1)` (no range, `TimelineView.range_value`).
+- Selection range (UX review E1, UE): a second range besides the playback range, stored in
+  `CineSequence.selection_range` (editor only, `Vector2(-1, -1)` = none, an undo step). I / O set its
+  start / end at the playhead (the other end as for `[` / `]`); the ruler menu sets them at the mouse,
+  clears it, selects every key inside it ("Select keys in the selection range", `TimelineView.keys_in_time`:
+  all rows, scrolled away ones too) and switches "Loop the selection range" (panel state, not saved: the
+  preview then plays and loops over it instead of the playback range). Drawn as a blue tint over the
+  lanes with edge lines and a bar at the bottom of the ruler above the range handles (brighter while
+  looping). Not draggable (set it again with I / O). Stage 8 "delete time" removes it.
 
 ### 5.1 편집 편의 (D6)
 
@@ -285,7 +303,7 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 | 구간 분할 | 헤드 위치에서 선택 구간을 둘로 (Ctrl + /). 채널 키는 양쪽에 나뉘고 경계에 키 삽입 |
 | 트림 | 구간 시작 / 끝을 헤드로 자름 (Ctrl + , / Ctrl + . as UE). `clip_in` 보정으로 내용은 제자리 |
 | 리플 | 리플 모드에서 구간 / 키를 옮기거나 지우면 그 뒤의 모든 것이 같이 밀림 / 당겨짐. 범위: 트랙 / 전체 |
-| 시간 삽입 / 삭제 | 헤드 위치에 N 프레임 삽입, 재생 범위 삭제 (전체 리플, 시퀀스 길이 변경) |
+| 시간 삽입 / 삭제 | 헤드 위치에 N 프레임 삽입, 선택 범위(I / O, 5) 삭제 (전체 리플, 시퀀스 길이 변경) |
 | 키 시간 스케일 | 선택 키 무리의 양 끝 핸들을 끌어 비율로 늘림 / 줄임 (Ctrl + 드래그: 반대쪽 기준). 숫자 입력 대화상자 |
 | Lock / Enable | Lock: keys and sections cannot change (still selectable). Enable off: not played, hidden, not editable. See 4 |
 | 정렬 | 선택 키를 헤드로 모으기, 선택 구간의 시작 / 끝 맞추기 |
@@ -477,6 +495,7 @@ Ctrl stands for Ctrl or Cmd.
 | , / . | Previous / next key, section bound or marker |
 | Ctrl + Shift + , / . | Previous / next marker |
 | [ / ] | Playback range start / end at the playhead |
+| I / O | Selection range start / end at the playhead (5) |
 | Home | Fit the playback range in the view (the whole sequence without one) |
 | F / A | Frame the selection / the whole sequence |
 | - / = | Zoom out / in around the playhead |
@@ -501,6 +520,5 @@ stage U1) to follow UE: 1 to 4 were cubic / linear / constant / ease, Home / End
 Differences from UE kept on purpose: Ctrl + D copies one frame later (a copy on the same frame would not show),
 A frames all (not a UE key), End is unused (UE: fit the range to the shots).
 
-Planned for stage 8: split a section (Ctrl + /), trim to the playhead (Ctrl + , / Ctrl + .), select everything
-before / after the playhead (Ctrl + [ / ]), J / K / L shuttle, and registering the table in `EditorSettings` so it
+Planned for stage 8: split a section (Ctrl + /), trim to the playhead (Ctrl + , / Ctrl + .) and registering the table in `EditorSettings` so it
 can be rebound.

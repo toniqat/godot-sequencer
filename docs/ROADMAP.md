@@ -68,6 +68,14 @@ U4 (UX review, outliner depth; implemented 2026-12-19, see the progress log):
       200 % (EDITOR 4)
 - [ ] Row filters: the drop-down, "Only the Scene Selection" following the scene selection (EDITOR 4)
 
+U5 (UX review, editing additions; implemented 2026-12-19, see the progress log):
+
+- [ ] Selection range: I / O, the band and its ruler bar visible next to the playback range handles, "Select
+      keys in the selection range", "Loop the selection range" while playing (EDITOR 5)
+- [ ] Ctrl + drag a section edge (scale) and Alt + drag its body (slip) on a real screen: on an animation clip
+      the motion stretches / shifts, one Ctrl+Z per drag (EDITOR 5)
+- [ ] Markers: the hover tooltip with a comment, the Color submenu, the toolbar Markers menu (EDITOR 3, 5)
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
 
 ## 5단계: 카메라

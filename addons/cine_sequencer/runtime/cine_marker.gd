@@ -11,6 +11,8 @@ enum Kind { LABEL, GATE, LOOP_GATE }
 @export var time: float = 0.0
 @export var kind: Kind = Kind.LABEL
 @export var color: Color = Color(0.9, 0.75, 0.3)
+## A note for the people editing the sequence (shown on hover in the editor). Not used at run time.
+@export_multiline var comment: String = ""
 ## loop_gate only: where the loop jumps back to.
 @export var loop_from: float = 0.0
 

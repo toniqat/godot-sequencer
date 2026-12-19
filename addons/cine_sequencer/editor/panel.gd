@@ -50,6 +50,11 @@ const TRANSFORM_PARTS := {"position": CineTransformTrack.LOC, "rotation": CineTr
 		"scale": CineTransformTrack.SCL}
 ## Track types listed first in a binding's "+" menu, right under "Property".
 const TOP_TYPES := ["Transform", "Visibility", "Attach"]
+## Colours of a marker's "Color" menu (UX review E12). The first is CineMarker's default.
+const MARKER_COLORS := [["Yellow", Color(0.9, 0.75, 0.3)], ["Orange", Color(0.95, 0.5, 0.2)],
+		["Red", Color(0.9, 0.3, 0.3)], ["Pink", Color(0.9, 0.45, 0.7)], ["Purple", Color(0.6, 0.45, 0.9)],
+		["Blue", Color(0.35, 0.55, 0.95)], ["Cyan", Color(0.3, 0.8, 0.85)], ["Green", Color(0.45, 0.8, 0.4)],
+		["Gray", Color(0.65, 0.65, 0.65)]]
 
 var plugin: EditorPlugin
 ## editor/updater.gd, set by plugin.gd. Null in tests (no update button then).
@@ -66,6 +71,8 @@ var snap_on := true
 var snap_opts: Dictionary = TimelineView.SNAP_DEFAULTS.duplicate()
 var show_frames := true
 var autokey := false
+## Playback loops over the selection range (UX review E1). Not saved.
+var loop_selection := false
 var timeline: TimelineView
 var outliner: Outliner
 var thumbs: Thumbnails
@@ -880,6 +887,14 @@ func _theme_icon(icon_name: String) -> Texture2D:
 	return th.get_icon(icon_name, &"EditorIcons")
 
 
+## A square of colour c, as a menu icon.
+static func _swatch(c: Color) -> Texture2D:
+	var px := int(12 * (EditorInterface.get_editor_scale() if Engine.is_editor_hint() else 1.0))
+	var img := Image.create(px, px, false, Image.FORMAT_RGBA8)
+	img.fill(c)
+	return ImageTexture.create_from_image(img)
+
+
 ## Editor icon of a node's class (of the nearest base class that has one).
 func class_icon(node: Object) -> Texture2D:
 	var c := node.get_class() if node != null else ""
@@ -1058,6 +1073,20 @@ func edit_marker(m: CineMarker) -> void:
 	selection_changed()
 
 
+## A time as the time fields show it (frames or seconds).
+func time_text(t: float) -> String:
+	return Transport.format_time(t, sequence.fps if sequence != null else 30, show_frames)
+
+
+## The toolbar's markers menu: the marker at index i is selected and the playhead goes to it.
+func go_marker(i: int) -> void:
+	if sequence == null or i < 0 or i >= sequence.markers.size():
+		return
+	var m: CineMarker = sequence.markers[i]
+	edit_marker(m)
+	scrub(m.time)
+
+
 # --- time and transport -----------------------------------------------------------------------------
 
 func scrub(t: float) -> void:
@@ -1159,6 +1188,14 @@ func set_autokey(on: bool) -> void:
 
 func set_loop(on: bool) -> void:
 	preview.loop = on
+	_apply_range()
+
+
+## Loops playback over the selection range (the ruler menu), back to the playback range when off.
+func set_loop_selection(on: bool) -> void:
+	loop_selection = on
+	_apply_range()
+	timeline.queue_redraw()
 
 
 func set_stop_at_gates(on: bool) -> void:
@@ -1181,12 +1218,21 @@ func time_typed(text: String) -> void:
 	timeline.grab_focus()
 
 
+## The preview plays the playback range, or loops over the selection range when loop_selection
+## is on and there is one (UX review E1).
 func _apply_range() -> void:
 	if sequence == null:
+		return
+	var sr := TimelineView.selection_bounds(sequence)
+	if loop_selection and sr.y > sr.x:
+		preview.range_a = sr.x
+		preview.range_b = sr.y
+		preview.loop = true
 		return
 	var pb := TimelineView.play_bounds(sequence)
 	preview.range_a = pb.x
 	preview.range_b = pb.y if sequence.play_range.y >= 0.0 else -1.0
+	preview.loop = _transport.loop_btn.button_pressed if _transport != null else preview.loop
 
 
 # --- shortcuts (DESIGN_EDITOR 13, only while the panel has focus) -----------------------------------
@@ -1238,6 +1284,10 @@ func handle_key(e: InputEventKey) -> bool:
 			toggle_selected_row(true)
 		"rename":
 			rename_selected()
+		"selection_start":
+			set_selection_start(time)
+		"selection_end":
+			set_selection_end(time)
 		"range_start":
 			set_range_start(time)
 		"range_end":
@@ -2323,6 +2373,9 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			_menu_add(km, "Label", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.LABEL}, "Marker kind"), false, "Label")
 			_menu_add(km, "Gate", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.GATE}, "Marker kind"), false, "Breakpoint")
 			_menu_add(km, "Loop gate", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.LOOP_GATE}, "Marker kind"), false, "Loop")
+			var cm := _menu_sub(_menu, "Color", "ColorPick")
+			for c in MARKER_COLORS:
+				_menu_add(cm, c[0], func(): cmd.set_props(mk, {"color": c[1]}, "Marker color"), false, _swatch(c[1]))
 			_menu_add(_menu, "Edit in the inspector", func(): edit_marker(mk), false, "Edit")
 			_menu.add_separator()
 			_menu_add(_menu, "Delete marker", func():
@@ -2335,6 +2388,14 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			_menu_add(_menu, "Set playback range start here", func(): set_range_start(t), false, "PageFirst")
 			_menu_add(_menu, "Set playback range end here", func(): set_range_end(t), false, "PageLast")
 			_menu_add(_menu, "Clear playback range", func(): set_play_range(-1.0, -1.0), false, "Clear")
+			_menu.add_separator()
+			var has_sel := TimelineView.selection_bounds(sequence).y >= 0.0
+			_menu_add(_menu, "Set selection range start here", func(): set_selection_start(t), false, "ArrowLeft", KEY_I)
+			_menu_add(_menu, "Set selection range end here", func(): set_selection_end(t), false, "ArrowRight", KEY_O)
+			_menu_add(_menu, "Select keys in the selection range", func(): select_keys_in_selection(), not has_sel, "ToolSelect")
+			_menu_check(_menu, "Loop the selection range", loop_selection, func(): set_loop_selection(not loop_selection), "Loop")
+			_menu_add(_menu, "Clear selection range", func(): set_selection_range(-1.0, -1.0), not has_sel, "Clear")
+			_menu.add_separator()
 			_menu_add(_menu, "Set sequence length here", func(): cmd.set_props(sequence, {"length": maxf(t, 0.1)}, "Sequence length"), false, "Time")
 		"lane":
 			var r: Dictionary = rows.rows[h.row] if h.row >= 0 else {}
@@ -2387,6 +2448,44 @@ func _key_track_at(tr: CineTrack, t: float, row := 0) -> void:
 		scrub(t)
 	sel.track = tr
 	key_selected_track(row)
+
+
+## I / O: the selection range (UX review E1) starts / ends at t, the other end as for the playback
+## range ([ / ]). One undo step each.
+func set_selection_start(t: float) -> void:
+	var sr := TimelineView.selection_bounds(sequence)
+	set_selection_range(t, sr.y if sr.y > t else sequence.length)
+
+
+func set_selection_end(t: float) -> void:
+	var sr := TimelineView.selection_bounds(sequence)
+	set_selection_range(sr.x if sr.x < t and sr.y >= 0.0 else 0.0, t)
+
+
+## Sets the selection range (one undo step), clamped into the sequence and one frame long at least;
+## b < 0 clears it.
+func set_selection_range(a: float, b: float) -> void:
+	if sequence == null:
+		return
+	var v := Vector2(-1, -1)
+	if b >= 0.0:
+		var frame := 1.0 / float(maxi(sequence.fps, 1))
+		a = clampf(a, 0.0, maxf(sequence.length - frame, 0.0))
+		v = Vector2(a, clampf(b, minf(a + frame, sequence.length), sequence.length))
+	if v != sequence.selection_range:
+		cmd.set_props(sequence, {"selection_range": v}, "Selection range")
+	_apply_range()
+	timeline.queue_redraw()
+
+
+## Selects every key of the shown rows inside the selection range (the ruler menu).
+func select_keys_in_selection() -> void:
+	var sr := TimelineView.selection_bounds(sequence)
+	if sr.y < sr.x:
+		return
+	sel.set_keys(timeline.keys_in_time(sr.x, sr.y))
+	selection_changed()
+	timeline.queue_redraw()
 
 
 ## Sets the playback range (one undo step), clamped into the sequence; covering the whole sequence

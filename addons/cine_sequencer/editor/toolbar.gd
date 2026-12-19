@@ -2,7 +2,7 @@
 extends HBoxContainer
 ## Sequencer toolbar (DESIGN_EDITOR 3), options only, in UE5 Sequencer order: Save, Sequence
 ## settings | Auto key | Snap toggle + snap options menu, the fps menu (frames / seconds and the
-## frame rate) | Pilot, Lock | Stop at gates, then the status line and the breadcrumb. The transport
+## frame rate) | Pilot, Lock | Stop at gates, the markers list, then the status line and the breadcrumb. The transport
 ## and the current time field are in the panel's footer and outliner header (transport.gd). With
 ## the project setting DEBUG_SETTING also the stage 0 lock candidates and spike tools. Buttons never
 ## take focus, so shortcuts keep going to the timeline.
@@ -48,6 +48,7 @@ var snap_menu: MenuButton
 var fps_menu: MenuButton
 var autokey_btn: Button
 var gates_btn: Button
+var markers_menu: MenuButton
 var pilot_btn: Button
 ## The Lock toggle users see, and the stage 0 lock candidates (only with DEBUG_SETTING).
 var lock_btn: Button
@@ -112,6 +113,12 @@ func build() -> void:
 	add_child(lock_opt)
 	_sep()
 	gates_btn = make_toggle(self, "Breakpoint", "Stop at gates", "Stop at gates: playback waits at gates (off: gates open at once)", func(on): panel.set_stop_at_gates(on))
+	markers_menu = MenuButton.new()
+	_tag(markers_menu, "Bookmark", "Markers")
+	markers_menu.tooltip_text = "Markers and gates: pick one to move the playhead to it"
+	markers_menu.about_to_popup.connect(_fill_markers_menu)
+	markers_menu.get_popup().id_pressed.connect(func(id): panel.go_marker(id))
+	add_child(markers_menu)
 	var spike := MenuButton.new()
 	_tag(spike, "Debug", "Stage 0")
 	spike.tooltip_text = "Stage 0 editor checks (see addons/cine_sequencer/README.md)"
@@ -263,6 +270,25 @@ func _on_snap_id(id: int) -> void:
 	var on := not pm.is_item_checked(idx)
 	pm.set_item_checked(idx, on)
 	panel.set_snap_option(SNAP_OPTIONS[id][0], on)
+
+
+## The markers menu (UX review E12): every marker in time order, its colour as the icon, its time at
+## the right; the id is the marker's index in sequence.markers.
+func _fill_markers_menu() -> void:
+	var pm := markers_menu.get_popup()
+	pm.clear()
+	var seq: CineSequence = panel.sequence
+	if seq == null or seq.markers.is_empty():
+		pm.add_item("No markers (M adds one at the playhead)")
+		pm.set_item_disabled(0, true)
+		return
+	var kinds := ["", "  (gate)", "  (loop gate)"]
+	for i in seq.markers.size():
+		var m: CineMarker = seq.markers[i]
+		var label := "%s%s    %s" % [m.name, kinds[m.kind], panel.time_text(m.time)]
+		pm.add_icon_item(panel._swatch(m.color), label, i)
+		if m.comment.strip_edges() != "":
+			pm.set_item_tooltip(pm.item_count - 1, m.comment.strip_edges())
 
 
 ## The fps menu: frames / seconds (radio), then the frame rates (the sequence's checked).

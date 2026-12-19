@@ -6,6 +6,9 @@ extends Control
 ## Binding rows show summary keys and a layer bar (drag the middle: move everything under the
 ## binding, an end: scale it around the other end); a key bar between two keys that hold the same
 ## value drags both (UX review D6, E3, E4).
+## Section edges: drag trims, Ctrl + drag scales the time (rate) of the content (A6). Alt + drag on a
+## section body slips the content under fixed edges (clip_in, E8). Hovering a marker shows its
+## comment (E12).
 ##
 ## host: the panel (duck typed, so tests can use a stand-in): sequence, rows (rows.gd), sel
 ## (selection.gd), cmd (commands.gd), time, snap_on, show_frames, scrub(t), edited_live(),
@@ -96,11 +99,12 @@ var t0 := -0.2
 var pps := 100.0
 var scroll_y := 0.0
 
-var _drag := ""                 # "", scrub, box, keys, sections, resize, ease, marker, range, pan, pending
+var _drag := ""                 # "", scrub, box, keys, sections, edge, ease, slip, marker, range, pan, pending
 var _press_pos := Vector2.ZERO
 var _press_t := 0.0
 var _press_hit: Dictionary = {}
 var _alt := false
+var _ctrl := false               # Ctrl held at the press: an edge drag scales (UX review A6)
 var _box_rect := Rect2()
 var _drag_keys: Array = []       # keys at drag start
 var _drag_anchor := 0.0          # sequence time of the grabbed thing at drag start
@@ -210,6 +214,15 @@ static func play_bounds(seq: CineSequence) -> Vector2:
 	var a := clampf(seq.play_range.x, 0.0, seq.length)
 	var b := seq.length if seq.play_range.y < 0.0 else clampf(seq.play_range.y, a, seq.length)
 	return Vector2(a, b)
+
+
+## The selection range [a, b] of a sequence (UX review E1), clamped into it; Vector2(-1, -1) when
+## there is none.
+static func selection_bounds(seq: CineSequence) -> Vector2:
+	if seq == null or seq.selection_range.y < 0.0:
+		return Vector2(-1, -1)
+	var a := clampf(seq.selection_range.x, 0.0, seq.length)
+	return Vector2(a, clampf(seq.selection_range.y, a, seq.length))
 
 
 ## The play_range value for [a, b]: clamped into the sequence, at least one frame long, and
@@ -617,6 +630,26 @@ func keys_in_rect(rect: Rect2) -> Array:
 	return out
 
 
+## Every key of the rows (shown or scrolled away) at a sequence time in [a, b]: selection entries,
+## each once (UX review E1, "select keys in range").
+func keys_in_time(a: float, b: float) -> Array:
+	var out: Array = []
+	for ri in host.rows.rows.size():
+		for k in row_keys(ri):
+			for e in k.keys:
+				var st := KeyOps.to_seq(e.section, float(e.t))
+				if st < a - 1e-5 or st > b + 1e-5:
+					continue
+				var known := false
+				for o in out:
+					if Selection.same_key(o, e):
+						known = true
+						break
+				if not known:
+					out.append(e)
+	return out
+
+
 # --- snapping ---------------------------------------------------------------------------------------
 
 ## True when a snap menu option is on (host.snap_opts, SNAP_DEFAULTS).
@@ -790,6 +823,7 @@ func _press(e: InputEventMouseButton) -> void:
 	_press_hit = hit(e.position)
 	_press_t = _press_hit.t
 	_alt = e.alt_pressed
+	_ctrl = e.ctrl_pressed
 	var additive := e.shift_pressed or e.ctrl_pressed
 	var sel = host.sel
 	match _press_hit.kind:
@@ -853,6 +887,12 @@ func _press(e: InputEventMouseButton) -> void:
 			sel.track = host.rows.rows[_press_hit.row].track
 			if e.double_click:
 				host.section_double_clicked(s)
+				return
+			if e.alt_pressed and not e.ctrl_pressed:
+				# Alt: slip the content under the edges (UX review E8).
+				sel.select_section(s, false)
+				host.selection_changed()
+				_drag = "pending:slip"
 				return
 			if sel.sections.has(s) and not e.ctrl_pressed:
 				_drag = "pending:sections"
@@ -930,7 +970,11 @@ func _start_drag(kind: String) -> void:
 			cmd.begin("Move sections")
 		"edge":
 			_snap_exclude = [_press_hit.section]
-			cmd.begin("Resize section")
+			_drag_anchor = (_press_hit.section as CineSection).rate
+			cmd.begin("Scale section" if _ctrl else "Resize section")
+		"slip":
+			_drag_anchor = (_press_hit.section as CineSection).clip_in
+			cmd.begin("Slip section")
 		"ease":
 			_snap_exclude = [_press_hit.section]
 			cmd.begin("Section ease")
@@ -972,10 +1016,24 @@ func _drag_step(p: Vector2) -> void:
 			host.edited_live()
 			_set_tip(_drag_anchor + dt, dt, p)
 		"edge":
-			cmd.resize_section_live(_press_hit.section, _press_hit.edge, snap_time(t, _snap_exclude))
-			host.edited_live()
 			var s: CineSection = _press_hit.section
-			_set_tip(s.start if _press_hit.edge < 0 else s.end, NAN, p)
+			if _ctrl:
+				cmd.scale_section_live(s, _press_hit.edge, snap_time(t, _snap_exclude))
+				_tip = "%s  x%.2f" % [_fmt(s.start if _press_hit.edge < 0 else s.end), _drag_anchor / s.rate if s.rate != 0.0 else 0.0]
+				_tip_pos = p
+			else:
+				cmd.resize_section_live(s, _press_hit.edge, snap_time(t, _snap_exclude))
+				_set_tip(s.start if _press_hit.edge < 0 else s.end, NAN, p)
+			host.edited_live()
+		"slip":
+			var s: CineSection = _press_hit.section
+			var dt := t - _press_t
+			if host.snap_on and snap_option("frames"):
+				dt = roundf(dt * host.sequence.fps) / float(host.sequence.fps)
+			cmd.slip_section_live(s, dt)
+			host.edited_live()
+			_tip = "content %s%s" % ["+" if dt >= -1e-6 else "-", _fmt(absf(dt))]
+			_tip_pos = p
 		"ease":
 			cmd.ease_section_live(_press_hit.section, _press_hit.edge, snap_time(t, _snap_exclude))
 			host.edited_live()
@@ -1038,7 +1096,7 @@ func _release(e: InputEventMouseButton) -> void:
 	var cmd = host.cmd
 	var sel = host.sel
 	match _drag:
-		"keys", "sections", "edge", "ease", "marker", "range", "layer":
+		"keys", "sections", "edge", "ease", "marker", "range", "layer", "slip":
 			cmd.commit()
 			if _drag == "keys" or _drag == "layer":
 				host.selection_changed()
@@ -1095,6 +1153,24 @@ func _fmt(t: float) -> String:
 	if host.show_frames:
 		return time_label(t, float(host.sequence.fps), true)
 	return time_label(t, float(host.sequence.fps), false) + " s"
+
+
+## Hover tooltip: a marker's name, kind, time and comment (UX review E12).
+func _get_tooltip(at: Vector2) -> String:
+	if host == null or host.sequence == null or _drag != "":
+		return ""
+	var h := hit(at)
+	return marker_tip(h.marker) if h.kind == "marker" else ""
+
+
+func marker_tip(m: CineMarker) -> String:
+	var kinds := ["Marker", "Gate", "Loop gate"]
+	var out := "%s: %s at %s" % [kinds[m.kind], m.name, _fmt(m.time)]
+	if m.kind == CineMarker.Kind.LOOP_GATE:
+		out += " (loops from %s)" % _fmt(m.loop_from)
+	if m.comment.strip_edges() != "":
+		out += "\n" + m.comment.strip_edges()
+	return out
 
 
 func _select_for_menu(h: Dictionary) -> void:
@@ -1198,6 +1274,14 @@ func _draw() -> void:
 	if seq.play_range.y >= 0.0:
 		draw_rect(Rect2(0, head_h, maxf(xa, 0.0), size.y), Color(pal.shade, 0.25))
 		draw_rect(Rect2(xb, head_h, maxf(size.x - xb, 0.0), size.y), Color(pal.shade, 0.25))
+	# The selection range (UX review E1): a tint over the rows, edge lines and a bar in the ruler.
+	var sr := selection_bounds(seq)
+	if sr.y >= 0.0:
+		var sa := x_of(sr.x)
+		var sb := x_of(sr.y)
+		draw_rect(Rect2(sa, head_h, sb - sa, size.y - head_h), Color(pal.sel_range, 0.08))
+		for x in [sa, sb]:
+			draw_line(Vector2(x, head_h), Vector2(x, size.y), Color(pal.sel_range, 0.55), 1.0)
 	# Marker lines.
 	for m in seq.markers:
 		var x := x_of(m.time)
@@ -1212,6 +1296,10 @@ func _draw() -> void:
 		draw_rect(_box_rect, pal.box_line, false)
 	# Header, then the playback range lines (green start, red end) with their handles in the ruler.
 	_draw_ruler(font, small, step)
+	if sr.y >= 0.0:
+		var bar_h := 3.0 * u
+		draw_rect(Rect2(x_of(sr.x), ruler_h - range_handle_h - bar_h, x_of(sr.y) - x_of(sr.x), bar_h),
+				Color(pal.sel_range, 0.9 if host.get("loop_selection") else 0.6))
 	_draw_markers(font, small)
 	draw_line(Vector2(xa, ruler_h - range_handle_h), Vector2(xa, size.y), Color(pal.range_start, 0.8), 1.0)
 	draw_line(Vector2(xb, ruler_h - range_handle_h), Vector2(xb, size.y), Color(pal.range_end, 0.8), 1.0)

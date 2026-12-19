@@ -15,7 +15,6 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | `DESIGN_CAMERA.md` | 컷, 블렌드, 리그(레일 / 오빗 / 프레이밍 / 룩앳), 노이즈, 쉐이크, 임펄스 | 카메라 작업 전 |
 | `DESIGN_EDITOR.md` | 패널, 타임라인, 커브, 뷰포트 락 / Pilot, 미리보기 상태 복구, 편의 기능 | 에디터 UI 작업 전 |
 | `TOOLS.md` | 별도 애드온 `cine_tools`: Take Recorder, 골든 테스트, 라이브 링크 | 도구 작업 전 |
-| `UX_REVIEW.md` | UE5 시퀀서 / 타 타임라인 툴과 비교한 에디터 UI / UX 개선 제안 (영어, 채택 전 제안 목록) | 에디터 UI 개선 항목을 고를 때 |
 
 같은 내용을 두 문서에 쓰지 않습니다. `ROADMAP.md`는 "무엇을"만 쓰고 "어떻게"는 설계 문서의 절을 가리킵니다
 (예: `(RUNTIME 4.2)`).
@@ -286,3 +285,20 @@ godot-sequencer/
     collapsed bindings, a layer drag with its tooltip and an undo through the editor history, channel value
     fields, a value drag at 2 s (preview during the drag, key, undo), only keyed / isolate / scene selection.
   - Not checked: Godot 4.5, the feel of the new drags and the value field on a real screen: ROADMAP "U4".
+- 2026-12-19, UX review stage U5 (the last of `UX_REVIEW.md`, deleted with this entry). Interview with the user:
+  adopted E1 (selection range, in full), A6 (Ctrl + drag a section edge scales its time), E8 (slip on Alt + drag
+  of a section body), E12 (marker colour, comment, list). Not adopted: J / K / L shuttle (no reverse or speed
+  playback), select before / after the playhead (Ctrl + [ / ] stays free), the transform dialog, edit modes
+  (Mix / Ripple / Replace; the stage 8 ripple of EDITOR 5.1 stays), hidden content marks, extrapolation
+  drawing, key scope, auto scroll toggle, easy ease / reverse keys, the track colour strip, hover skimming.
+  Kept as they are after review: Ctrl + D one frame later, A = frame all, the breadcrumb place, the outliner
+  columns, the master header row.
+  - Runtime data: `CineSequence.selection_range` (editor only, like `play_range`), `CineMarker.comment`.
+  - Timeline (EDITOR 5): the selection range (I / O, ruler menu: set, select keys inside, loop over it, clear;
+    `TimelineView.selection_bounds` / `keys_in_time`), Ctrl + edge = `Commands.scale_section_live`, Alt + body
+    = `Commands.slip_section_live`, marker hover tooltip (`_get_tooltip`), marker Color submenu.
+  - Toolbar (EDITOR 3): Markers menu after Stop at gates. Stage 8 "delete time" now targets the selection range
+    (EDITOR 5.1).
+  - Checked: unit tests 138 / 2316 checks on 4.7 (3 new: marker comment + tooltip, section scale + slip,
+    selection range; I / O in the shortcut table). No editor probe capture this time.
+  - Not checked: Godot 4.5, everything on a real screen: ROADMAP "U5".

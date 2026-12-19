@@ -15,6 +15,9 @@ const FORMAT_VERSION := 1
 @export var markers: Array[CineMarker] = []
 ## Editor playback range (the runtime ignores it). Vector2(-1, -1) = whole sequence.
 @export var play_range: Vector2 = Vector2(-1, -1)
+## Editor selection range (I / O; the runtime ignores it): keys in it can be selected, playback can
+## loop over it. Vector2(-1, -1) = none.
+@export var selection_range: Vector2 = Vector2(-1, -1)
 ## Editor track folders: [{name, color, items: [id...]}]. The runtime ignores it.
 @export var folders: Array = []
 ## Editor outliner: bindings and tracks pinned to the top of the outliner, in display order. The

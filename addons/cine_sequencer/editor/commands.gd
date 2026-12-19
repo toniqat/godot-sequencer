@@ -582,6 +582,41 @@ func resize_section_live(s: CineSection, edge: int, new_t: float) -> void:
 	live()
 
 
+## Ctrl + drag of a section edge (UX review A6): moves the edge to new_t and changes rate so the
+## content stretches with it (the local times at both edges stay, clip_in too). Ease lengths scale
+## with the section. At least one frame long.
+func scale_section_live(s: CineSection, edge: int, new_t: float) -> void:
+	if frozen(track_of_section(s)):
+		return
+	touch(s)
+	revert()
+	var old_len := s.length()
+	var frame := 1.0 / float(maxi(sequence.fps, 1))
+	if old_len <= 0.0:
+		live()
+		return
+	if edge < 0:
+		s.start = minf(new_t, s.end - frame)
+	else:
+		s.end = maxf(new_t, s.start + frame)
+	var f := s.length() / old_len
+	s.rate /= f
+	s.ease_in = minf(s.ease_in * f, s.length())
+	s.ease_out = minf(s.ease_out * f, s.length())
+	live()
+
+
+## Alt + drag of a section body (UX review E8, slip): the content moves by dt seconds under edges
+## that stay (clip_in changes; a key at local time u shows dt later).
+func slip_section_live(s: CineSection, dt: float) -> void:
+	if frozen(track_of_section(s)):
+		return
+	touch(s)
+	revert()
+	s.clip_in -= dt * s.rate
+	live()
+
+
 ## Sets ease_in (edge < 0) or ease_out (edge > 0) of a section from a time (live). On a camera
 ## cut the same drag sets the cut's blend (blend_param).
 func ease_section_live(s: CineSection, edge: int, at_t: float) -> void:

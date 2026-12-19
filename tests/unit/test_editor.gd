@@ -1435,6 +1435,7 @@ func test_shortcut_table() -> void:
 		[KEY_C, s, "toggle_lock"], [KEY_P, s, "toggle_pilot"],
 		[KEY_T, c, "focus_time"], [KEY_T, cs, "toggle_time_display"], [KEY_T, {}, ""],
 		[KEY_DELETE, {}, "delete"], [KEY_F2, {}, "rename"],
+		[KEY_I, {}, "selection_start"], [KEY_O, {}, "selection_end"], [KEY_I, c, ""], [KEY_O, c, ""],
 		[KEY_BRACKETLEFT, {}, "range_start"], [KEY_BRACKETRIGHT, {}, "range_end"],
 		[KEY_BRACKETLEFT, c, ""], [KEY_BRACKETRIGHT, c, ""],
 		[KEY_MINUS, {}, "zoom_out"], [KEY_EQUAL, {}, "zoom_in"],
@@ -2014,3 +2015,120 @@ func test_row_toggles() -> void:
 	ok(not rows.toggles_on(), "all off")
 	rows.build(seq)
 	eq(rows.rows.size(), all, "every row again")
+
+
+## UX review E12: a marker's comment, its hover tooltip, saved with the sequence.
+func test_marker_comment_and_tooltip() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var m: CineMarker = seq.markers[0]
+	var my := TimelineView.RULER_H + 5.0
+	eq(tl._get_tooltip(Vector2(tl.x_of(m.time), my)), "Gate: gate at 90", "tooltip without a comment")
+	host.cmd.set_props(m, {"comment": "wait for the door "}, "Marker comment")
+	eq(tl._get_tooltip(Vector2(tl.x_of(m.time), my)), "Gate: gate at 90\nwait for the door", "tooltip with the comment")
+	eq(tl._get_tooltip(Vector2(tl.x_of(1.0), my)), "", "no tooltip off a marker")
+	ur.undo()
+	eq(m.comment, "", "undo comment")
+	ur.redo()
+	var path := "user://test_marker_comment.tres"
+	ResourceSaver.save(seq, path)
+	var back: CineSequence = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	eq(back.markers[0].comment, "wait for the door ", "comment saved")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+## UX review A6 / E8: Ctrl + drag of a section edge scales its time, Alt + drag of its body slips it.
+func test_section_scale_and_slip() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	var pt := seq.bindings[0].find_track("Property")
+	var ri: int = host.rows.index_of_track(pt)
+	var s: CineSection = pt.sections[0]
+	# Make it a bounded section 0..2 s (the keys are at local 0 and 1 s).
+	host.cmd.set_props(s, {"end": 2.0, "ease_out": 0.4}, "Setup")
+	var rect: Rect2 = tl._section_rect(ri, s)
+	var y := rect.get_center().y
+	eq(tl.hit(Vector2(rect.end.x - 1, y)).kind, "edge", "right edge")
+	# Ctrl + drag the right edge from 2 s to 4 s: twice as long, half the rate.
+	_mouse(tl, Vector2(rect.end.x - 1, y), true, MOUSE_BUTTON_LEFT, {"ctrl": true})
+	_move(tl, Vector2(rect.end.x + 50, y))
+	_move(tl, Vector2(400, y))
+	_mouse(tl, Vector2(400, y), false)
+	near(s.end, 4.0, 1e-6, "scaled end")
+	near(s.rate, 0.5, 1e-6, "rate halved")
+	near(s.clip_in, 0.0, 1e-6, "clip_in stays")
+	near(s.ease_out, 0.8, 1e-6, "ease scales")
+	near(s.local_time(2.0), 1.0, 1e-6, "the key at local 1 s now plays at 2 s")
+	ur.undo()
+	near(s.end, 2.0, 1e-6, "undo scale end")
+	near(s.rate, 1.0, 1e-6, "undo scale rate")
+	# Ctrl + drag the left edge from 0 to 1 s: the end stays, the local span stays.
+	host.cmd.begin("Scale section")
+	host.cmd.scale_section_live(s, -1, 1.0)
+	host.cmd.commit()
+	near(s.start, 1.0, 1e-6, "left edge scaled")
+	near(s.rate, 2.0, 1e-6, "rate doubled")
+	near(s.local_time(2.0), 2.0, 1e-6, "local time at the end stays")
+	ur.undo()
+	near(s.start, 0.0, 1e-6, "undo left scale")
+	# Plain drag of the edge still trims (rate stays).
+	rect = tl._section_rect(ri, s)
+	_mouse(tl, Vector2(rect.end.x - 1, y), true)
+	_move(tl, Vector2(rect.end.x - 30, y))
+	_move(tl, Vector2(150, y))
+	_mouse(tl, Vector2(150, y), false)
+	near(s.end, 1.5, 1e-6, "trimmed")
+	near(s.rate, 1.0, 1e-6, "trim keeps rate")
+	ur.undo()
+	# Alt + drag the body by +0.5 s: clip_in -0.5, edges stay, one undo step.
+	rect = tl._section_rect(ri, s)
+	var body := Vector2(rect.position.x + 60, y)
+	eq(tl.hit(body).kind, "section", "body")
+	_mouse(tl, body, true, MOUSE_BUTTON_LEFT, {"alt": true})
+	_move(tl, body + Vector2(20, 0))
+	_move(tl, body + Vector2(50, 0))
+	_mouse(tl, body + Vector2(50, 0), false)
+	near(s.clip_in, -0.5, 1e-6, "slipped")
+	near(s.start, 0.0, 1e-6, "start stays")
+	near(s.end, 2.0, 1e-6, "end stays")
+	eq(host.sel.sections, [s], "slipped section selected")
+	ur.undo()
+	near(s.clip_in, 0.0, 1e-6, "undo slip")
+	# A locked track does not slip.
+	pt.locked = true
+	_mouse(tl, body, true, MOUSE_BUTTON_LEFT, {"alt": true})
+	_move(tl, body + Vector2(50, 0))
+	_mouse(tl, body + Vector2(50, 0), false)
+	near(s.clip_in, 0.0, 1e-6, "locked: no slip")
+	pt.locked = false
+
+
+## UX review E1: the selection range's bounds, the keys inside it, saved with the sequence.
+func test_selection_range() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var tl: Control = host.timeline
+	eq(TimelineView.selection_bounds(seq), Vector2(-1, -1), "none by default")
+	seq.selection_range = Vector2(-1.0, 9.0)
+	eq(TimelineView.selection_bounds(seq), Vector2(0.0, 4.0), "clamped into the sequence")
+	# Keys: Transform at 0 and 2 s, scale property at 0 and 1 s, the event at 1.5 s.
+	var ks: Array = tl.keys_in_time(0.5, 2.0)
+	var times: Array = ks.map(func(e): return KeyOps.to_seq(e.section, float(e.t)))
+	times.sort()
+	ok(not times.is_empty() and times.all(func(t): return t >= 0.5 and t <= 2.0), "only keys inside")
+	ok(times.has(1.0) and times.has(1.5) and times.has(2.0), "keys at 1, 1.5 and 2 s")
+	for i in ks.size():
+		for j in range(i + 1, ks.size()):
+			ok(not Selection.same_key(ks[i], ks[j]), "each key once")
+	eq(tl.keys_in_time(2.5, 2.9).size(), 0, "none in an empty span")
+	# Drawing with a range does not error.
+	tl.queue_redraw()
+	await tree.process_frame
+	var path := "user://test_selection_range.tres"
+	seq.selection_range = Vector2(1.0, 2.0)
+	ResourceSaver.save(seq, path)
+	var back: CineSequence = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	eq(back.selection_range, Vector2(1.0, 2.0), "saved")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

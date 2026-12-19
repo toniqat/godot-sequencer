@@ -72,8 +72,12 @@ static func action_of(e: InputEventKey) -> String:
 			return "delete"
 		KEY_F2:
 			return "rename"
+		KEY_I:
+			return "" if ctrl or shift else "selection_start"
+		KEY_O:
+			return "" if ctrl or shift else "selection_end"
 		KEY_BRACKETLEFT:
-			return "" if ctrl else "range_start"   # Ctrl + [ / ]: select before / after (stage 8)
+			return "" if ctrl else "range_start"
 		KEY_BRACKETRIGHT:
 			return "" if ctrl else "range_end"
 		KEY_MINUS, KEY_KP_SUBTRACT:
