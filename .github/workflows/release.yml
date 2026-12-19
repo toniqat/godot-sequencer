@@ -36,14 +36,15 @@ jobs:
       - name: Install Godot
         run: |
           curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_win64.exe.zip"
-          7z x -y -ogodot_bin godot.zip > /dev/null
-          mv "godot_bin/Godot_v${GODOT_VERSION}_win64_console.exe" godot.exe
-          mv "godot_bin/Godot_v${GODOT_VERSION}_win64.exe" .
+          # Outside the project folder. The console exe is a wrapper that finds Godot by its own
+          # name: keep both names as released.
+          7z x -y -o"$RUNNER_TEMP/godot" godot.zip > /dev/null
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_win64_console.exe" >> "$GITHUB_ENV"
 
       - name: Tests
         run: |
-          ./godot.exe --headless --path . --import || true
-          ./godot.exe --headless --path . -s res://tests/run_tests.gd 2>&1 | tee test.log
+          "$GODOT" --headless --path . --import || true
+          "$GODOT" --headless --path . -s res://tests/run_tests.gd 2>&1 | tee test.log
           # The runner exits 1 on a failed check; a script that does not compile shows as SCRIPT ERROR.
           test "${PIPESTATUS[0]}" = "0"
           ! grep -q "SCRIPT ERROR" test.log
