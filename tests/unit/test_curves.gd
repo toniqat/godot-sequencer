@@ -202,3 +202,114 @@ func test_add_curve_key_and_curves_for() -> void:
 	eq(by_key.size(), 1, "selected channel keys show their curves")
 	ur.undo()
 	ok(not cx.times.has(2.0), "undo add")
+
+
+func test_bake_reference_to_keys() -> void:
+	var seq := CineSequence.new()
+	seq.length = 4.0
+	var b := CineBinding.make(&"hero")
+	b.lookup = {"path": "Hero"}
+	var ref := CineReferenceTrack.new()
+	ref.apply = true
+	var sec := CineSection.make(0.0, 4.0)
+	ref.add_section(sec)
+	b.add_track(ref)
+	seq.bindings.append(b)
+	seq.ensure_ids()
+	var lx := sec.ensure_channel(&"loc.x")
+	var ry := sec.ensure_channel(&"rot.y")
+	var fov := sec.ensure_channel(&"fov")
+	var mod := sec.ensure_channel(&"modulate.a")
+	for k in 121:
+		var t := k / 30.0
+		lx.add_key(t, t * 2.0, CineChannel.Interp.LINEAR)
+		ry.add_key(t, sin(t) * 90.0, CineChannel.Interp.LINEAR)
+		fov.add_key(t, 50.0 if t < 2.0 else 50.0 - (t - 2.0) * 5.0, CineChannel.Interp.LINEAR)
+		mod.add_key(t, 1.0, CineChannel.Interp.LINEAR)
+	var cmd := Commands.new(ur, seq)
+	var made := cmd.bake_reference(ref, 0.01)
+	eq(made.size(), 3, "transform, fov and modulate tracks")
+	ok(made[0] is CineTransformTrack and not (made[0] as CineTransformTrack).use_origin, "transform track, global values")
+	var bx: CineChannel = made[0].sections[0].channels[&"loc.x"]
+	ok(bx.key_count() <= 3, "a straight line bakes to few keys (%d)" % bx.key_count())
+	var by: CineChannel = made[0].sections[0].channels[&"rot.y"]
+	ok(by.key_count() < 30, "a sine bakes to fewer keys (%d)" % by.key_count())
+	var worst := 0.0
+	for k in 121:
+		var t := k / 30.0
+		worst = maxf(worst, absf(by.sample(t) - sin(t) * 90.0))
+	ok(worst <= 0.011, "within the tolerance (%.4f)" % worst)
+	var pf: CinePropertyTrack = made[1]
+	eq(String(pf.property), "fov", "fov property")
+	eq(pf.value_type, TYPE_FLOAT, "float")
+	ok(pf.sections[0].channels.has(&"value"), "value channel")
+	var pm: CinePropertyTrack = made[2]
+	eq(String(pm.property), "modulate", "colour base")
+	eq(pm.value_type, TYPE_COLOR, "colour track")
+	ok(not ref.apply, "reference turned off")
+	eq(b.tracks.size(), 4, "tracks added to the binding")
+	ur.undo()
+	eq(b.tracks.size(), 1, "undo removes them")
+	ok(ref.apply, "undo turns the reference back on")
+
+
+func test_ghost_helpers() -> void:
+	var Ghosts = load("res://addons/cine_sequencer/editor/ghosts.gd")
+	var ref := CineReferenceTrack.new()
+	ref.sampler = &"camera"
+	var sec := CineSection.make(0.0, 2.0)
+	ref.add_section(sec)
+	var lx := sec.ensure_channel(&"loc.x")
+	var ry := sec.ensure_channel(&"rot.y")
+	var fov := sec.ensure_channel(&"fov")
+	lx.add_key(0.0, 0.0)
+	lx.add_key(2.0, 4.0)
+	ry.add_key(0.0, 0.0)
+	ry.add_key(2.0, 90.0)
+	fov.add_key(0.0, 40.0)
+	fov.add_key(2.0, 60.0)
+	ok(Ghosts.is_camera(ref), "camera source")
+	var xf: Transform3D = Ghosts.ghost_transform(ref, 1.0)
+	near_v3(xf.origin, Vector3(2, 0, 0), 1e-6, "recorded position at t")
+	near(rad_to_deg(xf.basis.get_euler(EULER_ORDER_YXZ).y), 45.0, 1e-3, "recorded rotation at t")
+	near(Ghosts.ghost_fov(ref, 1.0, 50.0), 50.0, 1e-6, "fov at t")
+	var other := CineReferenceTrack.new()
+	var s2 := CineSection.make(0.0, 1.0)
+	other.add_section(s2)
+	s2.ensure_channel(&"modulate:a").add_key(0.0, 1.0)
+	ok(not Ghosts.is_camera(other), "not a camera")
+	eq(Ghosts.ghost_transform(other, 0.5), null, "no transform channels")
+	eq(Ghosts.frustum(50.0, 16.0 / 9.0).size(), 16, "frustum: 8 lines")
+	# A ghost on a scene: a copy of the matched node, see-through, not owned.
+	var root := Node3D.new()
+	tree.root.add_child(root)
+	var hero := MeshInstance3D.new()
+	hero.name = "Hero"
+	hero.mesh = BoxMesh.new()
+	root.add_child(hero)
+	var seq := CineSequence.new()
+	var b := CineBinding.make(&"hero")
+	b.lookup = {"path": "Hero"}
+	var r2 := CineReferenceTrack.new()
+	var s3 := CineSection.make(0.0, 1.0)
+	r2.add_section(s3)
+	s3.ensure_channel(&"loc.y").add_key(0.0, 3.0)
+	b.add_track(r2)
+	seq.bindings.append(b)
+	var path := "user://_ghost_test.ref.tres"
+	ResourceSaver.save(seq, path)
+	var g = Ghosts.new()
+	var cur := CineBinding.make(&"other_id")
+	cur.lookup = {"path": "Hero"}
+	var n: int = g.open(path, root, func(id): return hero if id == &"other_id" else null, [cur])
+	eq(n, 1, "one ghost")
+	g.update(0.5)
+	var ghost: Node3D = g.ghosts[&"hero"].node
+	ok(ghost is MeshInstance3D and ghost != hero, "a copy of the node matched by path")
+	near((ghost as GeometryInstance3D).transparency, Ghosts.ALPHA, 1e-6, "see-through")
+	near(ghost.global_position.y, 3.0, 1e-6, "at the recorded place")
+	ok(ghost.owner == null, "not saved with the scene")
+	g.close()
+	eq(g.ghosts.size(), 0, "closed")
+	root.queue_free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

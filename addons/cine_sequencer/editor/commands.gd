@@ -1343,6 +1343,90 @@ func reduce_keys(keys: Array, tolerance: float, relative := false) -> int:
 	return removed
 
 
+## Recording bake (TOOLS 3.5): the dense samples of a Reference track on a binding become keys of
+## ordinary tracks on the same binding, through CineChannel.fit (few keys within `tolerance`, value
+## units; rotation in degrees). loc / rot / scale go to a Transform track (use_origin off: recorded
+## values are global, right for a node under an untransformed parent); other channels to Property
+## tracks (the channel name without its .x / .y / .z or .r / .g / .b / .a suffix is the property:
+## "fov", "modulate:a"); string channels are copied as they are. The Reference track is turned off
+## (apply false) and kept. One undo step. Returns the new tracks.
+func bake_reference(ref: CineReferenceTrack, tolerance := 0.001) -> Array:
+	var b := binding_of_track(ref)
+	if b == null or frozen(ref):
+		return []
+	var groups := {}   # property base -> {suffix: [section, channel]}; "" base = transform
+	var order: Array = []
+	for s in ref.sections:
+		if s == null:
+			continue
+		for n in s.channels:
+			var name := String(n)
+			var base := name
+			var suffix := ""
+			var dot := name.rfind(".")
+			if dot > 0 and name.substr(dot + 1) in ["x", "y", "z", "w", "r", "g", "b", "a"]:
+				base = name.substr(0, dot)
+				suffix = name.substr(dot + 1)
+			if base in ["loc", "rot", "scale"]:
+				base = ""
+				suffix = name
+			if not groups.has(base):
+				groups[base] = []
+				order.append(base)
+			groups[base].append([s, StringName(suffix), s.channels[n]])
+	begin("Bake recording")
+	touch(b)
+	touch(ref)
+	var out: Array = []
+	for base in order:
+		var tr: CineTrack
+		if base == "":
+			tr = CineTransformTrack.new()
+			(tr as CineTransformTrack).use_origin = false
+		else:
+			var p := CinePropertyTrack.new()
+			p.property = NodePath(base)
+			var sfx: Array = groups[base].map(func(e): return String(e[1]))
+			if sfx.has("r") or sfx.has("g") or sfx.has("b") or sfx.has("a"):
+				p.value_type = TYPE_COLOR
+			elif sfx.has("w"):
+				p.value_type = TYPE_QUATERNION
+			elif sfx.has("z"):
+				p.value_type = TYPE_VECTOR3
+			elif sfx.has("y"):
+				p.value_type = TYPE_VECTOR2
+			elif (groups[base][0][2] as CineChannel).value_type == CineChannel.ValueType.STRING:
+				p.value_type = TYPE_STRING
+			else:
+				p.value_type = TYPE_FLOAT
+			tr = p
+		var secs := {}   # ref section -> new section
+		for e in groups[base]:
+			var rs: CineSection = e[0]
+			if not secs.has(rs):
+				var ns := CineSection.make(rs.start, rs.end)
+				ns.clip_in = rs.clip_in
+				ns.rate = rs.rate
+				ns.pre = rs.pre
+				ns.post = rs.post
+				secs[rs] = ns
+				tr.sections.append(ns)
+			var src: CineChannel = e[2]
+			var cname: StringName = e[1] if e[1] != &"" else &"value"
+			var nc: CineChannel
+			if src.is_discrete():
+				nc = src.duplicate(true)
+			else:
+				nc = CineChannel.fit(src.times, src.values, tolerance)
+			(secs[rs] as CineSection).channels[cname] = nc
+		b.tracks.append(tr)
+		out.append(tr)
+	ref.apply = false
+	sequence.ensure_ids()
+	commit()
+	return out
+
+
 ## Deletes keys, sections and markers of a selection in one action.
 func delete_selection(sel) -> void:
 	begin("Delete")

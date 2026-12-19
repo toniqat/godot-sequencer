@@ -19,6 +19,7 @@ editor/
   rows.gd                      아웃라이너와 타임라인이 같이 쓰는 행 배치
   node_info.gd                 인스펙터가 보여 주는 속성 이름 / 그룹 (Property 트랙 이름, "Property" 메뉴)
   curve_view.gd                커브 에디터 (타임라인 레인 위에 겹쳐 그림, 툴바 Curves)
+  ghosts.gd                    녹화 고스트 겹쳐 보기 (TOOLS 3.4, View > Ghost)
   selection.gd                 선택 상태 (키, 구간, 마커, 트랙 / 바인딩)와 클립보드
   commands.gd                  모든 편집 명령 (Undo / Redo 는 여기만 통한다)
   key_ops.gd                   채널 / 아이템 키 조작 (모든 필드를 지키며 이동, 삽입, 삭제)

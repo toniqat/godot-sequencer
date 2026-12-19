@@ -10,9 +10,9 @@
 - "시험 프로젝트"는 이 저장소 루트의 Godot 프로젝트(`project.godot`), "데모"는 그 안의 `demo/` 폴더다. 데모는
   플러그인을 쓰는 게임 프로젝트의 역할을 한다: 플러그인은 `demo/`를 참조하지 않고, `demo/`가 확장 API 로 등록한다.
 
-## 0, 4, 5단계 남은 항목: 사용자 GUI 확인
+## 0, 4, 5, 6단계 남은 항목: 사용자 GUI 확인
 
-0 ~ 5단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
+0 ~ 6단계는 끝났고 완료 항목은 이 문서에서 지웠다 (무엇을 했고 무엇을 확인했는지는 `README.md` 진행 기록).
 아래는 사람이 에디터 화면에서 마우스로 봐야 하는 항목이다. 코드는 준비되어 있고 headless 에디터에서 확인할 수 있는
 것은 확인했다. 절차는 `addons/cine_sequencer/README.md`의 "Editor checks" (Stage 0, Stage 4).
 
@@ -90,18 +90,19 @@ U5 (UX review, editing additions; implemented 2026-12-19, see the progress log):
       targets as an array of dictionaries) (CAMERA 4.5)
 - [ ] Godot 4.5: unit tests (D10)
 
+6단계 (curve editor; implemented 2026-12-20, see the progress log):
+
+- [ ] Toolbar Curves: pick a Transform track / channel row, drag a key in time and value, a tangent handle
+      (Alt breaks), box select, Ctrl + click adds a key; the preview follows the drag, one Ctrl+Z per drag
+      (EDITOR 10)
+- [ ] Ease keys draw their curve without handles; curve menu "Convert Ease to Bezier" keeps the shape and gives
+      handles (RUNTIME 3.6)
+- [ ] F / A framing, N normalized view, legend hide / lock, wheel / Ctrl / Shift wheel, right / middle pan
+- [ ] Reduce Keys on a recording baked with "Bake to Keys" (Reference track row menu) (TOOLS 3.5)
+- [ ] View > Ghost: open a `_ref/<name>.ref.tres`, see-through copies follow the playhead, the camera frustum,
+      Lock to Reference Camera and back (TOOLS 3.4)
+
 완료 기준: 항목마다 "됨 / 안 됨 + 대안"이 진행 기록에 있고, 설계 문서의 해당 절이 결과로 갱신됨.
-
-## 6단계: 커브 에디터
-
-- [ ] 채널 표시, 다중 채널, 키 편집, 탄젠트 핸들, auto / user / break, 가중 탄젠트 (EDITOR 10)
-- [ ] ease 키 표시와 "베지어로 변환" (EDITOR 10, RUNTIME 3.6)
-- [ ] 정규화 보기, 프레이밍, 평탄화 / 선형화
-- [ ] 키 줄이기 (EDITOR 10), 녹화를 키로 굽기 (TOOLS 3.5)
-- [ ] 고스트 겹쳐 보기 (TOOLS 3.4)
-
-완료 기준: 속도 변화(가감속)를 그래프로 조절하면 미리보기에 바로 반영. ease 키를 베지어로 바꾼 뒤 모양을 손으로
-고칠 수 있음.
 
 ## 7단계: 서브시퀀스, 샷, 테이크
 

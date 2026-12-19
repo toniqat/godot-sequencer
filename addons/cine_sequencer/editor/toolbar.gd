@@ -286,12 +286,27 @@ func _fill_view_menu() -> void:
 	for i in 4:
 		pm.add_radio_check_item("3D View %d" % (i + 1), 30 + i)
 		pm.set_item_checked(pm.get_item_index(30 + i), int(o.get("viewport", 0)) == i)
+	# TOOLS 3.4: a recording's Reference sequence over the preview.
+	pm.add_separator("Ghost")
+	var g: Object = panel.ghosts
+	pm.add_item("Ghost: Open Recording..." if not g.is_open() else "Ghost: %s..." % String(g.path).get_file(), 40)
+	pm.add_item("Ghost: Remove", 41)
+	pm.set_item_disabled(pm.get_item_index(41), not g.is_open())
+	pm.add_check_item("Lock to Reference Camera", 42)
+	pm.set_item_checked(pm.get_item_index(42), panel.ghost_lock)
+	pm.set_item_disabled(pm.get_item_index(42), g.camera() == null)
 
 
 func _on_view_id(id: int) -> void:
 	var o: Dictionary = panel.view_opts
 	if id < Overlay.ASPECTS.size():
 		panel.set_view_opt("aspect", id)
+	elif id == 40:
+		panel.ghost_load_dialog()
+	elif id == 41:
+		panel.ghost_close()
+	elif id == 42:
+		panel.set_ghost_lock(not panel.ghost_lock)
 	elif id >= 30:
 		panel.set_view_opt("viewport", id - 30)
 	elif id == 20:

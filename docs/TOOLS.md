@@ -106,12 +106,23 @@ UE 의 Take Recorder 에 해당. 용도는 둘이다: (a) 게임플레이를 녹
   트랙으로 움직인다. 헤드와 같은 시각.
 - 카메라 소스는 프러스텀 와이어로 그리고, "참조 카메라로 락" 토글로 옛 화면과 새 화면을 번갈아 본다 (A / B 키).
 - 사용자가 미세 조정을 시작한 뒤에는 고스트가 "조정 전 원본"의 기준이 된다.
+- Implemented (stage 6): `addons/cine_sequencer/editor/ghosts.gd`, toolbar View > Ghost (Open Recording, Remove,
+  Lock to Reference Camera). A source is matched to the open sequence's binding with the same id, else the same
+  lookup path; its ghost is a copy of the preview node (`duplicate(0)`: no scripts), see-through
+  (`GeometryInstance3D.transparency`), no owner (never saved); without a match an axes marker. Camera sources
+  (sampler `camera` or a `fov` channel): a Camera3D with a frustum wire. The A / B keys became the menu toggle
+  (A is the framing shortcut); the toolbar Lock takes the view back. The ghosts go when the edited scene changes.
 
 ### 3.5 녹화를 키로 굽기 (선택 기능)
 
 Reference 트랙의 조밀한 샘플을 일반 Transform / Property 트랙의 키로 변환한다. 커브 에디터의 "키 줄이기"와 같은
 알고리즘(오차 한계 내 최소 키)을 쓴다. 게임플레이를 녹화해 컷씬 재료로 쓸 때 필요하다. 코드 컷씬을 옮길 때는 쓰지
 않는다 (원래 코드의 키 시각을 빌더로 그대로 옮기는 편이 정확하고 편집하기 쉽다).
+
+- Implemented (stage 6): Reference track row menu "Bake to Keys" (`Commands.bake_reference`, tolerance 0.001):
+  loc / rot / scale -> a Transform track with `use_origin` off (recorded values are global: right for a node under
+  an untransformed parent), other channels -> Property tracks (the name without its axis / colour suffix is the
+  property: `fov`, `modulate:a`), strings copied. The Reference track stays with `apply` off. One undo step.
 
 ## 4. 골든 테스트
 

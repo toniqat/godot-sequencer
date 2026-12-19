@@ -319,3 +319,17 @@ godot-sequencer/
     골든 PASS; 데모 월드에서 A, B, C 끝까지 재생; headless 에디터 프로브 (락, 2D 화면에서 미리보기 창, View 옵션,
     클릭 차단, 락 + Pilot 대상) 확인 후 삭제.
   - Not checked: Godot 4.5 (이 PC 에 4.5 빌드 없음), 실제 화면의 동작: ROADMAP "5단계" GUI 항목.
+- 2026-12-20, 6단계 (커브 에디터).
+  - 커브 뷰 (EDITOR 10): `editor/curve_view.gd`, 타임라인 레인 위에 겹침 (툴바 Curves). 룰러 / 헤드 / 시간 줌 / 선택은
+    타임라인, 패널과 공유. 키 이동(시간 + 값, Shift 한 축, Ctrl 값 스냅), 탄젠트 핸들 (Alt 분리, 가중이면 길이도),
+    박스 선택, 키 추가, F / A / N, 범례 숨김 / 잠금, 커브 메뉴 (보간, 탄젠트 모드, 평탄화, 가중, 베지어로 변환,
+    키 줄이기 3단계).
+  - 런타임 (RUNTIME 3.6): `CineChannel.ease_to_cubic` (가중 베지어로 근사, in_out cubic / sine, quad 에서 값 폭의 1 %
+    이내), `fit` (조밀한 샘플 -> 적은 키, 오차 한계), `reduce_range`.
+  - 녹화 굽기 (TOOLS 3.5): Reference 트랙 행 메뉴 "Bake to Keys" (`Commands.bake_reference`): loc / rot / scale 은
+    Transform 트랙(use_origin off, 녹화 값이 전역이라), 나머지는 Property 트랙. Reference 는 apply 를 끄고 남긴다.
+  - 고스트 (TOOLS 3.4): `editor/ghosts.gd`, View > Ghost. 매칭 노드의 반투명 복제(스크립트 없음, owner 없음), 카메라
+    소스는 프러스텀 와이어 + Lock to Reference Camera (설계의 A / B 키 대신 메뉴 토글: A 는 프레이밍 단축키).
+  - Checked: unit tests 172 / 2553 checks on 4.7 (새 파일 `test_curves.gd` 9개); headless 에디터 프로브 (커브 뷰 클릭 /
+    드래그 / 프레임 스냅 / 메뉴, 고스트 열기 / 카메라 락 / 닫기) 확인 후 삭제.
+  - Not checked: Godot 4.5, 실제 화면의 동작: ROADMAP "6단계" GUI 항목.

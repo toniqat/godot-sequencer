@@ -21,6 +21,7 @@ const Preview := preload("res://addons/cine_sequencer/editor/preview.gd")
 const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.gd")
 const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
 const Thumbnails := preload("res://addons/cine_sequencer/editor/thumbnails.gd")
+const Ghosts := preload("res://addons/cine_sequencer/editor/ghosts.gd")
 const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
 const Shortcuts := preload("res://addons/cine_sequencer/editor/shortcuts.gd")
 const Overlay := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd")
@@ -115,6 +116,10 @@ var _scene_dlg: ConfirmationDialog       # "change the scene of the sequence?"
 var _seq_dlg: ConfirmationDialog         # "open the scene saved with the sequence?"
 var _scene_file_dlg: EditorFileDialog
 var _seq_file_dlg: EditorFileDialog
+## Ghost overlay of a recording (TOOLS 3.4): View > Ghost.
+var ghosts := Ghosts.new()
+var ghost_lock := false
+var _ghost_dlg: EditorFileDialog
 var _new_seq_dlg: EditorFileDialog
 var _time_dlg: ConfirmationDialog       # "Set key time..."
 var _time_dlg_edit: LineEdit
@@ -670,6 +675,7 @@ func shutdown() -> void:
 	if _preview_win != null and is_instance_valid(_preview_win):
 		_preview_win.queue_free()
 	_preview_win = null
+	ghosts.close()
 	preview.shutdown()
 
 
@@ -881,6 +887,7 @@ func _process(_delta: float) -> void:
 		_lock.process()
 		_update_view_extras()
 	preview.process()
+	_update_ghosts()
 	if preview.is_playing():
 		_transport.update_time(time, sequence, show_frames, true)
 	_check_gizmo_edits()
@@ -1238,6 +1245,72 @@ func set_stop_at_gates(on: bool) -> void:
 ## Toolbar "Simulate": rig damping plays in the preview (CinePlayer.simulate_damping).
 func set_simulate(on: bool) -> void:
 	preview.set_simulate(on)
+
+
+# --- ghosts (TOOLS 3.4) ---------------------------------------------------------------------------------
+
+func ghost_load_dialog() -> void:
+	if _ghost_dlg == null:
+		_ghost_dlg = EditorFileDialog.new()
+		_ghost_dlg.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+		_ghost_dlg.access = EditorFileDialog.ACCESS_FILESYSTEM
+		_ghost_dlg.title = "Ghost: open a recording (.ref.tres)"
+		_ghost_dlg.add_filter("*.tres, *.res", "Reference sequences")
+		_ghost_dlg.file_selected.connect(ghost_open)
+		add_child(_ghost_dlg)
+	_ghost_dlg.popup_file_dialog()
+
+
+## Shows a recording's Reference sequence as ghosts on the edited scene.
+func ghost_open(path: String) -> void:
+	var root := EditorInterface.get_edited_scene_root()
+	if root == null:
+		warn("Ghost: open a scene first")
+		return
+	var bindings: Array = sequence.all_bindings() if sequence != null else []
+	var n := ghosts.open(path, root, func(id): return preview.node_of(id) if preview.is_ready() else null, bindings)
+	if n == 0:
+		warn("Ghost: no Reference tracks in %s" % path.get_file())
+		ghosts.close()
+		return
+	ghosts.update(time)
+	log_line("Ghost: %s (%d sources)" % [path.get_file(), n])
+
+
+func ghost_close() -> void:
+	set_ghost_lock(false)
+	ghosts.close()
+
+
+## Locks the view to the recording's camera (on) or back to the cut / the lock it had (off).
+func set_ghost_lock(on: bool) -> void:
+	var cam := ghosts.camera()
+	if on and cam == null:
+		warn("Ghost: the recording has no camera")
+		on = false
+	if on == ghost_lock:
+		return
+	ghost_lock = on
+	ghosts.set_wire_visible(not on)
+	if on:
+		_lock.lock_camera = cam
+		_lock.set_lock(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA)
+		_toolbar.show_lock(ViewportLock.LockMode.B_WRITE_EDITOR_CAMERA)
+	elif _cam_lock != null:
+		_apply_camera_lock()
+	else:
+		_lock.lock_camera = preview.lock_camera
+		_lock.set_lock(ViewportLock.LockMode.OFF)
+		_toolbar.show_lock(ViewportLock.LockMode.OFF)
+
+
+func _update_ghosts() -> void:
+	if not ghosts.is_open():
+		return
+	if not ghosts.root_valid(EditorInterface.get_edited_scene_root()):
+		ghost_close()
+		return
+	ghosts.update(time)
 
 
 # --- curve view (DESIGN_EDITOR 10) ---------------------------------------------------------------------
@@ -2130,6 +2203,11 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_menu_add(m, "Add key at the playhead", func(): row_key_action(i, "key"), frozen, "Key")
 			if Rows.is_laned(tr):
 				_menu_add(m, "Add sub track", func(): cmd.add_lane(tr), frozen, "Add")
+			if tr is CineReferenceTrack and r.kind == "track":
+				# TOOLS 3.5: the recording as keys of Transform / Property tracks.
+				_menu_add(m, "Bake to Keys", func():
+					var made := cmd.bake_reference(tr)
+					log_line("Bake to keys: %d tracks" % made.size()), frozen or r.binding == null, "Bake")
 			if r.kind == "subtrack":
 				# The last sub track stays: its clips are cleared.
 				var del_label := "Delete sub track" if Rows.lane_count(tr) > 1 else "Clear sub track"
@@ -2917,6 +2995,10 @@ func set_pilot(on: bool) -> void:
 
 
 func set_lock(mode: int) -> void:
+	if ghost_lock:
+		# The toolbar Lock takes the view back from the reference camera.
+		ghost_lock = false
+		ghosts.set_wire_visible(true)
 	if sequence == null and mode != ViewportLock.LockMode.OFF:
 		_toolbar.show_lock(ViewportLock.LockMode.OFF)
 		return
