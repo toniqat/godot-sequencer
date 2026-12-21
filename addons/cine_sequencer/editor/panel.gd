@@ -2887,6 +2887,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 					EditorInterface.edit_node(n)
 			_menu_add(m, "Select in the scene", select, false, "ToolSelect")
 			_menu_add(m, "Child binding from the scene selection", func(): _add_child_bindings(b), false, "Node")
+			_fill_bake_menu(m, b)
 			_menu_add(m, "Move up", func(): cmd.move_binding(b, -1), false, "MoveUp")
 			_menu_add(m, "Move down", func(): cmd.move_binding(b, 1), false, "MoveDown")
 			if sequence.bindings.has(b):
@@ -3505,6 +3506,49 @@ func _add_child_bindings(parent: CineBinding) -> void:
 	for n in EditorInterface.get_selection().get_selected_nodes():
 		if n != pnode and pnode.is_ancestor_of(n):
 			_add_child_binding(parent, pnode, n)
+
+
+## Binding row menu "Bake Animation" (RUNTIME 3.8): the animations of the AnimationPlayers at and under
+## the bound node (an imported FBX / glTF scene's), baked to keys from the playhead; "Reduce Keys"
+## (kept for the session) fits few keys, off keys every frame.
+func _fill_bake_menu(m: PopupMenu, b: CineBinding) -> void:
+	var node := preview.node_of(b.id)
+	if node == null:
+		return
+	var players: Array = node.find_children("*", "AnimationPlayer", true, false)
+	if node is AnimationPlayer:
+		players.push_front(node)
+	var items: Array = []
+	for ap: AnimationPlayer in players:
+		for an in ap.get_animation_list():
+			if an != "RESET":
+				items.append([ap, an])
+	if items.is_empty():
+		return
+	var sub := _menu_sub(m, "Bake Animation", "Bake")
+	_menu_check(sub, "Reduce Keys", bake_reduce, func(): bake_reduce = not bake_reduce)
+	sub.add_separator()
+	for e in items:
+		var ap: AnimationPlayer = e[0]
+		var an: StringName = e[1]
+		var label := String(an) if players.size() == 1 else "%s: %s" % [ap.name, an]
+		_menu_add(sub, label, func(): bake_animation(b, node, ap, an), cmd.binding_frozen(b))
+
+
+var bake_reduce := true
+
+
+func bake_animation(b: CineBinding, node: Node, ap: AnimationPlayer, anim_name: StringName) -> void:
+	var root := ap.get_node_or_null(ap.root_node)
+	var anim := ap.get_animation(anim_name)
+	var r := cmd.bake_animation(b, node, root, anim, time, 0.001 if bake_reduce else 0.0)
+	rebuild_rows()
+	log_line("Bake animation '%s': %d tracks, %d new bindings%s" % [anim_name, r.tracks.size(), r.bindings.size(),
+			"" if r.skipped.is_empty() else ", %d skipped" % r.skipped.size()])
+	for why in r.skipped:
+		print("Sequencer: bake skipped %s" % why)
+	if not r.tracks.is_empty():
+		log_line("Baked from the playhead. An AnimationPlayer that autoplays would play over the keys in the game")
 
 
 ## A binding of a node below the node of `parent`, looked up from that node.

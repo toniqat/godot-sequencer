@@ -27,6 +27,7 @@ const BUILTIN_TRACKS := {
 	"Audio": "res://addons/cine_sequencer/runtime/tracks/audio_track.gd",
 	"Animation Player": "res://addons/cine_sequencer/runtime/tracks/anim_player_track.gd",
 	"Path": "res://addons/cine_sequencer/runtime/tracks/path_track.gd",
+	"Bone": "res://addons/cine_sequencer/runtime/tracks/bone_track.gd",
 }
 
 const BUILTIN_INFO := {
@@ -60,6 +61,8 @@ const BUILTIN_INFO := {
 	"Animation Player": {"menu": "Animation Player", "order": 100},
 	# After Transform (it may start from the keys), before project tracks (a walk animation reads
 	# the speed it writes) and Attach.
+	# Bone poses of a Skeleton3D (made by baking an imported animation), right after Transform.
+	"Bone": {"menu": "Bone (Skeleton)", "order": -190},
 	"Path": {"menu": "Path Follow", "order": -100,
 			"section_defaults": {"units": "ratio", "orient": "yaw", "face": "-z", "speed_scale": 1.0}},
 }

@@ -560,6 +560,13 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
   Fit to the Child 는 마스터 Sub 와 같다. 자식의 첫 바인딩이 그 바인딩 위에서 돈다 (따로 고를 것 없음).
 - 값 배율은 구간 인스펙터의 `scale_loc`, `scale_rot`, `scale_scale`, `prop_scales` (마스터 Sub 에도 있음).
 
+## 10.2 애니메이션 굽기 (2026-12-21, RUNTIME 3.8)
+
+- 바인딩 행 메뉴 > Bake Animation: 바인딩 노드와 그 아래의 AnimationPlayer 들이 가진 애니메이션 (RESET 빼고) 이 나온다.
+  플레이어가 여럿이면 "플레이어: 애니메이션". 하나를 고르면 플레이헤드부터 굽는다.
+- 같은 서브메뉴의 "Reduce Keys" 체크 (세션 동안 유지, 기본 켬). 끄면 매 프레임 키.
+- 결과는 로그에 (트랙 수, 새 바인딩 수, 건너뛴 수). 건너뛴 이유는 출력 창에 하나씩.
+
 ## 11. Takes 와 컷 썸네일 (D6)
 
 - **Takes**: 샷 구간 우클릭 > New Take (현재 테이크 파일 복제 후 전환), Switch Take (목록), Delete Take.

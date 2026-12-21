@@ -99,6 +99,7 @@ player.queue_free()
 | `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
 | `tracks/spawn_track.gd` | `CineSpawnTrack` | When a spawnable is in the tree |
 | `tracks/attach_track.gd` | `CineAttachTrack` | Follow another binding's node / socket with an offset |
+| `tracks/bone_track.gd` | `CineBoneTrack` | "Bone (Skeleton)": `bones` of a Skeleton3D, nine channels each (`<bone>/loc.x`, `<bone>/rot.y` YXZ degrees, `<bone>/scale.z`, pose space), made by Bake Animation |
 | `tracks/path_track.gd` | `CinePathTrack` | "Path Follow": move a Node3D along a Path3D binding (`units` ratio / meters, `orient` path / yaw / keep, `face` -z / +z; channels position, offset, turn), the speed along the path written to `speed_property` (times `speed_scale`) for a walk animation |
 | `tracks/event_track.gd` | `CineEventTrack` | Trigger keys and repeater sections; flags on_scrub, on_skip, editor, reverse |
 | `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion); in a subsequence it changes only the child's speed |
@@ -439,6 +440,11 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
   the child's sections additive or relative so it plays from where the actor is. The section's
   `scale_loc`, `scale_rot`, `scale_scale` and `prop_scales` ({property path: factor}) scale what
   the child plays (also on master Sub sections).
+- **Bake Animation** (binding row menu): the animations of the AnimationPlayers at and under the
+  bound node (an imported FBX / glTF scene's) become keys from the playhead: node transforms to
+  Transform tracks, bones to a Bone track, value tracks (a camera's fov) to Property tracks, with
+  child bindings made for the nodes under it. "Reduce Keys" (on by default) fits few keys; off, a
+  key every frame. Method and audio tracks are skipped. Turn off the player's autoplay afterwards.
 - **Path Follow** (binding row > Add track > Path Follow): the node moves along a Path3D binding
   (section inspector: `path`, `units` ratio or meters, `orient`, `face`). Key `position` from 0 to 1
   (or metres). `speed_property` (for example `AnimationTree:parameters/walk/blend_position`) gets

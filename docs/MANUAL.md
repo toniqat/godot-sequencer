@@ -55,6 +55,7 @@ player.queue_free()
 | 트랙 / 바인딩 복제, 트랙 복사 / 붙여넣기, 시퀀스 사본 저장 | 행 메뉴, View > `Save a Copy of the Sequence...` |
 | 서브시퀀스 / 샷 / 테이크 | Sub / Shot 구간 더블클릭, 구간 메뉴 (자식 안 Time 트랙은 자식 속도만 바꿈: 구간의 흰 선이 자식 끝, "Fit to the Child"로 끝을 맞춤) |
 | 바인딩 위 서브시퀀스 (짧은 동작 재사용), 값 배율 | 바인딩 행 > Add track > Subsequence (자식의 첫 바인딩이 그 바인딩 위에서 돎, 자식 구간은 additive / relative 로), 구간 인스펙터 `scale_loc` / `scale_rot` / `scale_scale` / `prop_scales` |
+| 가져온 애니메이션 (FBX / glTF) 을 키로 굽기, 뼈 포함 | 바인딩 행 메뉴 > Bake Animation (Reduce Keys 체크) |
 | 경로 따라가기 (Path3D, 비율 / 미터, 속도를 걷기 애니메이션 파라미터로) | 바인딩 행 > Add track > Path Follow, 구간 인스펙터 `path` / `units` / `orient` / `speed_property` |
 | Motion Trail (궤적, 키 점 드래그) | View 메뉴 |
 | 검사 (에러 / 경고 목록) | 툴바 Check, CLI `validate_cli.gd` (에러면 종료 코드 1) |

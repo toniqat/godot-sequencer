@@ -152,6 +152,7 @@ addons/cine_sequencer/
 | Audio | 바인딩(3D) 또는 마스터 | 구간 = AudioStream, 볼륨 채널 | 8단계. seek 시 재생 위치 맞춤 |
 | AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 8단계. `seek(local_t, true)` 로 평가 |
 | Path Follow | Node3D | 구간 = Path3D 바인딩, `position` 채널 | 3.7 (2026-12-21) |
+| Bone | Skeleton3D | `bones` 목록, 뼈마다 위치 / 회전 / 스케일 9 채널 | 3.8 (2026-12-21). 애니메이션 굽기가 만든다 |
 
 Implemented (stage 8):
 
@@ -232,6 +233,33 @@ Vector3, Color, Transform 은 성분별 채널로 나눈다. 회전은 오일러
   (지난 프레임에 이 트랙이 쓴 값이 아님: seek == 재생). restore 는 transform 과 속도 속성을 돌린다.
 - 순서 -100: Transform(-200) 뒤, 프로젝트 트랙(0, 속도를 읽는 걷기 애니메이션)과 Attach(200) 앞.
 - 빌더: `CineBuilder.path_follow(binding, path_binding, start, end, from, to, opts)`.
+
+### 3.8 가져온 애니메이션 굽기와 Bone 트랙 (2026-12-21)
+
+FBX / glTF 를 가져오면 Godot 임포터가 AnimationPlayer 와 Animation 을 만든다. 에디터의 "Bake Animation" 은 그
+Animation 을 시퀀스의 키로 바꾼다 (카메라만이 아니라 가져온 씬의 노드 전반). 굽고 나면 시퀀서 키라서 다른 키처럼
+고치고 섞는다.
+
+- 입력: 바인딩과 그 노드, Animation 과 그 경로의 기준 노드 (AnimationPlayer 의 `root_node`). 바인딩 노드 바깥을 가리키는
+  트랙은 건너뛴다. 아래 노드는 자식 바인딩으로 (없으면 만든다, lookup 경로는 바인딩 노드에서).
+- 한 구간, 시작은 플레이헤드, 길이는 애니메이션 길이. 시퀀스 fps 로 샘플.
+- 노드의 위치 / 회전 / 스케일 트랙 -> Transform 트랙 (`use_origin` 끔: 노드의 로컬 값). 회전은 YXZ 오일러(도), 굽는 중
+  오일러 필터 (3.6 의 커브 필터) 로 한 바퀴 튀지 않게.
+- 뼈 트랙 (`"Skeleton3D:뼈"`) -> 스켈레톤 바인딩의 Bone 트랙 (`CineBoneTrack`).
+- 값 / 베지어 트랙 (숫자, 벡터, 색, bool, int; 카메라 fov 가 이것) -> Property 트랙. bool / int 는 상수 키. 블렌드 셰이프
+  -> `blend_shapes/이름` Property 트랙.
+- 메서드, 오디오, 애니메이션 트랙은 굽지 않는다 (보고에 이유와 함께).
+- 키 줄이기 (사용자 선택): 켜면 `CineChannel.fit` 으로 허용 오차 0.001 (값 단위, 회전은 도) 안에서 적은 키, 끄면 매
+  프레임 선형 키. 에디터 메뉴의 "Reduce Keys" 체크 (기본 켬).
+- undo 한 번. 구운 뒤 원래 AnimationPlayer 의 자동 재생은 사람이 끈다 (게임에서 같이 돌면 키 위에 덮어쓴다; 로그로 알림).
+
+Bone 트랙 (`CineBoneTrack`, 등록 이름 `Bone`, 순서 -190: Transform 바로 뒤):
+
+- `bones` 에 뼈 이름 목록. 뼈마다 채널 `"뼈/loc.x / y / z"`, `"뼈/rot.x / y / z"` (YXZ 오일러, 도), `"뼈/scale.x / y / z"`.
+  값은 뼈의 pose 공간 (`Skeleton3D.set_bone_pose_*` 가 받는 값).
+- 구간에 없는 채널은 캡처한 포즈를 유지, 채널이 하나도 없는 뼈는 건드리지 않는다. restore 는 캡처한 포즈로.
+- 서브시퀀스의 값 배율 (5.1) 을 Transform 트랙처럼 받는다. 에디터의 오일러 필터가 뼈 회전도 다룬다.
+- 검증: 스켈레톤에 없는 뼈 이름은 경고.
 
 ## 4. 평가
 

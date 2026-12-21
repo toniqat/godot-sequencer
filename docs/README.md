@@ -485,3 +485,11 @@ godot-sequencer/
   - 정한 것: 걷기 사이클은 넣지 않는다 (속도 속성으로 프로젝트 애니메이션에 넘김). 경로 노드의 씬 위치를 쓰고 origin 은
     적용하지 않는다. 에디터 기본 orient 는 yaw (캐릭터).
   - Checked: 4.7 / 4.5 모두 전체 252 시험 3219 검사 0 실패, 그 뒤 더한 `test_path.gd` 의 편집기 기본값 시험까지 8개 통과 (새 파일 `test_path.gd`). Not checked: 실제 화면 (`CHECKLIST.md` F-4).
+- 2026-12-21: 가져온 애니메이션 굽기와 Bone 트랙 (TODO 채택 기능 5/5, RUNTIME 3.8, EDITOR 10.2). 채택 기능 5개 끝.
+  - 에디터: `Commands.bake_animation` (노드 transform -> Transform 트랙, 뼈 -> Bone 트랙, 값 / 베지어 / 블렌드 셰이프 ->
+    Property 트랙, 아래 노드는 자식 바인딩, undo 한 번), 바인딩 행 메뉴 "Bake Animation" (+ "Reduce Keys").
+  - 런타임: `CineBoneTrack` (새 파일 `tracks/bone_track.gd`, 등록 이름 `Bone`). 사용자 결정대로 뼈도 굽는다.
+  - 정한 것: 시작은 플레이헤드, 시퀀스 fps 로 샘플, 회전은 굽는 중 오일러 필터, 키 줄이기 허용 오차 0.001. 메서드 /
+    오디오 / 애니메이션 트랙과 바인딩 노드 바깥은 건너뛰고 보고. 원래 AnimationPlayer 는 건드리지 않는다.
+  - Checked: 4.7 / 4.5 모두 257 시험 3273 검사 0 실패 (새 파일 `test_bake_anim.gd` 4개), 골든 통과. 헤드리스 에디터
+    프로브 (두 버전): 메뉴 항목, 굽기, 자식 바인딩, 키 줄이기, undo. Not checked: 실제 FBX / glTF 화면 (`CHECKLIST.md` F-5).

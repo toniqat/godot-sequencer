@@ -1645,6 +1645,212 @@ func smooth_keys(keys: Array, kind: CineCurveFilter.Smooth, strength: float) -> 
 	return changed
 
 
+## Imported animation bake (RUNTIME 3.8, FBX / glTF and any Animation): the tracks of `anim`, whose
+## paths are relative to `root` (the AnimationPlayer's root node), become keys on `binding` (bound
+## to `bound`) and on child bindings of the nodes under it (made when missing, lookup path from
+## `bound`), in one section from sequence time `at` over the animation's length, sampled at the
+## sequence's fps. Node position / rotation / scale tracks: a Transform track (use_origin off, the
+## values are the node's local ones; rotation as YXZ euler degrees, Euler filtered). Bone tracks
+## ("Skeleton3D:bone"): a Bone track on the skeleton's binding. Value and Bezier tracks of numbers,
+## vectors, colours, bools and ints: Property tracks (a camera's fov is one). Blend shape tracks:
+## Property tracks on "blend_shapes/<name>". tolerance > 0: each curve reduced to few keys within it
+## (value units, rotation in degrees, CineChannel.fit); 0: a linear key every frame. Method,
+## audio and animation tracks, and nodes outside the binding, are skipped. One undo step.
+## Returns {tracks: Array, bindings: Array (made), skipped: PackedStringArray (why)}.
+func bake_animation(binding: CineBinding, bound: Node, root: Node, anim: Animation, at := 0.0,
+		tolerance := 0.0) -> Dictionary:
+	var report := {"tracks": [], "bindings": [], "skipped": PackedStringArray()}
+	if binding == null or bound == null or root == null or anim == null or binding_frozen(binding):
+		return report
+	var fps := float(maxi(sequence.fps, 1))
+	var length := maxf(anim.length, 1.0 / fps)
+	var times := PackedFloat64Array()
+	var count := int(ceil(length * fps - 1e-6))
+	for k in count + 1:
+		times.append(minf(k / fps, length))
+	# Gather by target node: {node: {xf: {part: track index}, bones: {bone: {part: index}},
+	# props: [[property path, index, kind]]}}.
+	var by_node := {}
+	var node_order: Array = []
+	for i in anim.get_track_count():
+		if not anim.track_is_enabled(i):
+			continue
+		var path := anim.track_get_path(i)
+		var names := String(path.get_concatenated_names())
+		var sub := String(path.get_concatenated_subnames())
+		var node: Node = root if names == "" or names == "." else root.get_node_or_null(names)
+		var kind := anim.track_get_type(i)
+		if node == null:
+			report.skipped.append("%s: no node" % path)
+			continue
+		if node != bound and not bound.is_ancestor_of(node):
+			report.skipped.append("%s: outside the binding's node" % path)
+			continue
+		if not by_node.has(node):
+			by_node[node] = {"xf": {}, "bones": {}, "props": []}
+			node_order.append(node)
+		var g: Dictionary = by_node[node]
+		match kind:
+			Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D:
+				var part: String = {Animation.TYPE_POSITION_3D: "loc", Animation.TYPE_ROTATION_3D: "rot",
+						Animation.TYPE_SCALE_3D: "scale"}[kind]
+				if sub == "":
+					g.xf[part] = i
+				elif node is Skeleton3D:
+					if not g.bones.has(sub):
+						g.bones[sub] = {}
+					g.bones[sub][part] = i
+				else:
+					report.skipped.append("%s: a sub path on a node that is not a skeleton" % path)
+			Animation.TYPE_VALUE, Animation.TYPE_BEZIER:
+				if sub == "":
+					report.skipped.append("%s: no property" % path)
+				else:
+					g.props.append([sub, i, kind])
+			Animation.TYPE_BLEND_SHAPE:
+				g.props.append(["blend_shapes/" + sub, i, kind])
+			_:
+				report.skipped.append("%s: track type %d is not baked (method, audio, animation)" % [path, kind])
+	if node_order.is_empty():
+		return report
+	begin("Bake animation '%s'" % anim.resource_name)
+	touch(binding)
+	var label := anim.resource_name if anim.resource_name != "" else "animation"
+	for node in node_order:
+		var g: Dictionary = by_node[node]
+		var b := binding if node == bound else _child_binding_for(binding, bound, node, report)
+		touch(b)
+		if not g.xf.is_empty():
+			var tr := CineTransformTrack.new()
+			tr.use_origin = false
+			tr.display_name = "Transform (%s)" % label
+			var s := CineSection.make(at, at + length)
+			_bake_xf(s, anim, g.xf, times, tolerance, "")
+			tr.sections.append(s)
+			b.tracks.append(tr)
+			report.tracks.append(tr)
+		if not g.bones.is_empty():
+			var bt := CineBoneTrack.new()
+			bt.display_name = "Bones (%s)" % label
+			var s := CineSection.make(at, at + length)
+			var bones := PackedStringArray()
+			for bone in g.bones:
+				bones.append(bone)
+				_bake_xf(s, anim, g.bones[bone], times, tolerance, bone + "/")
+			bt.bones = bones
+			bt.sections.append(s)
+			b.tracks.append(bt)
+			report.tracks.append(bt)
+		for e in g.props:
+			var tr := _bake_prop(anim, e[0], e[1], e[2], times, tolerance, at, length)
+			if tr == null:
+				report.skipped.append("%s: the value type is not baked" % anim.track_get_path(e[1]))
+				continue
+			tr.display_name = "%s (%s)" % [e[0], label]
+			b.tracks.append(tr)
+			report.tracks.append(tr)
+	sequence.ensure_ids()
+	commit()
+	return report
+
+
+## The child binding of `parent` for a node under `bound` (lookup path from bound), made when none
+## looks it up yet.
+func _child_binding_for(parent: CineBinding, bound: Node, node: Node, report: Dictionary) -> CineBinding:
+	var rel := String(bound.get_path_to(node))
+	for c in parent.children:
+		if c != null and str(c.lookup.get("path", "")) == rel:
+			return c
+	var b := CineBinding.make(unique_binding_id(node.name), CineBinding.Kind.POSSESS)
+	b.name = node.name
+	b.lookup = {"path": rel}
+	parent.children.append(b)
+	report.bindings.append(b)
+	return b
+
+
+## Location / rotation / scale channels of a node or bone (prefix "" or "<bone>/") from the
+## Animation's 3D tracks ({part: track index}).
+func _bake_xf(s: CineSection, anim: Animation, parts: Dictionary, times: PackedFloat64Array, tolerance: float,
+		prefix: String) -> void:
+	for part in ["loc", "rot", "scale"]:
+		if not parts.has(part):
+			continue
+		var i: int = parts[part]
+		var vals := [PackedFloat64Array(), PackedFloat64Array(), PackedFloat64Array()]
+		for t in times:
+			var v: Vector3
+			match part:
+				"loc":
+					v = anim.position_track_interpolate(i, t)
+				"scale":
+					v = anim.scale_track_interpolate(i, t)
+				_:
+					v = Basis(anim.rotation_track_interpolate(i, t)).get_euler(EULER_ORDER_YXZ) * (180.0 / PI)
+			for k in 3:
+				vals[k].append(v[k])
+		if part == "rot":
+			# Euler filter on dense linear keys first, so the curves do not jump by a turn.
+			var tmp := [CineChannel.make(), CineChannel.make(), CineChannel.make()]
+			for k in 3:
+				for j in times.size():
+					tmp[k].add_key(times[j], vals[k][j], CineChannel.Interp.LINEAR)
+			CineCurveFilter.euler_filter(tmp[0], tmp[1], tmp[2], 0.0, times[times.size() - 1])
+			for k in 3:
+				vals[k] = tmp[k].values
+		for k in 3:
+			s.channels[StringName("%s%s.%s" % [prefix, part, ["x", "y", "z"][k]])] = _baked_channel(times, vals[k], tolerance)
+
+
+## A float channel from samples: reduced within tolerance, or a linear key at every sample.
+static func _baked_channel(times: PackedFloat64Array, vals: PackedFloat64Array, tolerance: float) -> CineChannel:
+	if tolerance > 0.0:
+		return CineChannel.fit(times, vals, tolerance)
+	var c := CineChannel.make()
+	for j in times.size():
+		c.add_key(times[j], vals[j], CineChannel.Interp.LINEAR)
+	return c
+
+
+## A Property track baked from a value / Bezier / blend shape track, or null for a value type the
+## Property track does not hold.
+func _bake_prop(anim: Animation, prop: String, i: int, kind: int, times: PackedFloat64Array, tolerance: float,
+		at: float, length: float) -> CinePropertyTrack:
+	var samples: Array = []
+	for t in times:
+		match kind:
+			Animation.TYPE_BEZIER:
+				samples.append(anim.bezier_track_interpolate(i, t))
+			Animation.TYPE_BLEND_SHAPE:
+				samples.append(anim.blend_shape_track_interpolate(i, t))
+			_:
+				samples.append(anim.value_track_interpolate(i, t))
+	var vt := typeof(samples[0])
+	if not vt in [TYPE_FLOAT, TYPE_INT, TYPE_BOOL, TYPE_VECTOR2, TYPE_VECTOR3, TYPE_VECTOR4, TYPE_QUATERNION, TYPE_COLOR]:
+		return null
+	var tr := CinePropertyTrack.new()
+	tr.property = NodePath(prop)
+	tr.value_type = vt
+	var s := CineSection.make(at, at + length)
+	var names := CinePropertyTrack.channel_names_for(vt)
+	if vt == TYPE_BOOL or vt == TYPE_INT:
+		var c := CineChannel.make(CinePropertyTrack.channel_type_for(vt))
+		var last: Variant = null
+		for j in times.size():
+			if j == 0 or samples[j] != last:
+				c.add_key(times[j], samples[j], CineChannel.Interp.CONSTANT)
+				last = samples[j]
+		s.channels[&"value"] = c
+	else:
+		for k in names.size():
+			var vals := PackedFloat64Array()
+			for v in samples:
+				vals.append(float(v) if vt == TYPE_FLOAT else float(v[k]))
+			s.channels[names[k]] = _baked_channel(times, vals, tolerance)
+	tr.sections.append(s)
+	return tr
+
+
 ## Recording bake (TOOLS 3.5): the dense samples of a Reference track on a binding become keys of
 ## ordinary tracks on the same binding, through CineChannel.fit (few keys within `tolerance`, value
 ## units; rotation in degrees). loc / rot / scale go to a Transform track (use_origin off: recorded
