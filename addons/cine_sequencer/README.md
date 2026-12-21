@@ -12,6 +12,19 @@ shortcuts, Audio and AnimationPlayer tracks, copies). Some editor features are c
 headless so far: see "Editor checks" at the end. Plan and design notes: `docs/` (Korean; a Korean
 summary of this manual is `docs/MANUAL.md`).
 
+## Installing
+
+Any of these puts the add-on in `res://addons/cine_sequencer/`. Then enable it (Project Settings >
+Plugins).
+
+- **Asset Library**: search "Cine Sequencer" in the editor's AssetLib tab and install. The download
+  holds only `addons/cine_sequencer/` (the repository's `.gitattributes` leaves the rest out).
+- **Release zip**: `cine_sequencer-X.Y.Z.zip` from the GitHub Releases of `toniqat/godot-sequencer`,
+  unzipped into the project folder. Later versions come through the editor's "Update" button
+  ("Updating").
+- **Copy**: `addons/cine_sequencer/` from a clone of the repository. The development add-on
+  `addons/cine_tools/` (take recorder, golden tests) is only available this way.
+
 ## Quick start: a new cutscene
 
 1. Enable the plugin (Project Settings > Plugins > Cine Sequencer). Open the scene the cutscene plays
@@ -52,6 +65,8 @@ player.queue_free()
 | Path | Role |
 |---|---|
 | `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel, and the toolbar "Float" button moves it to its own window (state kept in project metadata). Registers the `CineCamera` gizmo; forwards 3D view input and overlay drawing whatever is selected (the lock's guides and click blocking) |
+| `LICENSE` | MIT, a copy of the repository's, so every way of installing carries it |
+| `icon.svg` | Add-on icon (the Asset Library's is a PNG rendered from it: `.github/assetlib/icon.png`). Not used by the editor; excluded from export ("Export") |
 | `runtime/` | Ships with the game. Every script is `@tool` (the editor preview runs the same code) |
 | `runtime/tracks/` | Built-in tracks |
 | `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track, noise / shake / impulse |
@@ -613,14 +628,23 @@ git tag v0.2.0; git push origin main v0.2.0
 ```
 
 `.github/workflows/release.yml` checks the tag matches `plugin.cfg`, runs the headless tests and
-publishes `cine_sequencer-0.2.0.zip` (`addons/cine_sequencer/` and `LICENSE`).
+publishes `cine_sequencer-0.2.0.zip` (`addons/cine_sequencer/`, which holds its own `LICENSE`, a
+copy of the repository's).
+
+Asset Library (development repository): the asset installs from GitHub's source archive of a
+commit, which `.gitattributes` trims to `addons/cine_sequencer/`. After a release, edit the asset on
+godotengine.org/asset-library with the new version string (`plugin.cfg`) and the release commit
+hash. Asset fields: category Tools, Godot version 4.5, license MIT, repository and issues URLs of
+`toniqat/godot-sequencer`, icon URL
+`https://raw.githubusercontent.com/toniqat/godot-sequencer/main/.github/assetlib/icon.png` (256 px,
+rendered from `icon.svg`). A moderator reviews each new version before it shows.
 
 ## Export
 
 Exclude the editor parts only, so the runtime ships with the game:
 
 ```
-exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
+exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg, addons/cine_sequencer/icon.svg"
 ```
 
 ## Editor checks (need a person at the editor)

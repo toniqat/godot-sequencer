@@ -382,8 +382,8 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 
 - 레지스트리는 정적 변수에 등록 내용을 담는다. 프로젝트의 Callable / 핸들러가 남은 채 엔진이 종료되면 종료 시점에
   segfault 가 난다 (3단계 발견, 4.7 에서도 재현). 그래서 플러그인은 `_exit_tree`에서 `CineRegistry.clear()`를
-  부르고, `-s`로 도는 스크립트(빌더, 시험 실행기)도 `quit()` 전에 부른다. 4.5 의 종료 segfault 는 이것과 별개로 남아
-  있다 (README 알려진 문제).
+  부르고, `-s`로 도는 스크립트(빌더, 시험 실행기)도 `quit()` 전에 부른다. 이것과 별개로 4.5 에서만 나던 종료
+  segfault 는 2026-12-21 에 다시 돌려 보니 나지 않았다 (원인은 확인하지 않음, README 진행 기록).
 
 ### 6.1 CineRegistry
 
@@ -527,7 +527,7 @@ b.save("res://demo/sequences/pickup.tres")
 컷씬이 재생되지 않는다. 에디터 전용 부분만 빼도록 프리셋의 제외 필터를 이렇게 둔다 (플러그인 README 에 안내).
 
 ```
-exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
+exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg, addons/cine_sequencer/icon.svg"
 ```
 
 - 0단계 확인 (2026-12-17, Godot 4.7, Windows 릴리스 템플릿): 위 필터로 export 한 빌드에서 시험 시퀀스가 재생 /

@@ -3,6 +3,15 @@
 자세한 설명서는 영어로 된 `addons/cine_sequencer/README.md` 입니다. 이 문서는 그 요약이고, 화면의 메뉴 이름과
 코드 이름은 원문 그대로 둡니다.
 
+## 0. 설치
+
+어느 방법이든 `res://addons/cine_sequencer/` 에 들어가고, Project Settings > Plugins 에서 켠다.
+
+- **Asset Library**: 에디터 AssetLib 탭에서 "Cine Sequencer" 를 찾아 설치. 내려받는 것은 `addons/cine_sequencer/` 뿐.
+- **Release zip**: GitHub Releases 의 `cine_sequencer-X.Y.Z.zip` 을 프로젝트 폴더에 푼다. 이후 버전은 에디터의
+  "Update" 버튼.
+- **복사**: 저장소의 `addons/cine_sequencer/`. 개발 도구 `addons/cine_tools/` 는 이 방법으로만 받는다.
+
 ## 1. 개념
 
 - 시퀀스 = 리소스 파일(`.tres`): 바인딩(움직일 대상), 트랙, 구간, 키.
@@ -74,5 +83,5 @@ Animation Player 트랙: 구간 = 애니메이션 이름, 시간으로 평가하
 export 필터로 에디터 부분만 뺀다 (런타임은 게임에 포함):
 
 ```
-exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg"
+exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine_sequencer/plugin.gd, addons/cine_sequencer/plugin.cfg, addons/cine_sequencer/icon.svg"
 ```

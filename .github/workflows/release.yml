@@ -1,6 +1,7 @@
 # Pushing a tag vX.Y.Z publishes a GitHub Release with cine_sequencer-X.Y.Z.zip
-# (addons/cine_sequencer/ only), which the editor updater (addons/cine_sequencer/editor/updater.gd)
-# picks up. The tag must match plugin.cfg's version and the headless tests must pass.
+# (addons/cine_sequencer/ only, its own LICENSE included), which the editor updater
+# (addons/cine_sequencer/editor/updater.gd) picks up. The tag must match plugin.cfg's version and the headless tests must
+# pass.
 name: release
 
 on:
@@ -58,7 +59,6 @@ jobs:
               for f in sorted(pathlib.Path("addons/cine_sequencer").rglob("*")):
                   if f.is_file():
                       z.write(f, f.as_posix())
-              z.write("LICENSE", "LICENSE")
           PY
 
       - name: Publish release

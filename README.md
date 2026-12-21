@@ -27,6 +27,7 @@ Requires Godot 4.5 or later (developed on 4.7). MIT license.
 | `demo/` | A project using the plugin: its own tracks (pose, dialogue, fade), a character adapter, two demo cutscenes. Its `README.md` |
 | `tests/` | Headless unit tests, the test sequence and scene, the golden recording |
 | `.github/workflows/release.yml` | Pushing a tag `vX.Y.Z` (= `plugin.cfg` version) runs the tests and publishes the add-on zip as a GitHub Release, which the editor updater installs (`addons/cine_sequencer/README.md`, "Updating") |
+| `.gitattributes`, `.github/assetlib/` | Godot Asset Library: GitHub's source archive (what the AssetLib installs) holds only `addons/cine_sequencer/`; the asset icon |
 | `project.godot` | Development and test project (update check off) |
 
 Run the tests: `godot --headless --path . -s res://tests/run_tests.gd` (details in `tests/README.md`).

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Cine Sequencer icon: a film strip over a timeline with keys and a playhead. -->
+  <rect x="4" y="4" width="120" height="120" rx="20" fill="#22262e"/>
+  <!-- film strip -->
+  <rect x="14" y="16" width="100" height="34" rx="4" fill="#3a404c"/>
+  <g fill="#22262e">
+    <rect x="20" y="19" width="8" height="5" rx="1"/>
+    <rect x="36" y="19" width="8" height="5" rx="1"/>
+    <rect x="52" y="19" width="8" height="5" rx="1"/>
+    <rect x="68" y="19" width="8" height="5" rx="1"/>
+    <rect x="84" y="19" width="8" height="5" rx="1"/>
+    <rect x="100" y="19" width="8" height="5" rx="1"/>
+    <rect x="20" y="42" width="8" height="5" rx="1"/>
+    <rect x="36" y="42" width="8" height="5" rx="1"/>
+    <rect x="52" y="42" width="8" height="5" rx="1"/>
+    <rect x="68" y="42" width="8" height="5" rx="1"/>
+    <rect x="84" y="42" width="8" height="5" rx="1"/>
+    <rect x="100" y="42" width="8" height="5" rx="1"/>
+  </g>
+  <rect x="20" y="27" width="40" height="12" rx="2" fill="#478cbf"/>
+  <rect x="64" y="27" width="44" height="12" rx="2" fill="#6bb0e0"/>
+  <!-- track lanes -->
+  <rect x="14" y="62" width="100" height="16" rx="3" fill="#2e333d"/>
+  <rect x="14" y="86" width="100" height="16" rx="3" fill="#2e333d"/>
+  <rect x="26" y="88" width="56" height="12" rx="3" fill="#5a9e6f"/>
+  <!-- keys -->
+  <g fill="#e8c35a">
+    <path d="M28 70 l6 -6 l6 6 l-6 6 z"/>
+    <path d="M60 70 l6 -6 l6 6 l-6 6 z"/>
+    <path d="M92 70 l6 -6 l6 6 l-6 6 z"/>
+  </g>
+  <!-- playhead -->
+  <rect x="75" y="58" width="4" height="54" fill="#e05a4f"/>
+  <path d="M69 54 h16 l-8 9 z" fill="#e05a4f"/>
+</svg>

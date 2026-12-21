@@ -74,9 +74,6 @@ frames map 1:1 again, and frames past the end of the new recording compare with 
 (a tween reports `finished` one step after it reached its end value, so a code cutscene often
 records one more frame than its sequence version).
 
-On Godot 4.5 the process crashes at exit (code 139) when the plugin is enabled; read the
-`result:` line there.
-
 ## Tests
 
 `tests/unit/test_tools.gd` (unit tests and the in-process golden check) and

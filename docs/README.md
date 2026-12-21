@@ -39,6 +39,7 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | D12 | **가변 길이 구간은 Gate 정지로 표현.** 길이가 게임에 달린 일(걷기, 상호작용)은 이벤트 + 같은 시각의 게이트로 두고, 게임이 끝나면 게이트를 연다. 골든 비교는 `--align markers` (RUNTIME 4.6) | 2026-12-17 |
 | D13 | **단축키는 EDITOR 13 의 UE 기준 표 그대로**, 패널에 포커스가 있을 때만. `EditorSettings` 등록(재지정)은 8단계. Revised 2026-12-19: the table follows the UE5 Sequencer defaults also where it first differed (1 to 6 interpolation, Home, V / Shift + V), and the mouse follows UE (wheel, right drag, section drag) | 2026-12-18 |
 | D14 | **타임라인은 커스텀 `_draw` 한 장**(룰러, 레인, 키, 구간을 한 Control 이 그리고 히트 테스트). 키마다 노드를 두지 않는다 | 2026-12-18 |
+| D15 | **배포는 세 경로.** 저장소 `addons/` 복사, GitHub Release zip (에디터 업데이터), Godot Asset Library. Release zip 과 Asset Library 는 `cine_sequencer` 만 담는다 (Asset Library 는 `.gitattributes` export-ignore). `cine_tools` 는 저장소 복사로만 | 2026-12-21 |
 
 ## 저장소 구성
 
@@ -421,3 +422,18 @@ godot-sequencer/
   - 시험: `tests/unit/test_time_warp.gd` (10 시험).
   - Checked: 4.7 / 4.5 모두 218 시험, 3077 검사, 0 실패. 골든 standard / pickup / camera PASS (두 버전). 4.5 의
     `--import`, 단위 시험, 골든 종료 코드 모두 0. Not checked: 실제 화면 (`CHECKLIST.md` 7-5).
+- 2026-12-21: TODO 정리 (사용자 인터뷰). 사용자 결정: 배포는 Asset Library 까지 (D15, `cine_sequencer` 만), 4.5 종료
+  segfault 는 다시 돌려 보고 깨끗하면 문서 정리, 락 중 기즈모 숨기기는 API 가 생길 때까지 그대로 (선택을 비우는
+  우회는 사용자의 선택을 건드려 채택하지 않음).
+  - 4.5 종료 segfault: `--import`, 단위 시험, `run_golden.gd`, `build_test_sequences.gd`, `build_demo.gd`,
+    `validate_cli.gd`, `diff.gd` 모두 종료 코드 0 (4.5). 0단계부터 남아 있던 알려진 문제가 지금은 나지 않는다 (어느
+    수정이 없앴는지는 확인하지 않음). 그래서
+    RUNTIME 6, TOOLS 4.1, `cine_tools/README.md` 의 "4.5 는 결과 줄로 판정" 문장을 지움. 빌더가 4.5 형식으로 다시
+    저장한 씬 / 시퀀스(`load_steps`, 빈 `removed_channels`)는 되돌림.
+  - Asset Library 준비: `.gitattributes` (export-ignore 로 GitHub 소스 zip 을 `addons/cine_sequencer/` 만 남김.
+    `git archive --worktree-attributes` 로 확인), `addons/cine_sequencer/icon.svg` 와 그것을 Godot 로 그린 256 px
+    `.github/assetlib/icon.png` (Asset Library 아이콘 URL 용), `addons/cine_sequencer/LICENSE` (루트 사본: 업데이터는
+    `addons/cine_sequencer/` 만 풀어서 루트 LICENSE 가 프로젝트에 들어가지 않았고, Asset Library 설치가 사용자의
+    `res://LICENSE` 와 부딪히지 않게). release zip 은 루트 LICENSE 를 더 넣지 않는다. export 제외 필터에
+    `icon.svg` 추가. 플러그인 README 에 "Installing" 과 Asset Library 갱신 절차, MANUAL 0 "설치".
+  - Not done: Asset Library 등록 신청 자체 (사용자가 godotengine.org 에서. 필드는 플러그인 README "Updating").
