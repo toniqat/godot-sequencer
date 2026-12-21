@@ -31,7 +31,11 @@ enum Kind { POSSESS, SPAWN }
 ## Editor only: the tracks of this binding and of its children cannot be edited.
 @export var locked: bool = false
 @export var tracks: Array[CineTrack] = []
-@export var children: Array[CineBinding] = []
+## Child bindings (CineBinding). Not typed Array[CineBinding]: a script whose member is a typed array of its own
+## class holds that array as the member default, and the array holds the script, a reference cycle that keeps
+## CineBinding (and through tracks / sections CineTrack and CineSection) alive at exit (4 leaked ObjectDB
+## instances, 3 scripts still in use). The inspector hint is the typed array's own (24 = Object, 17 = resource type).
+@export_custom(PROPERTY_HINT_TYPE_STRING, "24/17:CineBinding") var children: Array = []
 
 
 static func make(binding_id: StringName, binding_kind: Kind = Kind.POSSESS) -> CineBinding:
