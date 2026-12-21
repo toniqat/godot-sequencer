@@ -442,3 +442,11 @@ godot-sequencer/
     Template Sequence 대신 지금의 Sub 위에 "바인딩 위에 얹기(`binding_map` 자동) + 값 배율", 경로 따라가기 트랙
     (걷기 사이클은 넣지 않음), 가져온 애니메이션 굽기 (카메라만이 아니라 노드 전반), 커브 필터 (오일러 + 스무딩).
   - 기각 (TODO "기각한 것"으로): 카메라 자동 전환, 시퀀스 디렉터, 어니언 스킨, 자막 트랙.
+- 2026-12-21: 커브 필터 (TODO 채택 기능 1/5). 사용자 결정 (이번 세션 전체): 채택 5개를 모두 구현, 기능마다 커밋, 조건은
+  플래그 여러 개의 AND, 경로 트랙 단위는 구간 옵션(비율 / 거리), 애니메이션 굽기에 Bone 트랙 추가.
+  - 런타임: `CineCurveFilter` (새 파일): `unwrap`, `euler_filter` (YXZ 의 같은 회전 (180 - x, y + 180, z + 180) 중
+    가까운 쪽), `smooth` (Gaussian / Butterworth 앞뒤 한 번, 범위 끝 고정) (RUNTIME 3.6).
+  - 에디터: 커브 메뉴 "Euler Filter", "Smooth (Gaussian)..." (폭, 프레임), "Smooth (Butterworth)..." (cutoff, Hz),
+    `Commands.euler_filter_keys` / `smooth_keys` / `angle_period` (EDITOR 10).
+  - Checked: 4.7 / 4.5 모두 227 시험, 3129 검사, 0 실패 (새 파일 `test_curve_filters.gd` 9개). Not checked: 실제
+    화면 (`CHECKLIST.md` F-1).

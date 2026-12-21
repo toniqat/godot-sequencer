@@ -1879,6 +1879,10 @@ func open_curve_menu(pos: Vector2) -> void:
 		_menu_add(_menu, e[0], func():
 			var n := cmd.reduce_keys(keys, tol, true)
 			log_line("Reduce keys: %d removed" % n), keys.size() < 3)
+	_menu_add(_menu, "Euler Filter", func():
+		log_line("Euler filter: %d keys changed" % cmd.euler_filter_keys(keys)), none)
+	_menu_add(_menu, "Smooth (Gaussian)...", func(): ask_smooth(keys, CineCurveFilter.Smooth.GAUSSIAN), keys.size() < 3)
+	_menu_add(_menu, "Smooth (Butterworth)...", func(): ask_smooth(keys, CineCurveFilter.Smooth.BUTTERWORTH), keys.size() < 3)
 	_menu.add_separator()
 	_menu_add(_menu, "Frame Selection", curve_view.frame_selection, none, null, KEY_F)
 	_menu_add(_menu, "Frame All", curve_view.frame_all, false, null, KEY_A)
@@ -2111,6 +2115,19 @@ func _ask_number(title: String, text: String, ok: Callable) -> void:
 	_num_dlg.popup_centered()
 	_num_dlg_edit.grab_focus()
 	_num_dlg_edit.select_all()
+
+
+## Curve menu "Smooth...": asks the strength (Gaussian: width in frames, Butterworth: cutoff in Hz)
+## and smooths the selected keys (Commands.smooth_keys).
+func ask_smooth(keys: Array, kind: CineCurveFilter.Smooth) -> void:
+	var gauss := kind == CineCurveFilter.Smooth.GAUSSIAN
+	_ask_number("Smooth: width in frames" if gauss else "Smooth: cutoff in Hz", "2" if gauss else "3", func(txt):
+		var v := float(txt) if String(txt).is_valid_float() else NAN
+		if is_nan(v) or v <= 0.0:
+			warn("Smooth: give a number above 0")
+			return
+		var strength := v / float(maxi(sequence.fps, 1)) if gauss else v
+		log_line("Smooth: %d keys changed" % cmd.smooth_keys(keys, kind, strength)))
 
 
 ## Ruler menu "Insert Time...": a time (frames or seconds, as the time field) at t.

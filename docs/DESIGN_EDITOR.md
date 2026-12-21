@@ -536,6 +536,11 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
   handles; the curve menu's "Convert Ease to Bezier" turns them into weighted cubic segments
   (`CineChannel.ease_to_cubic`). Value snap: Ctrl during a key drag (the grid's half step). Reduce keys:
   three tolerances relative to each channel's value range (fine 0.2 %, medium 1 %, coarse 4 %).
+  Curve filters (2026-12-21, next to Reduce Keys; RUNTIME 3.6): "Euler Filter" (the selected rotation keys:
+  Transform `rot.*` and every `<prefix>rot.*` channel, Property tracks on `rotation_degrees` / `rotation`),
+  "Smooth (Gaussian)..." asks a width in frames (default 2), "Smooth (Butterworth)..." a cutoff in Hz
+  (default 3). Each works on every channel between its first and last selected key, one undo step
+  (`Commands.euler_filter_keys`, `smooth_keys`).
   "Linearize" is the Linear interpolation item. Not done: a value snap toggle in the toolbar, curve
   view state saved per sequence.
 

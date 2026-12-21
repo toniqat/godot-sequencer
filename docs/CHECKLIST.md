@@ -535,3 +535,17 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
 3. 막힌 곳, 설명서에 없던 것, 헷갈린 것을 적는다.
 
 결과:
+
+## 채택 기능 (2026-12-21)
+
+후보 인터뷰에서 채택해 구현한 기능. 준비는 "공통 준비".
+
+### F-1. 커브 필터 (EDITOR 10, RUNTIME 3.6)
+
+1. `duet.tres` 에서 Transform 트랙의 회전 키 몇 개를 값 칸에 170, -175 처럼 넣어 180 을 넘게 만든다.
+2. Curves 를 켜고 그 키들을 고른 뒤 커브 메뉴 > "Euler Filter". 기대: 커브가 튀지 않게 이어지고 뷰포트의 회전은
+   같다. Ctrl + Z 로 되돌아간다.
+3. 6-4 의 구운 키(또는 손으로 넣은 들쭉날쭉한 키)를 고르고 "Smooth (Gaussian)..." (2 프레임), "Smooth
+   (Butterworth)..." (3 Hz). 기대: 커브가 매끄러워지고, 고른 범위 밖의 키는 그대로.
+
+결과:

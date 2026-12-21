@@ -1519,6 +1519,101 @@ func reduce_keys(keys: Array, tolerance: float, relative := false) -> int:
 	return removed
 
 
+## {CineChannel: Vector2(first, last selected local time)} of the float channels of the keys, and
+## for each channel its section and name: [{channel, section, name, track, span}].
+func _key_spans(keys: Array) -> Array:
+	var at := {}
+	var out: Array = []
+	for k in _free_keys(keys):
+		var s: CineSection = k.section
+		for n in s.channels:
+			var c: CineChannel = s.channels[n]
+			if c.is_discrete() or (k.channel != &"" and k.channel != n) or KeyOps.find_key(c, float(k.t)) < 0:
+				continue
+			var t := float(k.t)
+			if at.has(c):
+				var e: Dictionary = out[at[c]]
+				e.span = Vector2(minf(e.span.x, t), maxf(e.span.y, t))
+			else:
+				at[c] = out.size()
+				out.append({"channel": c, "section": s, "name": StringName(n), "track": k.track, "span": Vector2(t, t)})
+	return out
+
+
+## The turn of an angle channel (360 for degrees, TAU for radians), 0 when the channel is no angle:
+## Transform rotation (and every "<prefix>rot.x / y / z" channel, the Bone track's too), a Property
+## track on rotation_degrees (degrees) or rotation (radians).
+static func angle_period(track: CineTrack, channel_name: StringName) -> float:
+	var n := String(channel_name)
+	if n.ends_with("rot.x") or n.ends_with("rot.y") or n.ends_with("rot.z"):
+		return 360.0
+	if track is CinePropertyTrack:
+		var p := String((track as CinePropertyTrack).property).get_slice(":", 0)
+		if p.ends_with("rotation_degrees"):
+			return 360.0
+		if p.ends_with("rotation"):
+			return TAU
+	return 0.0
+
+
+## Curve editor "Euler Filter" (UE): the selected rotation keys move by whole turns, and a
+## Transform rotation (rot.x / y / z with the same key times) also flips to the equivalent YXZ
+## triple, so each key is the nearest to the one before (CineCurveFilter.euler_filter). Other
+## channels are left alone. One undo step. Returns the number of keys changed.
+func euler_filter_keys(keys: Array) -> int:
+	var spans := _key_spans(keys)
+	begin("Euler filter")
+	var changed := 0
+	var done := {}
+	for e in spans:
+		var c: CineChannel = e.channel
+		if done.has(c):
+			continue
+		var period := angle_period(e.track, e.name)
+		if period <= 0.0:
+			continue
+		var n := String(e.name)
+		var s: CineSection = e.section
+		if period == 360.0 and n.length() >= 5 and n.substr(n.length() - 5, 4) == "rot.":
+			# The three axes together over the union of their selected spans.
+			var prefix := n.substr(0, n.length() - 5)
+			var axes: Array = []
+			var a: float = e.span.x
+			var b: float = e.span.y
+			for ax in ["x", "y", "z"]:
+				var ac: CineChannel = s.channels.get(StringName(prefix + "rot." + ax))
+				axes.append(ac)
+				if ac == null:
+					continue
+				done[ac] = true
+				touch(ac)
+				for o in spans:
+					if o.channel == ac:
+						a = minf(a, o.span.x)
+						b = maxf(b, o.span.y)
+			changed += CineCurveFilter.euler_filter(axes[0], axes[1], axes[2], a, b)
+		else:
+			done[c] = true
+			touch(c)
+			changed += CineCurveFilter.unwrap(c, e.span.x, e.span.y, period)
+	commit()
+	return changed
+
+
+## Curve editor "Smooth": the values of each channel's keys between its first and last selected key
+## (CineCurveFilter.smooth: Gaussian width in seconds or Butterworth cutoff in Hz). One undo step.
+## Returns the number of keys changed.
+func smooth_keys(keys: Array, kind: CineCurveFilter.Smooth, strength: float) -> int:
+	var spans := _key_spans(keys)
+	begin("Smooth keys")
+	var changed := 0
+	for e in spans:
+		touch(e.channel)
+		changed += CineCurveFilter.smooth(e.channel, e.span.x, e.span.y, kind, strength)
+	commit()
+	return changed
+
+
 ## Recording bake (TOOLS 3.5): the dense samples of a Reference track on a binding become keys of
 ## ordinary tracks on the same binding, through CineChannel.fit (few keys within `tolerance`, value
 ## units; rotation in degrees). loc / rot / scale go to a Transform track (use_origin off: recorded

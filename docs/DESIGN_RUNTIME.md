@@ -195,6 +195,16 @@ Implemented (stage 8):
   from dense samples (greedy: add the worst sample until all are within the tolerance; each key cubic with a
   user tangent from the samples' slope), `reduce_range(a, b, tolerance)` runs it on the keys between a and b
   (the outer sides of the range ends keep their slopes). Recording bake (TOOLS 3.5) uses `fit`.
+- 커브 필터 (2026-12-21, `CineCurveFilter`, 키 줄이기 옆, EDITOR 10). 모두 채널의 local time [a, b] 안의 키 값만 바꾼다.
+  - `unwrap(c, a, b, period)`: 각 키를 앞 키에 가장 가깝게 한 바퀴(360 또는 TAU) 단위로 옮김. 범위 첫 키는 범위 앞
+    키를 따른다. 기울기는 그대로.
+  - `euler_filter(cx, cy, cz, a, b)`: Node3D 의 YXZ 순서(x 가 가운데 축)에서 (x, y, z) 와 같은 회전
+    (180 - x, y + 180, z + 180) 중 앞 키에 가까운 쪽을 고르고 축마다 unwrap. 세 채널의 키 시간이 같아야 하고
+    다르면 축마다 unwrap 만. 뒤집힌 키는 x 의 user 기울기 부호를 바꾼다.
+  - `smooth(c, a, b, kind, strength)`: GAUSSIAN 은 시간 가중 평균 (sigma 초, 3 sigma 안의 키), BUTTERWORTH 는
+    2차 저역 통과를 앞뒤로 한 번씩 (지연 없음, 키를 평균 간격의 표본으로 보고 끝은 홀수 반사로 채움, cutoff 는
+    표본 주파수의 0.45 배까지). 키가 범위 밖으로 이어지면 범위 양 끝 키는 고정. user / break 기울기 키는 새 이웃의
+    기울기(user)로. 키 3개 미만이면 아무것도 안 함.
 
 Vector3, Color, Transform 은 성분별 채널로 나눈다. 회전은 오일러 채널로 저장하되, 구간 옵션 `quat_interp`가 켜져
 있으면 평가 때 인접 키를 쿼터니언 slerp 한다 (짐벌 문제 회피. 기존 코드의 `slerp` 카메라 회전과 맞추는 용도).
