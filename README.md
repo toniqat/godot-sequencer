@@ -13,7 +13,7 @@ inspector and auto key, undo / redo, save. Camera tools (stage 5): viewport pilo
 noise, guides. Curve editor (stage 6). Subsequences, shots and takes (stage 7). Polish (stage 8):
 time editing, folders, motion trail, checks, movie render, live link, rebindable shortcuts, audio
 and AnimationPlayer tracks, copy / paste. What is left is checking the editor by hand on a real
-screen: `docs/CHECKLIST.md`.
+screen (`docs/CHECKLIST.md`); planned work and candidate features are in `docs/TODO.md`.
 
 Requires Godot 4.5 or later (developed on 4.7). MIT license.
 
@@ -21,7 +21,7 @@ Requires Godot 4.5 or later (developed on 4.7). MIT license.
 
 | Path | Role |
 |---|---|
-| `docs/` | Development plan (Korean). Start at `docs/README.md`, then `docs/CHECKLIST.md` (what is left) |
+| `docs/` | Development plan (Korean). Start at `docs/README.md`, then `docs/CHECKLIST.md` (checks left) and `docs/TODO.md` (planned work) |
 | `addons/cine_sequencer/` | The plugin: `runtime/` ships with the game, `editor/` is editor only. Usage: its `README.md` |
 | `addons/cine_tools/` | Development only add-on: take recorder and golden tests (the live link is in `cine_sequencer` itself). Usage: its `README.md` |
 | `demo/` | A project using the plugin: its own tracks (pose, dialogue, fade), a character adapter, two demo cutscenes. Its `README.md` |
