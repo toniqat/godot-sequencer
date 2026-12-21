@@ -437,3 +437,8 @@ godot-sequencer/
     `res://LICENSE` 와 부딪히지 않게). release zip 은 루트 LICENSE 를 더 넣지 않는다. export 제외 필터에
     `icon.svg` 추가. 플러그인 README 에 "Installing" 과 Asset Library 갱신 절차, MANUAL 0 "설치".
   - Not done: Asset Library 등록 신청 자체 (사용자가 godotengine.org 에서. 필드는 플러그인 README "Updating").
+- 2026-12-21: 후보 기능 인터뷰 (사용자 결정). `TODO.md` "후보 기능" 9개를 정리.
+  - 채택 (TODO "남은 일"로): 조건부 트랙 / 구간 / 행 (UE 5.5 Conditions 와 같은 범위: 시간 분기가 아니라 켜고 끄기),
+    Template Sequence 대신 지금의 Sub 위에 "바인딩 위에 얹기(`binding_map` 자동) + 값 배율", 경로 따라가기 트랙
+    (걷기 사이클은 넣지 않음), 가져온 애니메이션 굽기 (카메라만이 아니라 노드 전반), 커브 필터 (오일러 + 스무딩).
+  - 기각 (TODO "기각한 것"으로): 카메라 자동 전환, 시퀀스 디렉터, 어니언 스킨, 자막 트랙.
