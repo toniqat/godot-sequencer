@@ -1629,6 +1629,14 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 						Vector2(hx - e * hp, rect.position.y), Vector2(hx, rect.position.y + hp)]), hc)
 		if gradient:
 			continue
+		if tr is CineSubTrack:
+			# Where the child ends inside the section (each pass when looping): its Time tracks
+			# can make it end before or after the section's end.
+			for te in CineSubTrack.child_ends(s, CineSubTrack.sequence_of(s)):
+				var ex := x_of(te)
+				if ex > rect.position.x + 1.0 and ex < rect.end.x - 1.0:
+					draw_line(Vector2(ex, rect.position.y + 2.0 * u), Vector2(ex, rect.end.y - 2.0 * u),
+							Color(1, 1, 1, 0.55), 1.0 * u)
 		if s.hold_until_done:
 			var x := rect.end.x
 			draw_rect(Rect2(x - 7.0 * u, rect.position.y + 3.0 * u, 2.0 * u, rect.size.y - 6.0 * u), pal.accent)

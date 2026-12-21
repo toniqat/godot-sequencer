@@ -122,3 +122,15 @@ func ensure_ids() -> void:
 ## Frame snapping helper.
 func snap(t: float) -> float:
 	return round(t * fps) / float(fps)
+
+
+var _time_warp: CineTimeWarp
+
+
+## The clock of this sequence as a subsequence (its Time tracks, CineTimeWarp), rebuilt when they
+## changed.
+func time_warp() -> CineTimeWarp:
+	var fp := CineTimeWarp.fingerprint_of(self)
+	if _time_warp == null or _time_warp.fingerprint != fp or (fp == 0 and _time_warp.length != length):
+		_time_warp = CineTimeWarp.build(self)
+	return _time_warp

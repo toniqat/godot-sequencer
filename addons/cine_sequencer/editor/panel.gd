@@ -3255,6 +3255,8 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			if tr is CineSubTrack:
 				_menu_add(_menu, "Enter Subsequence", func(): enter_sub(s), CineSubTrack.sequence_of(s) == null, "Forward")
 				_menu_add(_menu, "Set Sequence...", func(): _pick_sub_sequence(s), cmd.frozen(tr), "Load")
+				_menu_add(_menu, "Fit to the Child", func(): cmd.fit_sub_to_child(s),
+						cmd.frozen(tr) or CineSubTrack.sequence_of(s) == null or s.rate <= 1e-9, "ExpandTree")
 			if tr is CineShotTrack:
 				var takes: Array = s.params.get("takes", [])
 				_menu_add(_menu, "New Take", func():

@@ -78,7 +78,6 @@ var _prepared: Dictionary = {}
 var _playing := false
 var _paused := false
 var _range_end := -1.0
-var _hold_sections: Array = []
 var _waiting: Dictionary = {}
 var _gate_queue: Array[StringName] = []
 var _made_camera := false
@@ -267,7 +266,7 @@ func skip() -> void:
 	was_skipped = true
 	for m in _evaluator.gate_markers():
 		_ctx.gates_open[m.name] = true
-	for h in _hold_sections:
+	for h in _evaluator.hold_sections():
 		_ctx.gates_open[h[0].hold_gate] = true
 	_waiting.clear()
 	var end_t := sequence.length if _range_end < 0.0 else _range_end
@@ -372,7 +371,7 @@ func advance(dt: float) -> void:
 				_eval(from - _EPS, to, CineContext.Mode.PLAY)
 				_flush_gates()
 				return
-		for h in _hold_sections:
+		for h in _evaluator.hold_sections():
 			var s: CineSection = h[0]
 			var end_at: float = h[1]
 			if _ctx.is_gate_open(s.hold_gate):
@@ -513,7 +512,6 @@ func _begin() -> bool:
 			_ctx.pre[track.id] = st
 		_evaluator.leave_scope(_ctx)
 	_ctx.current_binding = &""
-	_hold_sections = _evaluator.hold_sections()
 	var vp := get_viewport() if is_inside_tree() else null
 	var cur: Camera3D = vp.get_camera_3d() if vp != null else null
 	if cur != null and cur != output_camera:

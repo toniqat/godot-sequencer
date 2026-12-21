@@ -173,6 +173,12 @@ static func build_camera_shots() -> Array:
 			.channel_key(&"yaw", 2.8, 290.0).channel_key(&"pitch", 0.0, 12.0) \
 			.channel_key(&"distance", 0.0, 3.2).channel_key(&"height", 0.0, 0.2)
 	s2.cut(0.0, cam_orbit)
+	# The shot's own Time track (a child's play rate): a slow beat early in the turn, then double
+	# speed to catch up, so the shot's clock is still 3.7 s and the yaw reaches 290 where the two
+	# shot blends in, as without it.
+	var slow := s2.track(null, "Time")
+	slow.section(0.4, 1.2).channel_key(&"scale", 0.4, 0.5, "constant")
+	slow.section(1.2, 2.8).channel_key(&"scale", 1.2, 2.0, "constant")
 	# Shot 3: the two of them, square to the line between them, the hero on the left.
 	var s3 := CineBuilder.new(2.8, FPS)
 	var hero3 := s3.possess(&"hero", {name = "Hero"})

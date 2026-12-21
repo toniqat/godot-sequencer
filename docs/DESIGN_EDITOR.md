@@ -77,6 +77,10 @@ editor/
   `binding_map`). The breadcrumb reads "root > child"; the toolbar Back button (and opening another sequence)
   leaves. Edits mark the child dirty; a child embedded in the root's file is saved with the root. The cut
   thumbnails are off inside a subsequence (they render the root's cuts).
+- 자식의 Time 트랙 (RUNTIME 4.7): `preview.to_root` / `from_root`가 자식 워프를 거친다. Sub / Shot 구간 메뉴
+  "Fit to the Child"는 끝을 `start + (자식 시계 길이 - clip_in) / rate`로 맞춘다 (실행 취소 한 단계, rate 0 이하나
+  잠긴 트랙은 비활성). 구간 막대 위에 자식이 끝나는 곳(루프면 회차마다, 최대 64)의 흰 세로선
+  (`CineSubTrack.child_ends`).
 
 ## 3. 툴바
 

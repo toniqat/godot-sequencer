@@ -44,7 +44,7 @@ player.queue_free()
 | 구간 분할 / 트림 / 정렬, 시간 삽입 / 삭제, 키 시간 스케일, 리플 | 구간 / 룰러 메뉴, Ctrl+/ , Ctrl+`,` / `.`, 툴바 Ripple |
 | 폴더, 색 라벨 | 바인딩 / 트랙 / 폴더 행 메뉴 |
 | 트랙 / 바인딩 복제, 트랙 복사 / 붙여넣기, 시퀀스 사본 저장 | 행 메뉴, View > `Save a Copy of the Sequence...` |
-| 서브시퀀스 / 샷 / 테이크 | Sub / Shot 구간 더블클릭, 구간 메뉴 |
+| 서브시퀀스 / 샷 / 테이크 | Sub / Shot 구간 더블클릭, 구간 메뉴 (자식 안 Time 트랙은 자식 속도만 바꿈: 구간의 흰 선이 자식 끝, "Fit to the Child"로 끝을 맞춤) |
 | Motion Trail (궤적, 키 점 드래그) | View 메뉴 |
 | 검사 (에러 / 경고 목록) | 툴바 Check, CLI `validate_cli.gd` (에러면 종료 코드 1) |
 | 영상 렌더 (Movie Maker) | View > `Render Movie...`, 프로젝트 설정 `cine_sequencer/render_args_template` |

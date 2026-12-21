@@ -2037,6 +2037,28 @@ func set_sub_sequence(s: CineSection, child: CineSequence) -> bool:
 	return true
 
 
+## "Fit to the Child": the section's end where its child's clock ends (the child's Time tracks
+## make it longer or shorter than the child's length), from its start, clip_in and rate. One undo
+## step; false (nothing done) without a child, for a rate of 0 or less, a locked track, or when
+## the end is already there.
+func fit_sub_to_child(s: CineSection) -> bool:
+	var tr := track_of_section(s)
+	var child := CineSubTrack.sequence_of(s)
+	if tr == null or frozen(tr) or child == null or s.rate <= 1e-9:
+		return false
+	var end_t := s.start + (child.time_warp().clock_length() - s.clip_in) / s.rate
+	end_t = maxf(end_t, s.start + 1.0 / float(maxi(sequence.fps, 1)))
+	if absf(end_t - s.end) < 1e-6:
+		return false
+	begin("Fit to the child")
+	touch(s)
+	s.end = end_t
+	s.ease_in = minf(s.ease_in, s.length())
+	s.ease_out = minf(s.ease_out, s.length())
+	commit()
+	return true
+
+
 ## The file a new take of `path` goes to: <name>_t02.tres, _t03... (the first free one; a name that
 ## already ends in _tNN counts on from it).
 static func take_path(path: String, exists: Callable = func(p): return FileAccess.file_exists(p)) -> String:

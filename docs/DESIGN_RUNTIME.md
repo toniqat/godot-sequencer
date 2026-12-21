@@ -313,6 +313,24 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
   시계의 슬로우 모션에 연결한다. 에디터에서는 무시.
 - 순수 함수를 지키기 위해 시퀀스 시간 `t`는 "재생 시계 시간의 적분"으로 얻는다: `t = integral(scale)`. seek 은 `t`를
   직접 지정하므로 영향 없음.
+- 키는 시퀀스 자신의 시간으로 읽는다 (`dt / dc = scale(t)`, c = 시계). 그래서 scale 0 은 시간을 영원히 멈춘다:
+  `scope = sequence`의 scale 은 `CineTimeWarp.MIN_SCALE` (0.01) 아래로 내려가지 않는다 (음수도 0.01). 여러 Time
+  트랙은 곱한다. `world`는 자르지 않는다 (게임 일시정지 0 도 프로젝트의 몫).
+- **자식 시퀀스의 Time 트랙** (2026-12-21): 자식의 Time 트랙은 자식 내용만 느리게 / 빠르게 한다 (UE 서브시퀀스의
+  Play Rate 와 같음, 부모 시계와 부모의 다른 트랙은 그대로). 섹션의 로컬 시간(`clip_in + (t - start) * rate`)이
+  자식의 **시계**이고, 자식의 `CineTimeWarp`가 시계를 자식 시간으로 바꾼다. `clip_in`은 시계 초 (구간 왼쪽 끝
+  다듬기의 `clip_in += d * rate`가 그대로 맞다). 루프 주기는 시계 길이, 루프 안 끝 고정도 시계 길이에서.
+  - 표: 짝수 간격(프레임당 2개, 16 ~ 8192) + scale 이 바뀔 수 있는 곳(구간 / ease 경계, 키 시간)을 절점으로, 칸마다
+    중점에서 `1 / scale`을 적분한다. 일정한 scale 은 정확하다. 사이는 선형, 양방향 이분 탐색. 범위 밖은 끝의 scale 로
+    늘린다.
+  - 캐시: `CineSequence.time_warp()`가 Time 트랙의 지문(키, 구간 값, enabled)이 바뀌면 다시 만든다. 평가기는 평가,
+    `gate_markers`, `hold_sections` 때 자식 워프가 바뀌었는지 보고 게이트 / hold 끝의 루트 시간을 다시 계산한다
+    (에디터에서 키를 고치면 세션을 새로 열지 않아도 따라간다).
+  - 소리: `ctx.speed` = `play_rate` x 루트 scale x (섹션 rate x 자식 scale)의 곱. 오디오 트랙의 pitch 가 이것을 따른다
+    (루트 Time 트랙으로 느리게 해도 소리가 제 속도로 나가던 것도 함께 고침). AnimationPlayer 트랙은 매 프레임 위치로
+    seek 하므로 따로 할 일이 없다.
+  - 부모 구간 길이는 바꾸지 않는다. 에디터의 "Fit to the Child"가 끝을 자식 시계 끝에 맞추고, 타임라인은 자식이
+    끝나는 곳(루프면 회차마다)에 세로선을 그린다 (EDITOR 2).
 
 ### 4.8 비결정 요소 정책
 
@@ -351,8 +369,9 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
   (`CinePlayer.bind` takes them too). Child gates and hold sections stop the parent at their root time (first
   pass only when looping); skip fires the child's on_skip events. A Shot's child Camera Cut runs where it has a
   cut and wins over the parent's; a plain Sub's child cuts are ignored. A sequence that reaches itself is skipped
-  with an error (`has_cycle`, `would_cycle` for the editor). Not done: a child's Time tracks (only the root's
-  play rate applies), the editor rendering scopes as nested rows.
+  with an error (`has_cycle`, `would_cycle` for the editor). A child's own Time tracks warp its time (4.7,
+  `CineTimeWarp`: the section's local time is the child's clock). Not done: the editor rendering scopes as nested
+  rows.
 
 ## 6. 확장 API (범용성의 핵심, D1)
 

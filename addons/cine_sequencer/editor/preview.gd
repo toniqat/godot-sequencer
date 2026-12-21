@@ -65,8 +65,10 @@ func set_focus(chain: Array) -> void:
 func to_root(t: float) -> float:
 	for i in range(focus.size() - 1, -1, -1):
 		var s: CineSection = focus[i]
+		var child := CineSubTrack.sequence_of(s)
+		var c := child.time_warp().clock_of(t) if child != null else t
 		var rate := s.rate if absf(s.rate) > 1e-9 else 1.0
-		t = clampf(s.start + (t - s.clip_in) / rate, s.start, s.end)
+		t = clampf(s.start + (c - s.clip_in) / rate, s.start, s.end)
 	return t
 
 

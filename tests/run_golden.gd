@@ -7,6 +7,8 @@ extends SceneTree
 ##   pickup    demo cutscene A, sequence version, against demo/golden/pickup.golden.json: the
 ##             recording of the code version (demo/cutscenes/pickup_code.gd), compared with
 ##             --align markers (the walk is a gate)
+##   camera    demo cutscene C (shots, camera rigs, the orbit shot's own Time track) against
+##             demo/golden/camera.golden.json, a recording of itself
 ##
 ## For each case:
 ## 1. Runs the scene twice with --fixed-fps 30 and the Take Recorder (separate processes).
@@ -29,6 +31,10 @@ const CASES := {
 		"scene": "res://demo/world/demo_world.tscn", "args": ["--cutscene=pickup", "--quit"], "record": "pickup",
 		"golden": "res://demo/golden/pickup.golden.json", "align": "markers",
 		"reference_args": ["--cutscene=pickup_code", "--quit"], "reference_record": "pickup_code",
+	},
+	"camera": {
+		"scene": "res://demo/world/demo_world.tscn", "args": ["--cutscene=camera", "--quit"], "record": "camera",
+		"golden": "res://demo/golden/camera.golden.json", "align": "",
 	},
 }
 

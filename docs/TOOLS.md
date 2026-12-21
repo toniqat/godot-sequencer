@@ -191,6 +191,8 @@ ROADMAP 1단계).
 - `pickup` 사례 (3단계): `demo/golden/pickup.golden.json` = 데모 컷씬 A 의 코드 버전(`demo/cutscenes/pickup_code.gd`)을
   기본 시작 위치에서 녹화한 것. `run_golden.gd`가 시퀀스 버전을 두 번 녹화해 결정성을 보고, 골든과 `--align markers`로
   비교한다. `--update`는 코드 버전을 다시 녹화해 쓴다. `-- --case=<이름>`으로 하나만.
+- `camera` 사례 (2026-12-21): `demo/golden/camera.golden.json` = 데모 컷씬 C (샷, 카메라 리그, 오비트 샷 자신의 Time
+  트랙)를 기본 시작 위치에서 녹화한 것. 기준은 자기 녹화다 (`--update`가 시퀀스 버전을 다시 녹화해 쓴다).
 - 덤프는 평가 후 훅(`evaluated`) 대신 녹화기와 같은 샘플 함수를 쓴다: 한 `advance` 안에서 평가가 여러 번 일어날 수
   있어서(루프 게이트) "스텝당 1회"를 녹화기와 똑같이 맞추려면 스텝 뒤에 샘플하는 편이 맞다.
 

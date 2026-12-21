@@ -18,6 +18,10 @@ var time := 0.0
 var wall := 0.0
 var prev_time := 0.0
 var dt := 0.0
+## How fast the evaluated sequence's time runs against the wall clock: play_rate, the root's Time
+## tracks and, in a subsequence, the sections' rates and the child's Time tracks. Audio pitch
+## follows it.
+var speed := 1.0
 var mode: Mode = Mode.PLAY
 ## True while time is held at a gate (or at the end of a hold_until_done section) this frame.
 ## Sections that start exactly at the held time have not started yet (DESIGN_RUNTIME 4.6).

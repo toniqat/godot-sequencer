@@ -11,6 +11,10 @@ extends RefCounted
 ## after the parent's tracks of the same order (a Shot's cuts after the parent's cuts). While a
 ## child entry evaluates, the context holds the scope's values: time and prev_time in child time,
 ## origin * offset, the id map (ctx.bid) and the scope's pre dictionary.
+##
+## A child's own Time tracks warp its time (CineTimeWarp): the section gives the child's clock, the
+## warp turns it into the child's time. Gates and hold ends in root time follow the warps (rebuilt
+## when a child's Time tracks change).
 
 
 ## One Sub / Shot section being played.
@@ -45,6 +49,9 @@ var entries: Array = []
 var scopes: Array = []
 
 var _saved: Array = []
+## The warps the gates and holds were computed with (one per scope), and the holds.
+var _warps: Array = []
+var _holds: Array = []
 
 
 func _init(seq: CineSequence = null) -> void:
@@ -64,6 +71,8 @@ func build(seq: CineSequence) -> void:
 		if a.depth != b.depth:
 			return a.depth < b.depth
 		return a.idx < b.idx)
+	_warps = [null]   # computes the gates and holds on the first sync
+	_sync_warps()
 
 
 func _add_seq(seq: CineSequence, scope: Scope, stack: Array, idx: Array) -> void:
@@ -113,19 +122,40 @@ func _add_scope(owner: Dictionary, t: CineSubTrack, i: int, parent: Scope, stack
 	stack.append(child)
 	_add_seq(child, sc, stack, idx)
 	stack.pop_back()
-	for m in child.markers:
-		if m == null or not m.is_gate():
-			continue
-		var at := to_root(sc, m.time)
-		if is_nan(at):
-			continue
-		var g := CineMarker.new()
-		g.name = m.name
-		g.kind = m.kind
-		g.time = at
-		var lf := to_root(sc, m.loop_from)
-		g.loop_from = lf if not is_nan(lf) else at
-		sc.gates.append(g)
+
+
+## Recomputes the gates and holds in root time when a child's warp changed (its Time tracks were
+## edited). Cheap when nothing changed: one fingerprint per scope.
+func _sync_warps() -> void:
+	var now: Array = []
+	for sc in scopes:
+		now.append(sc.seq.time_warp())
+	if now == _warps:
+		return
+	_warps = now
+	for sc in scopes:
+		sc.gates.clear()
+		for m in sc.seq.markers:
+			if m == null or not m.is_gate():
+				continue
+			var at := to_root(sc, m.time)
+			if is_nan(at):
+				continue
+			var g := CineMarker.new()
+			g.name = m.name
+			g.kind = m.kind
+			g.time = at
+			var lf := to_root(sc, m.loop_from)
+			g.loop_from = lf if not is_nan(lf) else at
+			sc.gates.append(g)
+	_holds.clear()
+	for e in entries:
+		for s in e.track.sections:
+			if s == null or not s.hold_until_done or s.hold_gate == &"":
+				continue
+			var end_t: float = s.end if e.scope == null else to_root(e.scope, s.end)
+			if not is_nan(end_t):
+				_holds.append([s, end_t])
 
 
 func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope) -> void:
@@ -175,7 +205,7 @@ static func to_root(scope: Scope, t_local: float) -> float:
 	var s := scope.section
 	if absf(s.rate) < 1e-9:
 		return NAN
-	var pt := s.start + (t_local - s.clip_in) / s.rate
+	var pt := s.start + (scope.seq.time_warp().clock_of(t_local) - s.clip_in) / s.rate
 	if pt < s.start - 1e-6 or pt > s.end + 1e-6:
 		return NAN
 	return to_root(scope.parent, pt) if scope.parent != null else pt
@@ -185,48 +215,54 @@ static func to_root(scope: Scope, t_local: float) -> float:
 ## or clamping (skip ranges).
 static func linear_local(scope: Scope, t: float) -> float:
 	var pt := linear_local(scope.parent, t) if scope.parent != null else t
-	return scope.section.local_time(pt)
+	return scope.seq.time_warp().time_of(scope.section.local_time(pt))
 
 
-## {active, lt, lprev, wrapped, origin} of a scope at root time t (prev: the root's prev_time).
-func _scope_state(scope: Scope, t: float, prev: float, origin: Transform3D, cache: Dictionary) -> Dictionary:
+## {active, lt, lprev, wrapped, origin, speed} of a scope at root time t (prev: the root's
+## prev_time, speed: how fast the root's time runs against the wall clock). The section's local
+## time is the child's clock; the child's warp turns it into the child's time.
+func _scope_state(scope: Scope, t: float, prev: float, origin: Transform3D, speed: float, cache: Dictionary) -> Dictionary:
 	if cache.has(scope):
 		return cache[scope]
 	var pt := t
 	var pp := prev
 	var po := origin
+	var sp := speed
 	var off := {"active": false}
 	if scope.parent != null:
-		var ps := _scope_state(scope.parent, t, prev, origin, cache)
+		var ps := _scope_state(scope.parent, t, prev, origin, speed, cache)
 		if not ps.active:
 			cache[scope] = off
 			return off
 		pt = ps.lt
 		pp = ps.lprev
 		po = ps.origin
+		sp = ps.speed
 	var s := scope.section
 	var raw := s.active_local_time(pt)
 	if is_nan(raw):
 		cache[scope] = off
 		return off
-	var lt := CineSubTrack.child_time(s, scope.seq, raw)
+	var w := scope.seq.time_warp()
+	var lt := w.time_of(CineSubTrack.child_clock(s, scope.seq, raw, w))
 	var rawp := s.local_time(pp)
-	var lprev := rawp
+	var cprev := rawp
 	var wrapped := false
-	var span := scope.seq.length
+	var span := w.clock_length()
 	if s.params.get("loop", false) and span > 1e-6:
 		var cyc := floorf(raw / span)
 		var cycp := floorf(rawp / span)
 		if raw > rawp and cyc > cycp:
 			wrapped = true
-			lprev = fposmod(rawp, span)
+			cprev = fposmod(rawp, span)
 		else:
-			lprev = rawp - cyc * span
+			cprev = rawp - cyc * span
 	else:
-		lprev = minf(rawp, span)
+		cprev = minf(rawp, span)
 	var offset: Variant = s.params.get("offset")
-	var st := {"active": true, "lt": lt, "lprev": lprev, "wrapped": wrapped,
-			"origin": po * offset if offset is Transform3D else po}
+	var child_speed := sp * s.rate * (1.0 if w.identity else CineTimeWarp.scale_of(scope.seq, lt))
+	var st := {"active": true, "lt": lt, "lprev": w.time_of(cprev), "wrapped": wrapped,
+			"origin": po * offset if offset is Transform3D else po, "speed": child_speed}
 	cache[scope] = st
 	return st
 
@@ -236,6 +272,7 @@ func _scope_state(scope: Scope, t: float, prev: float, origin: Transform3D, cach
 ## Evaluates every track at sequence time t. ctx.prev_time / ctx.mode decide which events fire.
 func evaluate(t: float, ctx: CineContext) -> void:
 	ctx.time = t
+	_sync_warps()
 	# The cut result is made fresh each frame (a Shot's first cut blends from what came before it
 	# in this frame: the parent's cut or the previous shot).
 	ctx.camera_out = null
@@ -243,6 +280,9 @@ func evaluate(t: float, ctx: CineContext) -> void:
 	var root_prev := ctx.prev_time
 	var root_origin := ctx.origin
 	var root_pre := ctx.pre
+	var rate: Variant = ctx.player.get("play_rate") if ctx.player != null else null
+	var root_speed := time_scale_at(t) * (float(rate) if rate != null else 1.0)
+	ctx.speed = root_speed
 	var cache := {}
 	for e in entries:
 		var track: CineTrack = e.track
@@ -256,10 +296,11 @@ func evaluate(t: float, ctx: CineContext) -> void:
 			continue
 		if track is CineCameraCutTrack and not sc.cuts:
 			continue
-		var st := _scope_state(sc, t, root_prev, root_origin, cache)
+		var st := _scope_state(sc, t, root_prev, root_origin, root_speed, cache)
 		if not st.active:
 			continue
 		ctx.origin = st.origin
+		ctx.speed = st.speed
 		ctx.id_map = sc.id_map
 		ctx.pre = sc.pre
 		var saved_cam := ctx.camera_out
@@ -281,6 +322,7 @@ func evaluate(t: float, ctx: CineContext) -> void:
 		ctx.time = t
 		ctx.prev_time = root_prev
 		ctx.origin = root_origin
+		ctx.speed = root_speed
 		ctx.id_map = {}
 		ctx.pre = root_pre
 	ctx.current_binding = &""
@@ -430,18 +472,15 @@ func each_track() -> Array:
 	return entries
 
 
-## Sequence clock scale at t from the root's master Time tracks with scope "sequence".
+## Sequence clock scale at t from the root's master Time tracks with scope "sequence" (at least
+## CineTimeWarp.MIN_SCALE).
 func time_scale_at(t: float) -> float:
-	var s := 1.0
-	for e in entries:
-		var tr: CineTrack = e.track
-		if e.scope == null and tr is CineTimeTrack and is_on(e) and tr.scope == "sequence":
-			s *= tr.scale_at(t)
-	return s
+	return CineTimeWarp.scale_of(sequence, t)
 
 
 ## Gate markers in root time: the root's own, then the children's (first pass).
 func gate_markers() -> Array:
+	_sync_warps()
 	var out: Array = []
 	if sequence != null:
 		for m in sequence.markers:
@@ -454,15 +493,8 @@ func gate_markers() -> Array:
 
 ## Sections that hold time at their end until their gate opens: [[section, end in root time]].
 func hold_sections() -> Array:
-	var out: Array = []
-	for e in entries:
-		for s in e.track.sections:
-			if s == null or not s.hold_until_done or s.hold_gate == &"":
-				continue
-			var end_t: float = s.end if e.scope == null else to_root(e.scope, s.end)
-			if not is_nan(end_t):
-				out.append([s, end_t])
-	return out
+	_sync_warps()
+	return _holds
 
 
 ## Event items with on_skip between root times from and to: [[root time, item, target], ...] by

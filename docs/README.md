@@ -403,3 +403,21 @@ godot-sequencer/
 - 2026-12-21: 열린 질문에서 오디오 범위 항목을 지움 (8단계에서 Audio 트랙이 들어가 답이 나왔다).
 - 2026-12-21: `docs/TODO.md` 추가. 이 파일의 "열린 질문"과 "후보 기능"을 옮기고, 진행 기록에 남아 있던 할 일(자식
   시퀀스 Time 트랙, 4.5 종료 segfault 재확인, 락 중 기즈모 숨기기)과 U5 에서 채택하지 않은 목록을 모음.
+- 2026-12-21: 자식 시퀀스의 Time 트랙 (TODO 에서 옮김). 사용자 결정: 자식 내용만 느려진다 (UE 서브시퀀스 Play
+  Rate), 부모 구간 길이는 고정하고 "Fit to the Child" 명령과 자식 끝 표시를 둔다, 시간 표를 캐시한다, scale 은
+  루트와 자식 모두 `MIN_SCALE` 0.01 이상 (키를 자기 시간으로 읽으므로 0 은 영원히 멈춤이라 처음 고른 "0 허용"을
+  바꿈), 오디오 pitch 도 맞춘다.
+  - 런타임: `CineTimeWarp` (새 파일, 시계 <-> 시간 표, 구간 / ease 경계와 키 시간을 절점으로 중점 적분),
+    `CineSequence.time_warp()` (지문으로 다시 만듦). 섹션 로컬 시간 = 자식 시계, `clip_in`은 시계 초 (다듬기 코드
+    그대로). 평가기 `_scope_state` / `to_root` / `linear_local`이 워프를 거치고, 게이트 / hold 끝은 워프가 바뀌면 다시
+    계산한다 (`_sync_warps`; 플레이어는 hold 목록을 시작 때 복사하지 않고 평가기에서 읽는다). `time_scale_at`은
+    `CineTimeWarp.scale_of`. `ctx.speed` (play_rate x 루트 scale x 섹션 rate x 자식 scale), 오디오 pitch 가 따른다
+    (루트 Time 트랙에서도 소리 속도가 맞게 됨).
+  - 에디터: `preview.to_root`가 워프를 거침, 구간 메뉴 "Fit to the Child" (`cmd.fit_sub_to_child`), 타임라인의 자식
+    끝 세로선 (`CineSubTrack.child_ends`).
+  - 데모: 컷씬 C 오비트 샷에 Time 트랙 (0.4 ~ 1.2 초 0.5 배, 1.2 ~ 2.8 초 2 배: 시계 길이 3.7 초 그대로, 블렌드 시점
+    같음). 골든 사례 `camera` 추가 (`demo/golden/camera.golden.json`). 데모 재생성 때 `character.tscn`,
+    `demo_world.tscn`은 `unique_id`만 바뀌어 되돌림.
+  - 시험: `tests/unit/test_time_warp.gd` (10 시험).
+  - Checked: 4.7 / 4.5 모두 218 시험, 3077 검사, 0 실패. 골든 standard / pickup / camera PASS (두 버전). 4.5 의
+    `--import`, 단위 시험, 골든 종료 코드 모두 0. Not checked: 실제 화면 (`CHECKLIST.md` 7-5).

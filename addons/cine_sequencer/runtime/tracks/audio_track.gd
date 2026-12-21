@@ -4,8 +4,8 @@ extends CineTrack
 ## Sound clips (RUNTIME 3.5, stage 8). A clip is a section: params stream (AudioStream), bus
 ## (default "Master"); channel volume_db (dB, default 0). The section's ease in / out fades it (its
 ## weight scales the volume). The section local time is the position in the stream (clip_in = where
-## the clip starts in the sound; rate = playback speed, so the pitch follows it). Clips on sub tracks
-## (lanes) play together.
+## the clip starts in the sound; rate = playback speed, so the pitch follows it, times ctx.speed:
+## play_rate and the Time tracks). Clips on sub tracks (lanes) play together.
 ##
 ## Where it sounds: on a master track a plain AudioStreamPlayer the track makes under the
 ## CinePlayer; on a binding the bound node itself when it is an AudioStreamPlayer / 2D / 3D (first
@@ -122,7 +122,7 @@ func evaluate(t: float, active: Array, target: Object, ctx: CineContext) -> void
 		# The channel's value as keyed; the ease weight fades on top of it.
 		var full := {"section": s, "local_t": a.local_t, "weight": 1.0}
 		p.volume_db = mix([full], &"volume_db", 0.0) + linear_to_db(maxf(float(a.weight), 1e-4))
-		p.pitch_scale = maxf(absf(s.rate), 0.01)
+		p.pitch_scale = maxf(absf(s.rate * ctx.speed), 0.01)
 		p.bus = StringName(str(s.params.get("bus", "Master")))
 		if not playing:
 			_stop(p)
