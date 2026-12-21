@@ -450,3 +450,17 @@ godot-sequencer/
     `Commands.euler_filter_keys` / `smooth_keys` / `angle_period` (EDITOR 10).
   - Checked: 4.7 / 4.5 모두 227 시험, 3129 검사, 0 실패 (새 파일 `test_curve_filters.gd` 9개). Not checked: 실제
     화면 (`CHECKLIST.md` F-1).
+- 2026-12-21: 조건 (TODO 채택 기능 2/5, RUNTIME 4.9).
+  - 런타임: `CineCondition` (새 파일, `{all: [{flag, invert}], every_frame}`, 글자 "a, !b"), `CineTrack.condition` /
+    `row_conditions`, `CineSection.condition`, `CinePlayer.flags` / `flag_fn` / `refresh_conditions()`,
+    `CineContext.flag()` (한 번 읽기는 `condition_cache`). 평가기: 트랙과 위 Sub / Shot 조건(`conditions_pass`), 활성
+    구간 거르기(`live_active`), 자식 게이트(`gate_live`), hold 구간(`hold_live`), skip 이벤트. Camera Cut / Event 는
+    `live_sections(ctx)`. 빌더 `CineBuilder.condition` / `row_condition`.
+  - 에디터: 구간 / 트랙 / 하위 트랙 메뉴 "Condition..." / "Row Condition..." (대화상자 하나, `Commands.set_condition`
+    / `set_row_condition`, 하위 트랙 삭제 때 아래 줄 조건이 따라 올라감, 트랙 복사에 조건 포함), 아웃라이너 이름 뒤
+    "? a, !b", 구간 글자 앞 조건, View > Condition Flags (미리보기 플래그, 켜고 끄면 새 세션), 플래그로 꺼진 구간은
+    어둡게.
+  - 정한 것: 바인딩에는 조건을 두지 않는다 (트랙에). relative 구간의 기준값은 조건을 보지 않는다 (알려진 한계).
+  - Checked: 4.7 / 4.5 모두 238 시험, 3175 검사, 0 실패 (새 파일 `test_conditions.gd` 11개). headless 에디터 프로브
+    (조건 넣기, View 메뉴 플래그 항목과 토글, 대화상자, 행 메뉴, Undo) 확인 후 삭제. Not checked: 실제 화면
+    (`CHECKLIST.md` F-2).

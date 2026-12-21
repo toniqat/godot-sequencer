@@ -29,6 +29,11 @@ enum Completion { KEEP, RESTORE }
 @export var eval_in_editor: bool = true
 ## Track level settings of project tracks (the handler defines the keys).
 @export var settings: Dictionary = {}
+## Condition of the whole track (CineCondition: {all: [{flag, invert}], every_frame}). {} = always.
+@export var condition: Dictionary = {}
+## Conditions of track rows: row (int, CineSection.row) -> condition. A section plays only when its
+## own condition and its row's hold.
+@export var row_conditions: Dictionary = {}
 ## Properties this script does not know (written by a newer or a different version) are kept here
 ## and saved back, so data survives a round trip.
 @export var _extra: Dictionary = {}
@@ -176,6 +181,16 @@ func type_name() -> String:
 
 func get_order() -> int:
 	return int(CineRegistry.track_info(type_name()).get("order", 0))
+
+
+## The sections whose conditions (their own and their row's) hold in this playback, for tracks
+## that read their sections directly (Camera Cut, Event).
+func live_sections(ctx: CineContext) -> Array:
+	var out: Array = []
+	for s in sections:
+		if s != null and CineCondition.section_passes(self, s, ctx):
+			out.append(s)
+	return out
 
 
 func add_section(s: CineSection) -> CineSection:

@@ -1627,6 +1627,10 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 					hx = clampf(x_of(s.end - blend_out), rect.position.x + hp, rect.end.x)
 				draw_colored_polygon(PackedVector2Array([Vector2(hx, rect.position.y),
 						Vector2(hx - e * hp, rect.position.y), Vector2(hx, rect.position.y + hp)]), hc)
+		var cond := _condition_label(tr, s)
+		if cond != "" and host != null and host.has_method("section_live") and not host.section_live(tr, s):
+			# Off under the preview's condition flags: dimmed.
+			draw_rect(rect, Color(0, 0, 0, 0.5))
 		if gradient:
 			continue
 		if tr is CineSubTrack:
@@ -1643,6 +1647,8 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 			draw_rect(Rect2(x - 4.0 * u, rect.position.y + 3.0 * u, 2.0 * u, rect.size.y - 6.0 * u), pal.accent)
 		# A band has no label (it would cover the keys at its start; UE shows none either).
 		var label := tr.section_label(s) if not band else ""
+		if cond != "":
+			label = "? %s  %s" % [cond, label]
 		if label != "" and rect.size.x > 20.0 * u:
 			var lx := maxf(rect.position.x, 0.0) + 4.0 * u
 			var max_w := maxf(rect.end.x - lx - 4.0 * u, 10.0)
@@ -1655,6 +1661,15 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 			else:
 				draw_string(font, Vector2(lx, rect.position.y + rect.size.y * 0.5 + fs * 0.35), label,
 						HORIZONTAL_ALIGNMENT_LEFT, max_w, fs, Color(C_BAR_TEXT, 0.85))
+
+
+## The section's own condition and its row's as text ("" without), for its label.
+static func _condition_label(tr: CineTrack, s: CineSection) -> String:
+	var parts: PackedStringArray = []
+	for c in [s.condition, CineCondition.row_condition(tr, s.row)]:
+		if not CineCondition.is_empty(c):
+			parts.append(CineCondition.to_text(c))
+	return ", ".join(parts)
 
 
 func _thumbs() -> Object:

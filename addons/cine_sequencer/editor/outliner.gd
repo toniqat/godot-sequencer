@@ -395,12 +395,21 @@ static func row_label(r: Dictionary) -> String:
 				return n + "  (runtime)"
 			return n
 		"track":
-			return track_label(r.track)
+			return track_label(r.track) + condition_suffix(r.track.condition)
 		"channel":
 			return r.label if r.label != "" else String(r.channel)
-		"group", "subtrack", "folder":
+		"subtrack":
+			return r.label + condition_suffix(CineCondition.row_condition(r.track, maxi(r.lane, 0)))
+		"group", "folder":
 			return r.label
 	return ""
+
+
+## "  ? a, !b" after the name of a row with a condition (RUNTIME 4.9), "" without.
+static func condition_suffix(cond: Dictionary) -> String:
+	if CineCondition.is_empty(cond):
+		return ""
+	return "  ? %s%s" % [CineCondition.to_text(cond), " (every frame)" if cond.get("every_frame", false) else ""]
 
 
 static func track_label(tr: CineTrack) -> String:

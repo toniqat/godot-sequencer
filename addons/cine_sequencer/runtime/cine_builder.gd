@@ -237,6 +237,18 @@ func _sub_section(type_name: String, start: float, end: float, child: CineSequen
 
 # --- markers and events --------------------------------------------------------------------------
 
+## Puts a condition (RUNTIME 4.9) on a track or a section: flags "a, !b", all must hold.
+static func condition(obj: Resource, flags: String, every_frame := false) -> Resource:
+	obj.set("condition", CineCondition.make(flags, every_frame))
+	return obj
+
+
+## Puts a condition on a track row (the sections with that row).
+static func row_condition(track: CineTrack, row: int, flags: String, every_frame := false) -> CineTrack:
+	track.row_conditions[row] = CineCondition.make(flags, every_frame)
+	return track
+
+
 func marker(name: StringName, t: float, kind: CineMarker.Kind = CineMarker.Kind.LABEL,
 		loop_from := 0.0) -> CineMarker:
 	var m := CineMarker.make(name, t, kind)

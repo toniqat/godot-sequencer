@@ -28,6 +28,9 @@ var rig_view: Camera3D
 var simulate_damping := false
 ## Stop playback at gates (off: gates open as soon as they are reached).
 var stop_at_gates := false
+## Condition flags of the preview (RUNTIME 4.9): name -> bool, toggled in View > Condition Flags.
+## The player reads them through flag_fn (its own exported flags stay as saved in the scene).
+var flags: Dictionary = {}
 var loop := false
 ## Editor playback range [a, b] in seconds; b < 0 = sequence end.
 var range_a := 0.0
@@ -128,6 +131,7 @@ func open(seq: CineSequence, root: Node, scene_player: CinePlayer) -> void:
 		root.add_child(player)   # owned by the root only between saves (set_scene_owned)
 	player.in_editor = true
 	player.simulate_damping = simulate_damping
+	player.flag_fn = func(n: StringName) -> bool: return bool(flags.get(String(n), false))
 	if lock_camera == null or not is_instance_valid(lock_camera) or lock_camera.get_parent() != root:
 		if lock_camera != null and is_instance_valid(lock_camera):
 			lock_camera.queue_free()
@@ -157,6 +161,7 @@ func close() -> void:
 		player.restore_all_captured()
 		player.abort()
 		player.in_editor = false
+		player.flag_fn = Callable()
 	_release_marked()
 	if player != null and is_instance_valid(player) and own_player:
 		# Out of the scene now, not at the end of the frame: nothing may pack it meanwhile.
@@ -171,6 +176,31 @@ func set_simulate(on: bool) -> void:
 	simulate_damping = on
 	if is_ready():
 		player.simulate_damping = on
+
+
+## Sets a preview condition flag: a new session (the game reads flags when it starts playing),
+## so what the flag turned off gets its captured value back.
+func set_flag(flag_name: String, on: bool) -> void:
+	if on:
+		flags[flag_name] = true
+	else:
+		flags.erase(flag_name)
+	if not is_ready():
+		return
+	var was_playing := is_playing()
+	player.restore_all_captured()
+	player.abort()
+	player.seek(_time)
+	if was_playing:
+		player.play(_time)
+
+
+## True when a section plays under the preview flags (its track's, row's and own conditions; the
+## scopes above are not looked at).
+func section_live(tr: CineTrack, s: CineSection) -> bool:
+	var read := func(n: StringName) -> bool: return bool(flags.get(String(n), false))
+	return CineCondition.holds(tr.condition, read) and CineCondition.holds(s.condition, read) \
+			and CineCondition.holds(CineCondition.row_condition(tr, s.row), read)
 
 
 ## The rig view camera, made under the scene root (no owner: never saved) when first asked for.
@@ -444,8 +474,14 @@ static func _track_sig(t: CineTrack) -> String:
 		extra = "%s:%d" % [t.property, t.value_type]
 	elif t is CineTransformTrack:
 		extra = str(t.use_origin)
-	# enabled: a track switched off gets its captured value back (a new session restores).
-	return "  %s|%s|%s|%s|%s|%s" % [t.id, t.type_name(), extra, t.eval_in_editor, t.completion, t.enabled]
+	# enabled: a track switched off gets its captured value back (a new session restores); the
+	# same for conditions.
+	var conds := var_to_str(t.condition) + var_to_str(t.row_conditions)
+	for s in t.sections:
+		if s != null and not s.condition.is_empty():
+			conds += var_to_str(s.condition)
+	return "  %s|%s|%s|%s|%s|%s|%s" % [t.id, t.type_name(), extra, t.eval_in_editor, t.completion, t.enabled,
+			conds.hash()]
 
 
 ## The node (or stand-in) a binding resolved to in the preview.

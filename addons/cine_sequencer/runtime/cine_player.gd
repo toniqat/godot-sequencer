@@ -35,9 +35,13 @@ signal evaluated(t: float, ctx: CineContext)
 ## separate from shake_scale.
 @export var haptics_enabled := true
 @export_range(0.0, 1.0) var haptic_scale := 1.0
+## Condition flags (CineCondition): name -> bool. A missing flag is false.
+@export var flags: Dictionary = {}
 
 ## Transform3D or Node3D. Sequence transforms are relative to it.
 var origin: Variant = null
+## (flag: StringName) -> bool: condition flags from game code, in place of `flags`.
+var flag_fn: Callable
 ## () -> float delta seconds. Default: the process delta.
 var time_source: Callable
 ## (scale: float) for Time tracks with scope "world".
@@ -165,6 +169,13 @@ func is_active() -> bool:
 
 func context() -> CineContext:
 	return _ctx
+
+
+## Reads the condition flags again: conditions without every_frame keep the value read when the
+## playback started until this is called (the editor calls it when a preview flag is toggled).
+func refresh_conditions() -> void:
+	if _ctx != null:
+		_ctx.condition_cache.clear()
 
 
 ## Starts playback at `from` seconds. Returns the finished signal (awaitable).
@@ -349,7 +360,7 @@ func advance(dt: float) -> void:
 	var gates_active := not in_editor or stop_at_gates
 	if gates_active and to > from:
 		for m: CineMarker in _evaluator.gate_markers():
-			if _ctx.is_gate_open(m.name):
+			if _ctx.is_gate_open(m.name) or not _evaluator.gate_live(m, _ctx):
 				continue
 			if m.kind == CineMarker.Kind.GATE:
 				if m.time >= from and m.time <= to:
@@ -374,7 +385,7 @@ func advance(dt: float) -> void:
 		for h in _evaluator.hold_sections():
 			var s: CineSection = h[0]
 			var end_at: float = h[1]
-			if _ctx.is_gate_open(s.hold_gate):
+			if _ctx.is_gate_open(s.hold_gate) or not _evaluator.hold_live(h, _ctx):
 				continue
 			if end_at >= from and end_at <= to:
 				to = end_at

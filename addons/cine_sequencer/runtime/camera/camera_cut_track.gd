@@ -44,7 +44,7 @@ func evaluate(t: float, _active: Array, _target: Object, ctx: CineContext) -> vo
 	var incoming := ctx.camera_out
 	ctx.camera_out = null
 	ctx.camera_binding = &""
-	var cuts := _sorted()
+	var cuts := _sorted(ctx)
 	if cuts.is_empty():
 		return
 	# Current section: the last one that started at or before t and has not ended.
@@ -121,10 +121,11 @@ func seeked(_target: Object, ctx: CineContext) -> void:
 	ctx.cut_freeze.clear()
 
 
-func _sorted() -> Array:
+## The cut sections by start (those whose conditions hold, with a context).
+func _sorted(ctx: CineContext = null) -> Array:
 	var out: Array = []
 	for s in sections:
-		if s != null:
+		if s != null and CineCondition.section_passes(self, s, ctx):
 			out.append(s)
 	out.sort_custom(func(a, b): return a.start < b.start)
 	return out

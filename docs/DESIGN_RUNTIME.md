@@ -113,6 +113,7 @@ addons/cine_sequencer/
 | `completion` | keep / restore |
 | `eval_in_editor` | false 면 에디터 미리보기에서 건너뜀 (게임 전용 효과) |
 | `settings` | 프로젝트 트랙의 트랙 단위 설정 (핸들러가 키를 정함) |
+| `condition`, `row_conditions` | 트랙 조건, 줄(`CineSection.row`)마다의 조건 (4.9) |
 
 `CineSection`:
 
@@ -130,6 +131,7 @@ addons/cine_sequencer/
 | `channels` | 사전 이름 -> CineChannel (트랙 종류가 정의) |
 | `items` | 수치가 아닌 키 배열. 각 항목은 `t`(구간 로컬 초)를 가진 사전 (이벤트 키, 포즈 키 등) |
 | `params` | 트랙별 구간 설정 (컷의 카메라 바인딩, Attach 부모 등) |
+| `condition` | 구간 조건 (4.9) |
 
 구간이 없는 "무한 트랙"은 두지 않는다. Property / Transform 트랙도 구간 하나가 시퀀스 전체를 덮는 형태로 만든다
 (UE의 infinite section과 같은 효과를 `pre` / `post` hold 로 낸다).
@@ -356,6 +358,29 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 
 트랙은 `seeked(target, ctx)` 콜백을 구현해 "불연속 이동이 일어났다"를 통지받는다 (리셋 / settle 용).
 
+### 4.9 조건 (2026-12-21, UE 5.5 Conditions)
+
+트랙, 구간, 트랙 줄(`row`)에 조건을 붙인다. 시간은 분기하지 않는다: 조건은 켜고 끌 뿐이고, 경우마다 다른 내용은
+같은 시간대에 구간을 겹쳐 두고 조건을 반대로 준다 ("rich" / "!rich").
+
+- 형태 (`CineCondition`, 저장은 Dictionary): `{all: [{flag, invert}, ...], every_frame}`. 플래그가 모두 참이면 성립
+  (invert 면 거짓이어야). 빈 조건은 항상 성립. 편집용 글자 형태는 `"a, !b"`.
+- 플래그는 플레이어가 준다: `CinePlayer.flag_fn` (`(name) -> bool`, 있으면 이것) 또는 `CinePlayer.flags`
+  (Dictionary, 없는 이름은 false). `every_frame` 이 꺼져 있으면 그 재생에서 처음 물을 때 한 번 읽고 끝까지 쓴다
+  (`ctx.condition_cache`, `CinePlayer.refresh_conditions()` 로 다시 읽음). 켜져 있으면 매 프레임 읽는다.
+- 적용: 트랙 조건이 거짓이면 그 트랙은 enabled 가 꺼진 것처럼 평가에서 빠진다 (`CineEvaluator.conditions_pass`).
+  구간 / 줄 조건이 거짓인 구간은 활성 목록에서 빠진다 (`live_active`). 구간을 직접 읽는 트랙(Camera Cut, Event)은
+  `CineTrack.live_sections(ctx)` 를 쓴다. Sub / Shot 구간(또는 그 트랙)의 조건이 거짓이면 자식 전체가 빠지고, 자식의
+  게이트도 멈추지 않는다 (`gate_live`). hold_until_done 구간은 조건이 성립할 때만 멈춘다 (`hold_live`). skip 의
+  on_skip 이벤트도 같은 규칙.
+- 순수성: 한 재생 안에서 한 번 읽는 조건은 seek == 재생을 지킨다. `every_frame` 조건은 게이트처럼 게임 상태에 달린
+  외부 입력이다 (4.1 의 예외가 아니라 입력으로 본다).
+- 꺼진 구간이 쓰던 값은 그대로 남는다 (구간 사이의 빈틈과 같음). 에디터는 플래그를 바꾸면 세션을 새로 열어 캡처값으로
+  돌린다.
+- 알려진 한계: relative 구간의 기준값(`mix`의 `active_at(s.start)`)은 조건을 보지 않는다. 바인딩 자체에는 조건이 없다
+  (트랙에 준다).
+- 빌더: `CineBuilder.condition(obj, "a, !b", every_frame)`, `CineBuilder.row_condition(track, row, ...)`.
+
 ## 5. 서브시퀀스, 샷, 테이크
 
 - `CineSubTrack` 구간 = 다른 `CineSequence` 참조 + `clip_in` + `rate` + 루프. 자식의 시간 = 구간 로컬 시간.
@@ -459,6 +484,7 @@ var play_rate := 1.0
 var time_source: Callable       # () -> delta seconds. default: process delta
 var time_scale_sink: Callable   # (scale) for Time track scope world
 var game_camera: Callable       # () -> { transform, fov } for gameplay blend in / out
+var flags: Dictionary           # condition flags (4.9); flag_fn: Callable (name) -> bool wins when set
 
 func bind(id: StringName, node: Node) -> void
 func play(from := 0.0) -> Signal            # awaitable: emits `finished`

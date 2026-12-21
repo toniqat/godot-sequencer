@@ -65,9 +65,7 @@ func evaluate(t: float, _active: Array, target: Object, ctx: CineContext) -> voi
 		return
 	var prev := ctx.prev_time
 	var fired: Array = []
-	for s in sections:
-		if s == null:
-			continue
+	for s in live_sections(ctx):
 		if s.params.get("repeater", false):
 			if ctx.mode == CineContext.Mode.PLAY and t >= s.start and t <= s.end:
 				ctx.fire(s.params, target, [s.local_time(t), ctx.dt])
@@ -94,10 +92,10 @@ func evaluate(t: float, _active: Array, target: Object, ctx: CineContext) -> voi
 
 
 ## Items with on_skip in (from, to], as [[time, item], ...] sorted by time.
-func skip_items(from: float, to: float) -> Array:
+func skip_items(from: float, to: float, ctx: CineContext = null) -> Array:
 	var out: Array = []
-	for s in sections:
-		if s == null or s.params.get("repeater", false):
+	for s in live_sections(ctx):
+		if s.params.get("repeater", false):
 			continue
 		for item in s.items:
 			if not item.get("on_skip", false):

@@ -322,6 +322,14 @@ func _fill_view_menu() -> void:
 	pm.add_item("Live: Start in the Game", 51)
 	pm.add_item("Save a Copy of the Sequence...", 52)
 	pm.set_item_disabled(pm.get_item_index(51), not panel.live_connected())
+	# RUNTIME 4.9: the flags the sequence's conditions read, toggled for the preview.
+	var flags: Array = panel.condition_flags()
+	if not flags.is_empty():
+		pm.add_separator("Condition Flags")
+		for i in flags.size():
+			pm.add_check_item(flags[i][0], 100 + i)
+			pm.set_item_checked(pm.get_item_index(100 + i), flags[i][1])
+			pm.set_item_metadata(pm.get_item_index(100 + i), flags[i][0])
 	pm.add_separator("Viewport")
 	for i in 4:
 		pm.add_radio_check_item("3D View %d" % (i + 1), 30 + i)
@@ -339,7 +347,12 @@ func _fill_view_menu() -> void:
 
 func _on_view_id(id: int) -> void:
 	var o: Dictionary = panel.view_opts
-	if id < Overlay.ASPECTS.size():
+	if id >= 100:
+		var pm := view_menu.get_popup()
+		var idx := pm.get_item_index(id)
+		if idx >= 0:
+			panel.set_preview_flag(str(pm.get_item_metadata(idx)), not pm.is_item_checked(idx))
+	elif id < Overlay.ASPECTS.size():
 		panel.set_view_opt("aspect", id)
 	elif id == 40:
 		panel.ghost_load_dialog()

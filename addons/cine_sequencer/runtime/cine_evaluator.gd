@@ -41,6 +41,15 @@ class Scope:
 	var gates: Array[CineMarker] = []
 
 
+## True when the conditions of a scope's Sub / Shot track, section and row hold (and its parents').
+static func scope_live(sc: Scope, ctx: CineContext) -> bool:
+	while sc != null:
+		if not CineCondition.passes(sc.track.condition, ctx) or not CineCondition.section_passes(sc.track, sc.section, ctx):
+			return false
+		sc = sc.parent
+	return true
+
+
 var sequence: CineSequence
 ## [{track: CineTrack, binding: StringName (scoped), chain: Array[CineBinding] (the binding and its
 ## parents), chain_ids: Array (their scoped ids), order: int, depth: int, idx: int, scope: Scope or
@@ -52,6 +61,8 @@ var _saved: Array = []
 ## The warps the gates and holds were computed with (one per scope), and the holds.
 var _warps: Array = []
 var _holds: Array = []
+## Child gate marker (root time copy) -> its scope, for the scope's conditions.
+var _gate_scope: Dictionary = {}
 
 
 func _init(seq: CineSequence = null) -> void:
@@ -133,6 +144,7 @@ func _sync_warps() -> void:
 	if now == _warps:
 		return
 	_warps = now
+	_gate_scope.clear()
 	for sc in scopes:
 		sc.gates.clear()
 		for m in sc.seq.markers:
@@ -148,6 +160,7 @@ func _sync_warps() -> void:
 			var lf := to_root(sc, m.loop_from)
 			g.loop_from = lf if not is_nan(lf) else at
 			sc.gates.append(g)
+			_gate_scope[g] = sc
 	_holds.clear()
 	for e in entries:
 		for s in e.track.sections:
@@ -155,7 +168,7 @@ func _sync_warps() -> void:
 				continue
 			var end_t: float = s.end if e.scope == null else to_root(e.scope, s.end)
 			if not is_nan(end_t):
-				_holds.append([s, end_t])
+				_holds.append([s, end_t, e])
 
 
 func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope) -> void:
@@ -195,6 +208,38 @@ static func is_on(e: Dictionary) -> bool:
 	if sc != null and not is_on(sc.owner_entry):
 		return false
 	return true
+
+
+## True when the conditions of the entry's track and of the Sub / Shot sections above it hold in
+## this playback (CineCondition; sections and rows of the track itself are filtered in _run).
+static func conditions_pass(e: Dictionary, ctx: CineContext) -> bool:
+	if not CineCondition.passes(e.track.condition, ctx):
+		return false
+	var sc: Scope = e.get("scope")
+	return sc == null or scope_live(sc, ctx)
+
+
+## The active sections whose own and row conditions hold.
+static func live_active(track: CineTrack, active: Array, ctx: CineContext) -> Array:
+	if active.is_empty() or not CineCondition.track_has_any(track):
+		return active
+	return active.filter(func(a: Dictionary) -> bool: return CineCondition.section_passes(track, a.section, ctx))
+
+
+## True when a gate marker (from gate_markers) holds time in this playback: a child's gate only
+## while its Sub / Shot section plays under its conditions.
+func gate_live(m: CineMarker, ctx: CineContext) -> bool:
+	var sc: Scope = _gate_scope.get(m)
+	return sc == null or scope_live(sc, ctx)
+
+
+## True when a hold section (from hold_sections) holds time in this playback (its track, row,
+## section and the scopes above pass their conditions, and the track is on).
+func hold_live(h: Array, ctx: CineContext) -> bool:
+	if h.size() < 3:
+		return true
+	var e: Dictionary = h[2]
+	return is_on(e) and conditions_pass(e, ctx) and CineCondition.section_passes(e.track, h[0], ctx)
 
 
 # --- time mapping ---------------------------------------------------------------------------------
@@ -290,6 +335,8 @@ func evaluate(t: float, ctx: CineContext) -> void:
 			continue
 		if ctx.in_editor and not track.eval_in_editor:
 			continue
+		if not conditions_pass(e, ctx):
+			continue
 		var sc: Scope = e.scope
 		if sc == null:
 			_run(e, t, ctx)
@@ -335,7 +382,7 @@ func _run(e: Dictionary, t: float, ctx: CineContext) -> void:
 		target = ctx.track_target(track, e.binding)
 		if target == null and track.wants_target():
 			return
-	var active := track.active_at(t)
+	var active := live_active(track, track.active_at(t), ctx)
 	if ctx.holding and not active.is_empty():
 		active = not_started_at_hold(active, t)
 	if active.is_empty() and not track.always_evaluate():
@@ -410,14 +457,14 @@ func _eval_entries(picked: Array, ids: Dictionary, t: float, ctx: CineContext) -
 		ctx.camera_noise.erase(id_)
 	for e in picked:
 		var track: CineTrack = e.track
-		if track is CineEventTrack or not is_on(e) or track.is_missing():
+		if track is CineEventTrack or not is_on(e) or track.is_missing() or not conditions_pass(e, ctx):
 			continue
 		if ctx.in_editor and not track.eval_in_editor:
 			continue
 		var target: Object = ctx.track_target(track, e.binding)
 		if target == null and track.wants_target():
 			continue
-		var active := track.active_at(t)
+		var active := live_active(track, track.active_at(t), ctx)
 		if active.is_empty() and not track.always_evaluate():
 			continue
 		ctx.current_binding = e.binding
@@ -502,19 +549,19 @@ func hold_sections() -> Array:
 func skip_events(from: float, to: float, ctx: CineContext) -> Array:
 	var pending: Array = []
 	for e in entries:
-		if not e.track is CineEventTrack or not is_on(e):
+		if not e.track is CineEventTrack or not is_on(e) or not conditions_pass(e, ctx):
 			continue
 		var target: Object = ctx.track_target(e.track, e.binding)
 		var sc: Scope = e.scope
 		if sc == null:
-			for p in e.track.skip_items(from, to):
+			for p in e.track.skip_items(from, to, ctx):
 				pending.append([p[0], p[1], target])
 			continue
 		var a := clampf(linear_local(sc, from), 0.0, sc.seq.length)
 		var b := clampf(linear_local(sc, to), 0.0, sc.seq.length)
 		if b <= a:
 			continue
-		for p in e.track.skip_items(a, b):
+		for p in e.track.skip_items(a, b, ctx):
 			var rt := to_root(sc, float(p[0]))
 			pending.append([rt if not is_nan(rt) else to, p[1], target])
 	pending.sort_custom(func(x, y): return x[0] < y[0])

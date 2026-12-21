@@ -549,3 +549,14 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
    (Butterworth)..." (3 Hz). 기대: 커브가 매끄러워지고, 고른 범위 밖의 키는 그대로.
 
 결과:
+
+### F-2. 조건 (RUNTIME 4.9, EDITOR 5)
+
+1. `duet.tres` 의 한 바인딩 Transform 트랙에 "Add section here (new row)" 로 같은 시간대에 구간을 하나 더 만들고
+   다른 위치 키를 넣는다.
+2. 두 구간의 메뉴 > "Condition..." 에 `rich`, `!rich`. 구간 글자가 "? rich", "? !rich" 로 시작하고, 하나가 어둡다.
+3. View > Condition Flags > rich 를 켜고 끄면 미리보기 위치가 바뀌고, 어두운 구간이 바뀐다.
+4. 트랙 행 메뉴 > "Condition..." 에 `!rich`: 아웃라이너 이름 뒤에 "? !rich". rich 를 켜면 트랙 전체가 멈춘다.
+5. Ctrl + Z 로 조건이 차례로 사라진다.
+
+결과:

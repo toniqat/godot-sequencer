@@ -59,6 +59,7 @@ player.queue_free()
 | 영상 렌더 (Movie Maker) | View > `Render Movie...`, 프로젝트 설정 `cine_sequencer/render_args_template` |
 | 라이브 링크 | 툴바 Live |
 | 단축키 다시 지정 | Editor Settings > Shortcuts > `cine_sequencer` |
+| 조건 (플래그로 트랙 / 구간 / 줄을 켜고 끔, 미리보기 플래그) | 구간 / 트랙 / 하위 트랙 메뉴 `Condition...`, View > Condition Flags. 게임: `CinePlayer.flags` 또는 `flag_fn` |
 | 커브 편집, 고스트, 녹화 굽기 | 툴바 Curves, View > Ghost, Reference 트랙 행 메뉴 `Bake to Keys` |
 
 Audio 트랙: 구간 = 소리 (`stream`, `bus`, `volume_db`, ease 페이드). 재생 중에만 소리가 나고 seek / 스크럽은 조용하다.

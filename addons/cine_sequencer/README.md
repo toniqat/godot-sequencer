@@ -83,7 +83,8 @@ player.queue_free()
 | `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene or built-in class), adapter, stand-in, enabled / locked for every track below it |
 | `cine_track.gd` | `CineTrack` | Track base: sections, enabled / locked, `removed_channels` (editor: channels the user removed) (the former `muted` loads as `enabled = not muted`), completion (keep / restore), mixer helper `mix()`; hooks `seeked`, `paused`, `ended` (stage 8) |
 | `cine_track_handler.gd` | `CineTrackHandler` | Behaviour of a project track type (extension API) |
-| `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params |
+| `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params, `condition` |
+| `cine_condition.gd` | `CineCondition` | Conditions of tracks, sections and rows: `make` / `parse` / `to_text` ("a, !b"), `passes` (through the context's flags), `section_passes`, `row_condition`, `holds` (any flag reader), `flags_of` |
 | `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted). Curve tools: `ease_to_cubic` (an ease segment as the closest weighted cubic), `fit` (few keys within a tolerance of dense samples), `reduce_range` |
 | `cine_curve_filter.gd` | `CineCurveFilter` | Curve filters on the keys between two local times: `unwrap` (whole turns), `euler_filter` (YXZ rotation: turns and the equivalent flipped triple), `smooth` (Gaussian width in seconds, Butterworth cutoff in Hz, zero phase; range ends pinned when keys go on) |
 | `cine_marker.gd` | `CineMarker` | Label, gate, loop gate; colour and an editor comment |
@@ -207,6 +208,13 @@ await player.play()                          # finished: end, skip, stop or abor
 | `shake_scale` | 0..1 "screen shake" setting: Shake and impulses (Noise only with `follows_shake_scale`) |
 | `haptics_enabled`, `haptic_scale`, `haptic_sink` | Vibration setting, separate from shake; `haptic_sink(request)` replaces the default output |
 | `reload(sequence)` | Swap the sequence and keep the time (live link, editor) |
+| `flags`, `flag_fn`, `refresh_conditions()` | Condition flags (name -> bool, or a `(name) -> bool` callable that wins). Conditions read a flag once per playback unless they check every frame; `refresh_conditions()` reads them again |
+
+Conditions turn tracks, sections and sub track rows on and off by flags (all of the listed flags must
+hold, `!` inverts). Time does not branch: put the sections of each case at the same time with opposite
+conditions (`rich` / `!rich`). In the editor: the section / track row / sub track menus, "Condition...";
+View > Condition Flags toggles the flags for the preview. From code: `CineBuilder.condition(section,
+"rich, !hurt")`, `CineBuilder.row_condition(track, 1, "hard")`.
 | signals | `started`, `finished`, `event`, `gate_reached`, `cut`, `evaluated(t, ctx)` |
 
 ## Editing in the editor

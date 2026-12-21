@@ -33,6 +33,8 @@ enum Extrap { NONE, HOLD, LOOP, PINGPONG }
 @export var items: Array[Dictionary] = []
 ## Track specific settings (camera binding of a cut, attach parent, property scope...).
 @export var params: Dictionary = {}
+## Condition of the section (CineCondition). {} = always.
+@export var condition: Dictionary = {}
 
 
 static func make(s: float, e: float) -> CineSection:

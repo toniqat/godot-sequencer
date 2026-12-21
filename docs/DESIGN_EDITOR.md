@@ -327,6 +327,16 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   lanes with edge lines and a bar at the bottom of the ruler above the range handles (brighter while
   looping). Not draggable (set it again with I / O). Stage 8 "delete time" removes it.
 
+- Conditions (2026-12-21, RUNTIME 4.9): section menu "Condition...", track row menu "Condition...", sub
+  track row menu "Row Condition..." open one dialog (flags "a, !b", "Check every frame"; empty clears),
+  one undo step each (`Commands.set_condition`, `set_row_condition`; deleting a sub track moves the row
+  conditions below it up). The outliner shows "? a, !b" after the name of a track / sub track row with a
+  condition, a section bar starts its label with its own and its row's. View > Condition Flags lists
+  every flag the sequence (and its children) reads as check items for the preview (`preview.flags`,
+  read through `flag_fn`, not saved; the scene's player keeps its own `flags`); a toggle opens a new
+  session. Sections off under those flags are dimmed (the track's and row's conditions too, not the
+  scopes above).
+
 ### 5.1 편집 편의 (D6)
 
 | 기능 | 동작 |

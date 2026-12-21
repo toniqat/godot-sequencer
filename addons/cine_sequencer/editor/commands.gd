@@ -475,7 +475,35 @@ func remove_lane(tr: CineTrack, lane: int) -> void:
 			touch(s)
 			s.row -= 1
 	tr.settings["lanes"] = maxi(1, count - 1)
+	if not tr.row_conditions.is_empty():
+		# Row conditions follow their rows; the deleted row's goes (a cleared last row keeps it).
+		var rc := {}
+		for k in tr.row_conditions:
+			var row := int(k)
+			if count > 1 and row == lane:
+				continue
+			rc[row - 1 if count > 1 and row > lane else row] = tr.row_conditions[k]
+		tr.row_conditions = rc
 	commit()
+
+
+## Condition of a track or a section (RUNTIME 4.9, CineCondition; {} clears it). One undo step.
+func set_condition(obj: Resource, cond: Dictionary) -> void:
+	if (obj is CineTrack and frozen(obj)) or (obj is CineSection and frozen(track_of_section(obj))):
+		return
+	set_props(obj, {"condition": cond.duplicate(true)}, "Clear condition" if CineCondition.is_empty(cond) else "Condition")
+
+
+## Condition of a track row (the sections with that row; {} clears it). One undo step.
+func set_row_condition(tr: CineTrack, row: int, cond: Dictionary) -> void:
+	if frozen(tr):
+		return
+	var rc := tr.row_conditions.duplicate(true)
+	rc.erase(str(row))
+	rc.erase(row)
+	if not CineCondition.is_empty(cond):
+		rc[row] = cond.duplicate(true)
+	set_props(tr, {"row_conditions": rc}, "Row condition")
 
 
 ## The binding holding a track, the sequence for master tracks, null when not in the sequence.
@@ -491,6 +519,7 @@ static func copy_section(sec: CineSection) -> CineSection:
 			n.channels[k] = _copy_channel(c)
 	n.items = sec.items.duplicate(true)
 	n.params = sec.params.duplicate(true)
+	n.condition = sec.condition.duplicate(true)
 	return n
 
 
@@ -504,6 +533,8 @@ static func copy_track(tr: CineTrack) -> CineTrack:
 			secs.append(copy_section(sec))
 	n.sections = secs
 	n.settings = tr.settings.duplicate(true)
+	n.condition = tr.condition.duplicate(true)
+	n.row_conditions = tr.row_conditions.duplicate(true)
 	n.removed_channels = tr.removed_channels.duplicate()
 	n.set("_extra", (tr.get("_extra") as Dictionary).duplicate(true))
 	return n

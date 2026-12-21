@@ -46,6 +46,8 @@ var pre: Dictionary = {}
 var gates_open: Dictionary = {}
 ## Free form flags a project can use.
 var flags: Dictionary = {}
+## Condition flags read once in this playback (CineCondition, every_frame off): name -> bool.
+var condition_cache: Dictionary = {}
 ## Per track runtime objects of this session (stage 8: the Audio track's sound players), keyed by
 ## the track (its own key format).
 var track_state: Dictionary = {}
@@ -137,6 +139,29 @@ func track_target(track: CineTrack, binding_id: StringName) -> Object:
 	if binding_id == &"":
 		return null
 	return adapter(binding_id) if track.wants_adapter() else target(binding_id)
+
+
+## A condition flag (CineCondition): live from the player (CinePlayer.flag_fn, else
+## CinePlayer.flags) when live, else the value read the first time in this playback.
+func flag(flag_name: StringName, live := false) -> bool:
+	if not live and condition_cache.has(flag_name):
+		return condition_cache[flag_name]
+	var v := read_flag(flag_name)
+	if not live:
+		condition_cache[flag_name] = v
+	return v
+
+
+func read_flag(flag_name: StringName) -> bool:
+	if player == null:
+		return false
+	var fn: Variant = player.get("flag_fn")
+	if fn is Callable and (fn as Callable).is_valid():
+		return bool((fn as Callable).call(flag_name))
+	var d: Variant = player.get("flags")
+	if d is Dictionary:
+		return bool(d.get(flag_name, d.get(String(flag_name), false)))
+	return false
 
 
 func is_gate_open(gate_name: StringName) -> bool:

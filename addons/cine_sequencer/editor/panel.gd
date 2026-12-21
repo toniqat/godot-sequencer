@@ -135,6 +135,10 @@ var _time_dlg_edit: LineEdit
 var _num_dlg: ConfirmationDialog        # insert time / scale key times
 var _num_dlg_edit: LineEdit
 var _num_dlg_ok: Callable
+var _cond_dlg: ConfirmationDialog       # "Condition..."
+var _cond_edit: LineEdit
+var _cond_every: CheckBox
+var _cond_ok: Callable
 var _pending_scene := ""
 var _pending_seq := ""
 var _pending_seq_scene := ""
@@ -2117,6 +2121,37 @@ func _ask_number(title: String, text: String, ok: Callable) -> void:
 	_num_dlg_edit.select_all()
 
 
+## Condition dialog (RUNTIME 4.9): flags as "a, !b" (all must hold, "!" inverts) and "every
+## frame"; ok gets the condition ({} when the text is empty).
+func ask_condition(title: String, cond: Dictionary, ok: Callable) -> void:
+	_cond_dlg.title = title
+	_cond_edit.text = CineCondition.to_text(cond)
+	_cond_every.button_pressed = bool(cond.get("every_frame", false))
+	_cond_ok = ok
+	_cond_dlg.popup_centered()
+	_cond_edit.grab_focus()
+	_cond_edit.select_all()
+
+
+## True when a section plays under the preview's condition flags (the timeline dims it otherwise).
+func section_live(tr: CineTrack, s: CineSection) -> bool:
+	return preview.section_live(tr, s)
+
+
+## View > Condition Flags: every flag the sequence's conditions read, on in the preview or not.
+func condition_flags() -> Array:
+	var out: Array = []
+	var root := root_sequence()
+	for n in CineCondition.flags_of(root if root != null else sequence):
+		out.append([n, bool(preview.flags.get(n, false))])
+	return out
+
+
+func set_preview_flag(flag_name: String, on: bool) -> void:
+	preview.set_flag(flag_name, on)
+	timeline.queue_redraw()
+
+
 ## Curve menu "Smooth...": asks the strength (Gaussian: width in frames, Butterworth: cutoff in Hz)
 ## and smooths the selected keys (Commands.smooth_keys).
 func ask_smooth(keys: Array, kind: CineCurveFilter.Smooth) -> void:
@@ -2880,6 +2915,13 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 				_menu_add(m, "Bake to Keys", func():
 					var made := cmd.bake_reference(tr)
 					log_line("Bake to keys: %d tracks" % made.size()), frozen or r.binding == null, "Bake")
+			if r.kind == "track":
+				_menu_add(m, "Condition...", func():
+					ask_condition("Track Condition", tr.condition, func(c): cmd.set_condition(tr, c)), frozen, "Script")
+			if r.kind == "subtrack":
+				_menu_add(m, "Row Condition...", func():
+					ask_condition("Row Condition", CineCondition.row_condition(tr, lane),
+							func(c): cmd.set_row_condition(tr, lane, c)), frozen, "Script")
 			if r.kind == "subtrack":
 				# The last sub track stays: its clips are cleared.
 				var del_label := "Delete sub track" if Rows.lane_count(tr) > 1 else "Clear sub track"
@@ -3269,6 +3311,8 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, s.row), cmd.frozen(tr), "Key")
 			if not tr is CineCameraCutTrack:
 				_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), cmd.frozen(tr), "Add")
+			_menu_add(_menu, "Condition...", func():
+				ask_condition("Section Condition", s.condition, func(c): cmd.set_condition(s, c)), cmd.frozen(tr), "Script")
 			if tr is CineSubTrack:
 				_menu_add(_menu, "Enter Subsequence", func(): enter_sub(s), CineSubTrack.sequence_of(s) == null, "Forward")
 				_menu_add(_menu, "Set Sequence...", func(): _pick_sub_sequence(s), cmd.frozen(tr), "Load")
@@ -3579,6 +3623,24 @@ func _build_dialogs() -> void:
 			sel.set_keys(cmd.set_keys_time(sel.keys, v))
 			selection_changed())
 	add_child(_time_dlg)
+
+	_cond_dlg = ConfirmationDialog.new()
+	var cbox := VBoxContainer.new()
+	var chelp := Label.new()
+	chelp.text = "Flags, all must hold (\"!\" inverts): a, !b\nEmpty: always plays."
+	cbox.add_child(chelp)
+	_cond_edit = LineEdit.new()
+	_cond_edit.custom_minimum_size.x = 260
+	cbox.add_child(_cond_edit)
+	_cond_every = CheckBox.new()
+	_cond_every.text = "Check every frame (else once when playback starts)"
+	cbox.add_child(_cond_every)
+	_cond_dlg.add_child(cbox)
+	_cond_dlg.register_text_enter(_cond_edit)
+	_cond_dlg.confirmed.connect(func():
+		if _cond_ok.is_valid():
+			_cond_ok.call(CineCondition.make(_cond_edit.text, _cond_every.button_pressed)))
+	add_child(_cond_dlg)
 
 	_num_dlg = ConfirmationDialog.new()
 	_num_dlg_edit = LineEdit.new()
