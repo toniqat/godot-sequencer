@@ -4,8 +4,8 @@ Headless tests and test assets for the plugin. Not part of the add-on.
 
 | Path | Role |
 |---|---|
-| `run_tests.gd` | Test runner (SceneTree script). Runs every `test_*` method of `unit/test_*.gd`. Exit code 1 on failure |
-| `test_base.gd` | Base for test files: `ok`, `eq`, `near`, `near_v3`, `near_xf`, `make_player`, cleanup after each test |
+| `run_tests.gd` | Test runner (SceneTree script). Runs every `test_*` method of `unit/test_*.gd`, awaiting it (a test may `await` frames; its checks are read after it ends). A test file that does not load (parse error) counts as a failed test. Checks the errors logged during each test (see "Errors in tests"). Exit code 1 on failure |
+| `test_base.gd` | Base for test files: `ok`, `eq`, `near`, `near_v3`, `near_xf`, `expect_error`, `make_player`, cleanup after each test |
 | `fixtures.gd` | The standard test sequence (two boxes, two cameras, events, a gate, light property, Time and Attach sections) and the nodes it binds to |
 | `unit/test_channel.gd` | Key interpolation |
 | `unit/test_section.gd` | Section time, extrapolation, ease weights, mixer blend types |
@@ -32,6 +32,25 @@ Headless tests and test assets for the plugin. Not part of the add-on.
 | `scenes/demo.tscn`, `scenes/demo.gd` | Main scene: plays the standard sequence (`--mode=play|skip|seek`, `--dump=<file>`, `--quit`). Loads the `cine_tools` recorder when present (`--cine-record=standard`, `--cine-out=<dir>`) |
 | `golden/standard.golden.json` | Golden recording of the standard sequence (`--mode=play`, 30 fps, gate opened 30 frames after it is reached) |
 | `run_golden.gd` | Golden checks through real frames, per case: runs the scene twice with `--fixed-fps 30` and the recorder, checks the two runs are identical and match the golden. Cases: `standard` (the test scene, `golden/standard.golden.json`) and `pickup` (demo cutscene A, sequence version, against `demo/golden/pickup.golden.json`, the code version's recording, aligned by markers). `-- --case=<name>` runs one, `-- --update` rewrites the goldens (pickup: from the code version) |
+
+## Errors in tests
+
+The runner listens to the engine log (`OS.add_logger`, Godot 4.5+) from `before_each` to one frame after
+the test, and fails the test on:
+
+- any script error (a call on null, an index out of range...): the test function stops there, so
+  without this it would pass with fewer checks;
+- any `push_error` (or engine error) the test did not declare;
+- a declared error that did not come, or came a different number of times.
+
+A test that makes an error on purpose declares it first, with a part of its text:
+
+```gdscript
+expect_error("required binding 'box1' did not resolve")      # exactly once
+expect_error("no usable sources", 2)                          # exactly twice
+```
+
+Each declaration counts as one check. Warnings (`push_warning`) are ignored.
 
 ## Commands
 

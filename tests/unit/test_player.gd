@@ -333,6 +333,7 @@ func test_required_binding_missing() -> void:
 	var p := _player()
 	var done := [false]
 	p.finished.connect(func(): done[0] = true)
+	expect_error("required binding 'box1' did not resolve")
 	p.play()
 	ok(not p.is_active(), "play refused")
 

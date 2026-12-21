@@ -200,6 +200,7 @@ func test_save_load_roundtrip_and_authored() -> void:
 	seq.authored = true
 	ResourceSaver.save(seq, path)
 	var b2 := CineBuilder.new(1.0, 30)
+	expect_error("was edited in the editor (authored); not overwriting")
 	eq(b2.save(path), ERR_ALREADY_EXISTS, "builder refuses an authored file")
 	eq(b2.save(path, true), OK, "force overwrites")
 

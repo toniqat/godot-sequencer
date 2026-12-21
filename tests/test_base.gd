@@ -5,6 +5,8 @@ extends RefCounted
 var tree: SceneTree
 var failures: Array[String] = []
 var checks := 0
+## Errors the test makes on purpose (push_error, engine errors): [{part, count}]. See expect_error.
+var expected_errors: Array[Dictionary] = []
 
 
 func ok(cond: bool, msg := "") -> void:
@@ -39,6 +41,12 @@ func near_xf(a: Transform3D, b: Transform3D, eps := 1e-4, msg := "") -> void:
 		db = maxf(db, (a.basis[i] - b.basis[i]).length())
 	if d > eps or db > eps:
 		failures.append("%s: transform differs (pos %.6f, basis %.6f)\n    got %s\n    exp %s" % [msg, d, db, a, b])
+
+
+## Declares that the test logs an error containing `part`, exactly `count` times. The runner
+## fails the test on any other error (and on every script error), and when this one is missing.
+func expect_error(part: String, count := 1) -> void:
+	expected_errors.append({part = part, count = count})
 
 
 ## A player under the tree root, cleaned up by the runner after the test.

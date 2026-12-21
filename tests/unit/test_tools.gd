@@ -194,6 +194,8 @@ func test_recorder_gating_and_frames() -> void:
 	r.write_ref = false
 	r.set("_only", PackedStringArray(["wanted"]))
 	ok(not r.wants("other") and r.wants("wanted"), "--cine-record filter")
+	expect_error("(sampler 'no_such_sampler')")
+	expect_error("no usable sources for 'wanted'")
 	ok(not r.begin("wanted", [{name = "n", target = n, sampler = "no_such_sampler"}]), "bad sampler rejected")
 	ok(r.begin("wanted", [{name = "n", target = n, sampler = "transform"},
 			["e", func(): return n, "property:position:x"]], {frames = 3}), "begins")

@@ -196,6 +196,7 @@ func test_cycle_refused() -> void:
 	ok(CineSubTrack.would_cycle(x, x), "itself")
 	yb.sub(0.0, 2.0, x)
 	ok(CineSubTrack.has_cycle(x), "cycle found")
+	expect_error("plays itself through a Sub / Shot track: skipped")
 	var ev := CineEvaluator.new(x)
 	eq(ev.scopes.size(), 1, "the evaluator stops at the repeat (x > y, not y > x again)")
 	y.master_tracks.clear()   # break the reference cycle so the resources are freed

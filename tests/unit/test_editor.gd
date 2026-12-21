@@ -335,6 +335,7 @@ func test_editor_saves_authored() -> void:
 	seq.authored = true
 	ResourceSaver.save(seq, path)
 	var b := CineBuilder.new(1.0, 30)
+	expect_error("was edited in the editor (authored); not overwriting")
 	ok(b.save(path) != OK, "builder refuses an authored file")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
