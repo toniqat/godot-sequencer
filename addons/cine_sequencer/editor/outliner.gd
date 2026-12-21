@@ -38,6 +38,9 @@ extends Control
 ## camera_locked(row) -> bool, toggle_camera_lock(row), row_key_action(row index, "prev" | "key" |
 ## "next"), channel_value_now(track, channel) -> Variant (the value field), time (its key time),
 ## edited_live() (a value drag step), warn(text).
+## A second outliner (the curve editor window) sets tl (its own timeline: scroll and wheel),
+## focus (a selection whose focused row it highlights) and click_fn (row clicks, in place of
+## host.row_clicked); left unset, they are host.timeline, host.sel and host.row_clicked.
 ## Editor only, no class_name.
 
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
@@ -63,6 +66,12 @@ const VALUE_STEP := 0.01
 const VALUE_STEP_ROT := 0.5
 
 var host: Object
+## The paired timeline (scroll, wheel), null: host.timeline.
+var tl: Control
+## The selection whose focused row is highlighted, null: host.sel.
+var focus: Object
+## Row clicks (index), unset: host.row_clicked.
+var click_fn: Callable
 ## Colours (palette.gd), read from the editor theme when it changes.
 var pal: Dictionary = Palette.DEFAULTS.duplicate()
 ## Editor scale (1 in tests): the sizes below are the constants times it (set_ui_scale()).
@@ -113,7 +122,25 @@ func set_ui_scale(s: float) -> void:
 
 
 func _scroll() -> float:
-	return host.timeline.scroll_y if host != null and host.timeline != null else 0.0
+	var t := _tl()
+	return t.scroll_y if t != null else 0.0
+
+
+func _tl() -> Control:
+	if tl != null:
+		return tl
+	return host.timeline if host != null else null
+
+
+func _focus() -> Object:
+	return focus if focus != null else host.sel
+
+
+func _click(i: int) -> void:
+	if click_fn.is_valid():
+		click_fn.call(i)
+	else:
+		host.row_clicked(i)
 
 
 func row_rect(i: int) -> Rect2:
@@ -321,7 +348,7 @@ func _lit_rows() -> Dictionary:
 	var rs: Array = host.rows.rows
 	var i := 0
 	while i < rs.size():
-		if not host.sel.row_selected(rs[i]):
+		if not _focus().row_selected(rs[i]):
 			i += 1
 			continue
 		var depth: int = rs[i].depth
@@ -435,7 +462,7 @@ func _gui_input(event: InputEvent) -> void:
 			if e.pressed:
 				finish_edit(true)
 				finish_value_edit(true)
-				host.timeline.wheel_scroll(e)
+				_tl().wheel_scroll(e)
 				_update_hover(e.position)
 			accept_event()
 			return
@@ -451,7 +478,7 @@ func _gui_input(event: InputEvent) -> void:
 			_release()
 			accept_event()
 		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed and i >= 0:
-			host.row_clicked(i)
+			_click(i)
 			host.open_row_menu(i, get_screen_transform() * e.position)
 			accept_event()
 		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
@@ -533,7 +560,7 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 		_toggle_expand(r)
 		return
 	if value_rect(i).has_point(e.position) and row_value(r) != null:
-		host.row_clicked(i)
+		_click(i)
 		if value_editable(r):
 			_vdrag = {"row": i, "track": r.track, "channel": value_channel(r), "from": row_value(r),
 					"x": e.position.x, "moved": false, "value": row_value(r)}
@@ -543,7 +570,7 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 	if e.double_click and (r.kind == "binding" or r.kind == "track") and e.position.x > left_w:
 		host.rename_row(i)
 		return
-	host.row_clicked(i)
+	_click(i)
 	if r.kind == "binding" or r.kind == "track":
 		_drag_row = i
 		_drag_on = false
@@ -658,7 +685,7 @@ func _draw_rows(pinned: bool) -> void:
 		if rect.end.y <= top_limit or rect.position.y > size.y:
 			continue
 		draw_rect(rect, [pal.tier0, pal.tier1, pal.row][Rows.tier(r)])
-		if host.sel.row_selected(r):
+		if _focus().row_selected(r):
 			draw_rect(rect, pal.selected_row)
 		# Colour label (stage 8): a strip at the left edge (a folder's colour, a binding's / track's).
 		var label_col := Rows.label_color(host.sequence, r)

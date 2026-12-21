@@ -120,7 +120,7 @@ func build() -> void:
 	lock_opt.item_selected.connect(func(i): panel.set_lock(i))
 	add_child(lock_opt)
 	sim_btn = make_toggle(self, "Timer", "Simulate", "Simulation preview: camera rig damping (Look-at, Framing) shows while playing. Off: every frame shows the settled framing", func(on): panel.set_simulate(on))
-	curves_btn = make_toggle(self, "Curve", "Curves", "Curve editor: the selected tracks' channels as graphs over the timeline (keys, tangents, framing)", func(on): panel.set_curves(on))
+	curves_btn = make_toggle(self, "Curve", "Curves", "Curve editor window: the channels of the row picked in its tree as graphs (keys, tangents, framing)", func(on): panel.set_curves(on))
 	live_btn = make_toggle(self, "Signals", "Live", "Live link: edits, scrubbing and play / pause reach the game the editor runs (Run Project). Seeking there does not fire game events", func(on): panel.set_live_on(on))
 	live_btn.disabled = true
 	check_btn = make_button(self, "StatusSuccess", "Check", "Sequence checks (missing nodes, cameras, sequences, ease presets, out of range sections, track checks). Click: the list", func(): panel.open_check_list())

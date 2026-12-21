@@ -12,6 +12,7 @@ const EmptyState := preload("res://addons/cine_sequencer/editor/empty_state.gd")
 const Outliner := preload("res://addons/cine_sequencer/editor/outliner.gd")
 const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
 const CurveView := preload("res://addons/cine_sequencer/editor/curve_view.gd")
+const CurveWindow := preload("res://addons/cine_sequencer/editor/curve_window.gd")
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 const Selection := preload("res://addons/cine_sequencer/editor/selection.gd")
 const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
@@ -87,8 +88,10 @@ var loop_selection := false
 ## sections of their track.
 var ripple := false
 var timeline: TimelineView
-## The curve editor over the timeline lanes (DESIGN_EDITOR 10), shown by the toolbar's Curves toggle.
+## The curve editor (DESIGN_EDITOR 10): its own window (curve_window.gd), shown by the toolbar's
+## Curves toggle; curve_view is the window's curve view.
 var curve_view: CurveView
+var _curve_win: CurveWindow
 var outliner: Outliner
 var thumbs: Thumbnails
 
@@ -151,7 +154,7 @@ var _cam_lock: Resource
 ## shake (show Noise and Shake in the preview), window (the preview window always while locked),
 ## viewport (the 3D view the lock and Pilot use).
 var view_opts := {"aspect": 0, "thirds": false, "cross": false, "safe": false, "shake": true,
-		"window": false, "viewport": 0}
+		"window": false, "viewport": 0, "curve_sync": false}
 var _preview_win: Window
 ## Sequence checks (DESIGN_EDITOR 12): the last messages, recomputed a second after an edit.
 var checks: Array = []
@@ -263,16 +266,6 @@ func _ready() -> void:
 	_empty.host = self
 	_empty.build()
 	timeline.add_child(_empty)
-	curve_view = CurveView.new()
-	curve_view.host = self
-	curve_view.tl = timeline
-	curve_view.visible = false
-	curve_view.set_anchors_preset(Control.PRESET_FULL_RECT)
-	curve_view.offset_top = timeline.head_h
-	timeline.add_child(curve_view)
-	timeline.draw.connect(func():
-		if curve_view.visible:
-			curve_view.queue_redraw())
 	_vscroll = VScrollBar.new()
 	_vscroll.value_changed.connect(func(v):
 		timeline.set_scroll_y(v)
@@ -304,12 +297,18 @@ func _ready() -> void:
 	_row_menu.id_pressed.connect(_on_menu_id)
 	add_child(_row_menu)
 	_build_dialogs()
+	_curve_win = CurveWindow.new()
+	add_child(_curve_win)
+	_curve_win.build(self)
+	curve_view = _curve_win.curve_view
+	timeline.draw.connect(_curve_win.refresh)
 
 	cmd = Commands.new(null, null)
 	cmd.edited.connect(_on_edited)
 	sel.changed.connect(func():
 		timeline.queue_redraw()
-		outliner.queue_redraw())
+		outliner.queue_redraw()
+		_curve_win.refresh())
 	proxy.on_keys_moved = func(ks):
 		sel.keys = ks
 		timeline.queue_redraw()
@@ -341,6 +340,7 @@ func setup_editor() -> void:
 	_toolbar.float_btn.visible = plugin.can_float()
 	_load_snap()
 	_load_view()
+	_curve_win.set_sync(bool(view_opts.curve_sync), false)
 	_filter.right_icon = _theme_icon("Search")
 	var filter_icon := _theme_icon("AnimationFilter")
 	if filter_icon != null:
@@ -717,6 +717,8 @@ func shutdown() -> void:
 	if _preview_win != null and is_instance_valid(_preview_win):
 		_preview_win.queue_free()
 	_preview_win = null
+	if _curve_win != null and is_instance_valid(_curve_win):
+		_curve_win.hide()
 	ghosts.close()
 	preview.shutdown()
 
@@ -901,6 +903,7 @@ func _update_enabled() -> void:
 	var on := sequence != null
 	_toolbar.set_sequence_enabled(on)
 	_transport.set_sequence_enabled(on)
+	_curve_win.set_sequence_enabled(on)
 	_range_bar.set_sequence_enabled(on)
 	_add_btn.disabled = not on
 	_empty.visible = not on
@@ -1751,8 +1754,30 @@ func set_autokey(on: bool) -> void:
 
 
 func set_loop(on: bool) -> void:
+	_transport.loop_btn.set_pressed_no_signal(on)
 	preview.loop = on
 	_apply_range()
+	_curve_win.refresh()
+
+
+## The transport's Loop toggle (shared by the curve editor window's transport).
+func loop_on() -> bool:
+	return _transport.loop_btn.button_pressed
+
+
+## The outliner filter text, and setting it from the curve editor window's filter box.
+func filter_text() -> String:
+	return _filter.text
+
+
+func set_filter_text(text: String) -> void:
+	if _filter.text != text:
+		_filter.text = text
+	set_filter(text)
+
+
+func sequence_title() -> String:
+	return _seq_title()
 
 
 ## Loops playback over the selection range (the ruler menu), back to the playback range when off.
@@ -1839,9 +1864,12 @@ func _update_ghosts() -> void:
 
 # --- curve view (DESIGN_EDITOR 10) ---------------------------------------------------------------------
 
-## Shows the curve editor over the timeline lanes (on) or the lanes (off).
+## Opens the curve editor window (on) or closes it (off).
 func set_curves(on: bool) -> void:
-	curve_view.visible = on
+	if on:
+		_curve_win.open()
+	else:
+		_curve_win.hide()
 	if _toolbar.curves_btn.button_pressed != on:
 		_toolbar.curves_btn.set_pressed_no_signal(on)
 	curves_changed()
@@ -1850,47 +1878,120 @@ func set_curves(on: bool) -> void:
 		curve_view.grab_focus()
 
 
-## Rebuilds the curve list from the selection (focused row, selected channel keys).
+func curves_open() -> bool:
+	return _curve_win != null and _curve_win.visible
+
+
+## True while the curve editor window has the keyboard (its shortcuts frame / zoom the curves).
+func _curves_focused() -> bool:
+	return curves_open() and _curve_win.has_focus()
+
+
+## The timeline the zoom / framing shortcuts act on: the curve window's while it has focus.
+func _key_timeline() -> TimelineView:
+	return _curve_win.timeline if _curves_focused() else timeline
+
+
+## "Sync with Sequencer" of the curve editor window (kept in the project metadata).
+func set_curve_sync(on: bool) -> void:
+	set_view_opt("curve_sync", on)
+	_curve_win.set_sync(on)
+
+
+## Rebuilds the curve list from the curve window's row (the sequencer's when synced) and, synced,
+## the selected channel keys (not synced, a key picked in the sequencer adds no curve here).
 func curves_changed() -> void:
-	if curve_view == null or not curve_view.visible:
+	if curve_view == null or not curves_open():
 		return
 	if sequence == null:
 		curve_view.set_curves([])
 		return
-	curve_view.set_curves(CurveView.curves_for(sel, sequence))
+	curve_view.empty_text = _curve_win.empty_text()
+	curve_view.set_curves(CurveView.curves_for(_curve_win.source(), sequence,
+			sel.keys if _curve_win.sync else []))
+	_curve_win.refresh()
+
+
+## The selected channel keys the curve tools act on.
+func _curve_keys() -> Array:
+	return sel.keys.filter(func(k): return not k.item)
+
+
+## Whether a curve tool (curve_tool) has something to act on.
+func curve_tool_ok(tool_name: String) -> bool:
+	var n := _curve_keys().size()
+	match tool_name:
+		"frame_all":
+			return true
+		"reduce_fine", "reduce_medium", "reduce_coarse", "smooth_gaussian", "smooth_butterworth":
+			return n >= 3
+	return n > 0
+
+
+## A curve tool on the selected keys (the curve menu and the curve window's toolbar): framing,
+## interpolation / tangent modes, flatten, weighted, ease to Bezier, reduce, Euler, smooth.
+func curve_tool(tool_name: String) -> void:
+	if sequence == null:
+		return
+	var keys := _curve_keys()
+	var Interp := CineChannel.Interp
+	var TM := CineChannel.TangentMode
+	match tool_name:
+		"frame_selection":
+			curve_view.frame_selection()
+		"frame_all":
+			curve_view.frame_all()
+		"auto":
+			cmd.set_interp(keys, Interp.CUBIC, "", TM.AUTO)
+		"user":
+			cmd.set_interp(keys, Interp.CUBIC, "", TM.USER)
+		"break":
+			cmd.set_interp(keys, Interp.CUBIC, "", TM.BREAK)
+		"linear":
+			cmd.set_interp(keys, Interp.LINEAR)
+		"constant":
+			cmd.set_interp(keys, Interp.CONSTANT)
+		"flatten":
+			cmd.flatten_keys(keys)
+		"weighted":
+			cmd.set_weighted(keys, true)
+		"unweighted":
+			cmd.set_weighted(keys, false)
+		"bezier":
+			cmd.convert_to_bezier(keys)
+		"reduce_fine", "reduce_medium", "reduce_coarse":
+			var tol: float = {"reduce_fine": 0.002, "reduce_medium": 0.01, "reduce_coarse": 0.04}[tool_name]
+			log_line("Reduce keys: %d removed" % cmd.reduce_keys(keys, tol, true))
+		"euler":
+			log_line("Euler filter: %d keys changed" % cmd.euler_filter_keys(keys))
+		"smooth_gaussian":
+			ask_smooth(keys, CineCurveFilter.Smooth.GAUSSIAN)
+		"smooth_butterworth":
+			ask_smooth(keys, CineCurveFilter.Smooth.BUTTERWORTH)
 
 
 ## The curve view's right click menu at a screen position.
 func open_curve_menu(pos: Vector2) -> void:
 	_menu_reset(_menu)
-	var keys := sel.keys.filter(func(k): return not k.item)
-	var none := keys.is_empty()
-	var Interp := CineChannel.Interp
-	var TM := CineChannel.TangentMode
-	_menu_add(_menu, "Cubic (Auto)", func(): cmd.set_interp(keys, Interp.CUBIC, "", TM.AUTO), none, "CurveAuto")
-	_menu_add(_menu, "Cubic (User)", func(): cmd.set_interp(keys, Interp.CUBIC, "", TM.USER), none, "CurveIn")
-	_menu_add(_menu, "Cubic (Break)", func(): cmd.set_interp(keys, Interp.CUBIC, "", TM.BREAK), none, "CurveOut")
-	_menu_add(_menu, "Linear", func(): cmd.set_interp(keys, Interp.LINEAR), none, "CurveLinear")
-	_menu_add(_menu, "Constant", func(): cmd.set_interp(keys, Interp.CONSTANT), none, "CurveConstant")
-	_menu.add_separator()
-	_menu_add(_menu, "Flatten Tangents", func(): cmd.flatten_keys(keys), none)
-	_menu_add(_menu, "Weighted Tangents", func(): cmd.set_weighted(keys, true), none)
-	_menu_add(_menu, "Unweighted Tangents", func(): cmd.set_weighted(keys, false), none)
-	_menu_add(_menu, "Convert Ease to Bezier", func(): cmd.convert_to_bezier(keys), none)
-	_menu.add_separator()
-	for e in [["Reduce Keys (Fine)", 0.002], ["Reduce Keys (Medium)", 0.01], ["Reduce Keys (Coarse)", 0.04]]:
-		var tol: float = e[1]
-		_menu_add(_menu, e[0], func():
-			var n := cmd.reduce_keys(keys, tol, true)
-			log_line("Reduce keys: %d removed" % n), keys.size() < 3)
-	_menu_add(_menu, "Euler Filter", func():
-		log_line("Euler filter: %d keys changed" % cmd.euler_filter_keys(keys)), none)
-	_menu_add(_menu, "Smooth (Gaussian)...", func(): ask_smooth(keys, CineCurveFilter.Smooth.GAUSSIAN), keys.size() < 3)
-	_menu_add(_menu, "Smooth (Butterworth)...", func(): ask_smooth(keys, CineCurveFilter.Smooth.BUTTERWORTH), keys.size() < 3)
-	_menu.add_separator()
-	_menu_add(_menu, "Frame Selection", curve_view.frame_selection, none, null, KEY_F)
-	_menu_add(_menu, "Frame All", curve_view.frame_all, false, null, KEY_A)
-	_menu_check(_menu, "Normalized View", curve_view.normalized, func(): curve_view.set_normalized(not curve_view.normalized))
+	var items := [["Cubic (Auto)", "auto", "CurveAuto"], ["Cubic (User)", "user", "CurveIn"],
+			["Cubic (Break)", "break", "CurveOut"], ["Linear", "linear", "CurveLinear"],
+			["Constant", "constant", "CurveConstant"], [],
+			["Flatten Tangents", "flatten"], ["Weighted Tangents", "weighted"],
+			["Unweighted Tangents", "unweighted"], ["Convert Ease to Bezier", "bezier"], [],
+			["Reduce Keys (Fine)", "reduce_fine"], ["Reduce Keys (Medium)", "reduce_medium"],
+			["Reduce Keys (Coarse)", "reduce_coarse"], ["Euler Filter", "euler"],
+			["Smooth (Gaussian)...", "smooth_gaussian"], ["Smooth (Butterworth)...", "smooth_butterworth"], [],
+			["Frame Selection", "frame_selection", null, KEY_F], ["Frame All", "frame_all", null, KEY_A]]
+	for it in items:
+		if it.is_empty():
+			_menu.add_separator()
+			continue
+		var tool_name: String = it[1]
+		_menu_add(_menu, it[0], func(): curve_tool(tool_name), not curve_tool_ok(tool_name),
+				it[2] if it.size() > 2 else null, it[3] if it.size() > 3 else 0)
+	_menu_check(_menu, "Normalized View", curve_view.normalized, func():
+		curve_view.set_normalized(not curve_view.normalized)
+		_curve_win.refresh())
 	_popup(pos)
 
 
@@ -1907,7 +2008,10 @@ func time_typed(text: String) -> void:
 	var v := Transport.parse_time(text, sequence.fps, show_frames)
 	if not is_nan(v):
 		scrub(v)
-	timeline.grab_focus()
+	if _curves_focused():
+		curve_view.grab_focus()
+	else:
+		timeline.grab_focus()
 
 
 ## The preview plays the playback range, or loops over the selection range when loop_selection
@@ -1965,12 +2069,12 @@ func handle_key(e: InputEventKey) -> bool:
 		"frame_range":
 			frame_play_range()
 		"frame_all":
-			if curve_view.visible:
+			if _curves_focused():
 				curve_view.frame_all()
 			else:
 				timeline.frame_range(0.0, sequence.length)
 		"frame_selection":
-			if curve_view.visible:
+			if _curves_focused():
 				curve_view.frame_selection()
 			else:
 				frame_selection()
@@ -2202,16 +2306,18 @@ func _jump(times: Array, dir: int) -> void:
 
 ## Home: fits the playback range in the view, the whole sequence when no range is set.
 func frame_play_range() -> void:
+	var tl := _key_timeline()
 	if sequence.play_range.y >= 0.0:
-		timeline.frame_range(maxf(sequence.play_range.x, 0.0), sequence.play_range.y)
+		tl.frame_range(maxf(sequence.play_range.x, 0.0), sequence.play_range.y)
 	else:
-		timeline.frame_range(0.0, sequence.length)
+		tl.frame_range(0.0, sequence.length)
 
 
 ## - / =: zooms around the playhead (around the middle of the view when it is out of view).
 func _zoom_key(factor: float) -> void:
-	var x: float = timeline.x_of(time)
-	timeline.smooth_zoom_at(factor, x if x >= 0.0 and x <= timeline.size.x else timeline.size.x * 0.5)
+	var tl := _key_timeline()
+	var x: float = tl.x_of(time)
+	tl.smooth_zoom_at(factor, x if x >= 0.0 and x <= tl.size.x else tl.size.x * 0.5)
 
 
 ## Ctrl + Left / Right: moves the selected keys (else the sections, else the markers) by frames.

@@ -18,7 +18,8 @@ editor/
   timeline_view.gd             룰러, 재생 헤드, 키 레인, 구간 막대, 마커. _draw 한 장 + 자체 히트 테스트
   rows.gd                      아웃라이너와 타임라인이 같이 쓰는 행 배치
   node_info.gd                 인스펙터가 보여 주는 속성 이름 / 그룹 (Property 트랙 이름, "Property" 메뉴)
-  curve_view.gd                커브 에디터 (타임라인 레인 위에 겹쳐 그림, 툴바 Curves)
+  curve_window.gd              커브 에디터 창 (툴바 Curves): 도구, 행 트리, 트랜스포트, 자체 룰러, Sync with Sequencer
+  curve_view.gd                커브 그래프 (커브 에디터 창의 타임라인 레인 위)
   ghosts.gd                    녹화 고스트 겹쳐 보기 (TOOLS 3.4, View > Ghost)
   selection.gd                 선택 상태 (키, 구간, 마커, 트랙 / 바인딩)와 클립보드
   commands.gd                  모든 편집 명령 (Undo / Redo 는 여기만 통한다)
@@ -88,7 +89,7 @@ Layout as UE5 Sequencer (UX review stage U2):
 
 ```
 [Save][Settings] | [AutoKey] | [Snap][v][30 fps v] | [Pilot][Lock][Simulate][View v] | [Stop at gates][Markers v]   status   scene > sequence *
-[+] [Filter rows.......] [  45 ] |  ruler (playhead badge, playback range handles)
+[+] [Filter rows.......] [  45 ] |  ruler (playhead head + frame, playback range handles)
  outliner rows                   |  lanes
 [|<][<k][<][ > ][>][k>][>|][loop] |  [0][0] [=====range slider=====] [246][246] / [246]
 ```
@@ -251,7 +252,8 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   drag on a lane keys that track at the mouse ("Key here"). Frame the selection: F, frame all: A, Home.
   The ruler has labels and ticks at the bottom with minor ticks between them (10, 5 or 2 per label step, at
   least 6 px apart, whole frames when showing frames; ticks on whole seconds are longer), and the playhead's
-  frame badge on top. 재생 헤드가 뷰 밖으로 나가면(Stop, 점프, 재생) 뷰가 따라간다: 재생은 페이지 넘김,
+  head on top (2026-12-21, UE5 style: a tall pentagon pointing down at the playhead line, the current frame
+  right of it in the ruler labels' font and size, white; left of it near the right edge). 재생 헤드가 뷰 밖으로 나가면(Stop, 점프, 재생) 뷰가 따라간다: 재생은 페이지 넘김,
   점프는 가운데로.
 - 키 레인: 키 선택(클릭, Shift / Ctrl 추가, 박스 선택), 드래그 이동(스냅), 복사 / 붙여넣기(헤드 위치 기준), 삭제,
   복제(Alt + 드래그).
@@ -553,6 +555,17 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
   (`Commands.euler_filter_keys`, `smooth_keys`).
   "Linearize" is the Linear interpolation item. Not done: a value snap toggle in the toolbar, curve
   view state saved per sequence.
+- Own window (2026-12-21, as UE5's Curve Editor tab): over the timeline the curves hid which rows they
+  belonged to. "Curves" now opens `editor/curve_window.gd`, a separate window laid out like the
+  sequencer: curve tools on top (Frame, Frame All, Normalized, Auto / User / Break / Linear / Constant,
+  Flatten, Tangents menu, Filters menu; the same actions as the curve menu, `panel.curve_tool`), the
+  breadcrumb "sequence > binding > track > channel" of the shown row, then the row tree (the sequencer's
+  rows: a row without float channels shows no curve and says so) with a filter box, the time field and
+  a transport, and on the right its own ruler / marker strip with the curve view over it and a range bar.
+  "Sync with Sequencer" (checkbox, kept per project): off, the window has its own focused row and its
+  own time zoom / pan; on, a row picked in either editor is picked in the other and the time axes move
+  together. Key selection, rows (expand, filter) and the playhead are always shared. F / A / - / = act
+  on the curve window while it has focus.
 
 ## 10.1 바인딩 위의 서브시퀀스 (2026-12-21, RUNTIME 5.1)
 

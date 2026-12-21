@@ -1,8 +1,8 @@
 @tool
 extends Control
 ## The curve editor (DESIGN_EDITOR 10): float channels of the selected rows as graphs, over the
-## timeline's lanes (the ruler, the playhead and the time zoom stay the timeline's; the selection is
-## the panel's sel.keys with a channel name).
+## lanes of the curve editor window's timeline (curve_window.gd: the ruler, the playhead and the
+## time zoom stay the timeline's; the selection is the panel's sel.keys with a channel name).
 ##
 ## Mouse: click a key to select (Shift adds, Ctrl toggles); drag keys (Shift: one axis, Ctrl: the
 ## value snaps to the grid); drag a tangent handle of a selected cubic key (Alt: break it; a
@@ -44,6 +44,8 @@ var curves: Array = []
 var hidden_curves: Dictionary = {}
 var locked_curves: Dictionary = {}
 var normalized := false
+## Shown while there is no curve.
+var empty_text := "Select a track, a channel or keys to see their curves"
 ## Value at the bottom edge and pixels per value unit (in normalized view: per 0..1).
 var y0 := -1.0
 var vps := 60.0
@@ -76,9 +78,9 @@ func _notification(what: int) -> void:
 # --- curves -------------------------------------------------------------------------------------
 
 ## The curves for a selection: the float channels of the focused row (a binding: all its tracks; a
-## track: its channels, or one group / channel of it) and of the selected channel keys, one curve
-## per section holding the channel.
-static func curves_for(sel, seq: CineSequence) -> Array:
+## track: its channels, or one group / channel of it) and of the selected channel keys (`keys`,
+## null: sel.keys), one curve per section holding the channel.
+static func curves_for(sel, seq: CineSequence, keys: Variant = null) -> Array:
 	var want: Array = []   # [track, channel name]
 	var add := func(t: CineTrack, n: StringName) -> void:
 		for w in want:
@@ -96,7 +98,7 @@ static func curves_for(sel, seq: CineSequence) -> Array:
 			if t != null and not t is CineReferenceTrack:
 				for e in Rows.channel_entries(t):
 					add.call(t, e.name)
-	for k in sel.keys:
+	for k in (sel.keys if keys == null else keys):
 		if not k.item and k.channel != &"":
 			add.call(k.track, k.channel)
 	var out: Array = []
@@ -288,7 +290,7 @@ func _draw() -> void:
 	_draw_legend()
 	if curves.is_empty():
 		var font := get_theme_default_font()
-		draw_string(font, Vector2(12, size.y * 0.5), "Select a track, a channel or keys to see their curves",
+		draw_string(font, Vector2(12, size.y * 0.5), empty_text,
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 13, pal.dim_text)
 
 

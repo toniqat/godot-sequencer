@@ -19,6 +19,8 @@ extends Control
 ## track_base(track) -> the value captured for the track when the preview started (the colours a
 ## gradient section does not key); thumbs (thumbnails.gd) for the Camera Cut row, without it the
 ## cuts are plain bars.
+## The curve editor window's timeline sets ruler_only (only the ruler and the marker strip are drawn,
+## its curve view covers the lanes) and on_scroll (called in place of host.scroll_changed()).
 ## Editor only, no class_name.
 
 const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
@@ -27,11 +29,11 @@ const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 const Palette := preload("res://addons/cine_sequencer/editor/palette.gd")
 
-## The ruler: the playhead's frame badge on top, the time labels at the bottom.
+## The ruler: the playhead's head and frame on top, the time labels at the bottom.
 const RULER_H := 30.0
 const MARKER_H := 16.0
 const HEAD_H := RULER_H + MARKER_H
-## Height of the playhead badge at the top of the ruler.
+## Height of the top part of the ruler, where the playhead's frame number sits.
 const BADGE_H := 15.0
 const KEY_R := 5.0
 const EDGE_PX := 5.0
@@ -98,6 +100,10 @@ var range_handle_px := RANGE_HANDLE_PX
 var t0 := -0.2
 var pps := 100.0
 var scroll_y := 0.0
+## Draws the ruler and the marker strip only (no rows, no thumbnails): the curve editor window.
+var ruler_only := false
+## Called after the rows scrolled (wheel, pan), in place of host.scroll_changed() when set.
+var on_scroll: Callable
 
 var _drag := ""                 # "", scrub, box, keys, sections, edge, ease, slip, marker, range, pan, pending
 var _press_pos := Vector2.ZERO
@@ -304,7 +310,14 @@ func wheel_scroll(e: InputEventMouseButton) -> void:
 	var dir := -1.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
 	var amount := e.factor if e.factor > 0.0 else 1.0
 	set_scroll_y(scroll_y + dir * wheel_px * amount)
-	host.scroll_changed()
+	_scrolled()
+
+
+func _scrolled() -> void:
+	if on_scroll.is_valid():
+		on_scroll.call()
+	else:
+		host.scroll_changed()
 
 
 ## True for a section that covers the whole sequence (the usual single section of a Transform or
@@ -936,7 +949,7 @@ func _mouse_motion(e: InputEventMouseMotion) -> void:
 		t0 -= (e.position.x - _press_pos.x) / pps
 		set_scroll_y(scroll_y - (e.position.y - _press_pos.y))
 		_press_pos = e.position
-		host.scroll_changed()
+		_scrolled()
 		return
 	if _drag == "scrub":
 		var st := t_of(e.position.x)
@@ -1256,8 +1269,9 @@ func _draw() -> void:
 		th.begin_draw()
 	var step := _tick_step()
 	# Rows that scroll, then the pinned block over them.
-	_draw_rows(false, font, small, step)
-	var pin_h: float = host.rows.pinned_h
+	if not ruler_only:
+		_draw_rows(false, font, small, step)
+	var pin_h: float = host.rows.pinned_h if not ruler_only else 0.0
 	if pin_h > 0.0:
 		draw_rect(Rect2(0, head_h, size.x, pin_h), pal.bg)
 		_draw_rows(true, font, small, step)
@@ -1312,22 +1326,32 @@ func _draw() -> void:
 		var w: float = range_handle_px * -e
 		draw_colored_polygon(PackedVector2Array([Vector2(x, hy), Vector2(x + w, hy),
 				Vector2(x + w, ruler_h - 4.0 * u), Vector2(x, ruler_h)]), c)
-	# Playhead: a line, and on top of the ruler a badge with the current frame (seconds when the
-	# panel shows seconds).
-	var hx := x_of(host.time)
-	draw_line(Vector2(hx, badge_h), Vector2(hx, size.y), pal.head, 1.5 * u)
-	var label := time_label(host.time, float(seq.fps), host.show_frames) if host.show_frames \
-			else "%.2f" % host.time
-	var bfs := maxi(small - 1, 8)
-	var bw := maxf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x + 8.0 * u, 14.0 * u)
-	var badge := Rect2(hx - bw * 0.5, 1.0, bw, badge_h - 4.0 * u)
-	draw_rect(badge, pal.head)
-	draw_colored_polygon(PackedVector2Array([Vector2(hx - 3.5 * u, badge.end.y), Vector2(hx + 3.5 * u, badge.end.y),
-			Vector2(hx, badge_h)]), pal.head)
-	draw_string(font, Vector2(badge.position.x, badge.position.y + badge.size.y * 0.5 + bfs * 0.36), label,
-			HORIZONTAL_ALIGNMENT_CENTER, bw, bfs, Color.WHITE)
+	_draw_playhead(font, small, seq)
 	if _tip != "":
 		_draw_tip(font, small)
+
+
+## The playhead (UE5 style): a tall pentagon at the top of the ruler pointing down at the line,
+## and the current frame (seconds when the panel shows seconds) right of it, in the ruler's font
+## and size but white (left of it near the right edge).
+func _draw_playhead(font: Font, fs: int, seq: CineSequence) -> void:
+	var u := ui_scale
+	var hx := x_of(host.time)
+	var hw := 4.5 * u
+	var top := 2.0 * u
+	var tip := ruler_h - range_handle_h
+	var body_end := tip - hw
+	draw_line(Vector2(hx, tip), Vector2(hx, size.y), pal.head, 1.5 * u)
+	draw_colored_polygon(PackedVector2Array([Vector2(hx - hw, top), Vector2(hx + hw, top),
+			Vector2(hx + hw, body_end), Vector2(hx, tip), Vector2(hx - hw, body_end)]), pal.head)
+	var label := time_label(host.time, float(seq.fps), true) if host.show_frames else "%.2f" % host.time
+	var lfs := maxi(fs - 1, 8)   # the ruler's label size (_draw_ruler)
+	var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, lfs).x
+	var x := hx + hw + 3.0 * u
+	if x + w > size.x:
+		x = hx - hw - 3.0 * u - w
+	var y := top + (body_end - top) * 0.5 + lfs * 0.36
+	draw_string(font, Vector2(x, y), label, HORIZONTAL_ALIGNMENT_LEFT, -1, lfs, Color.WHITE)
 
 
 ## The drag's time tooltip, on a dark plate right above the mouse (kept inside the view).
@@ -1367,7 +1391,7 @@ func _minor_count(step: float) -> int:
 
 
 ## Time labels at the bottom of the ruler with a tick each, minor ticks between them; showing
-## frames, the ticks on whole seconds are longer. The top part is left to the playhead badge.
+## frames, the ticks on whole seconds are longer. The top part is left to the playhead's frame.
 func _draw_ruler(font: Font, fs: int, step: float) -> void:
 	draw_rect(Rect2(0, 0, size.x, ruler_h), pal.ruler)
 	var u := ui_scale
@@ -1673,6 +1697,8 @@ static func _condition_label(tr: CineTrack, s: CineSection) -> String:
 
 
 func _thumbs() -> Object:
+	if ruler_only:
+		return null
 	if host != null and host.has_method("cut_thumbs"):
 		return host.cut_thumbs()
 	return host.get("thumbs") if host != null else null

@@ -11,7 +11,8 @@ extends HBoxContainer
 ## the same play_range the ruler handles drag), the last one the sequence length.
 ##
 ## host: the panel (duck typed): sequence, timeline (timeline_view.gd), time, show_frames,
-## set_play_range(a, b), set_length(seconds).
+## set_play_range(a, b), set_length(seconds). timeline: the timeline it follows, unless `timeline`
+## is set here (the curve editor window's own).
 ## Editor only, no class_name.
 
 const TimelineView := preload("res://addons/cine_sequencer/editor/timeline_view.gd")
@@ -25,6 +26,8 @@ const END_PX := 6.0
 const MIN_VIEW := 0.1
 
 var host: Object
+## The timeline whose view the slider shows, null: host.timeline.
+var timeline: Control
 ## Colours (palette.gd), from the editor theme.
 var pal: Dictionary = Palette.DEFAULTS.duplicate()
 
@@ -91,6 +94,12 @@ func _field(tip: String) -> LineEdit:
 	return e
 
 
+func _tl() -> Object:
+	if timeline != null:
+		return timeline
+	return host.timeline if host != null else null
+
+
 func set_sequence_enabled(on: bool) -> void:
 	for e in [play_start, view_start, view_end, play_end, length_edit]:
 		e.editable = on
@@ -104,7 +113,7 @@ func refresh() -> void:
 	if host == null or play_start == null:
 		return
 	var seq: CineSequence = host.sequence
-	var tl: Object = host.timeline
+	var tl: Object = _tl()
 	if seq == null or tl == null:
 		for e in [play_start, view_start, view_end, play_end, length_edit]:
 			if not e.has_focus():
@@ -134,7 +143,7 @@ func _typed(e: LineEdit, text: String) -> void:
 		e.release_focus()
 		refresh()
 		return
-	var tl: Object = host.timeline
+	var tl: Object = _tl()
 	var pb := TimelineView.play_bounds(seq)
 	match e:
 		play_start:
@@ -156,7 +165,7 @@ func _typed(e: LineEdit, text: String) -> void:
 
 ## Seconds the slider spans: the sequence and the view.
 func span() -> Vector2:
-	var tl: Object = host.timeline
+	var tl: Object = _tl()
 	return Vector2(minf(0.0, tl.t0), maxf(host.sequence.length, tl.view_end()))
 
 
@@ -173,7 +182,7 @@ func _t_per_px(sp: Vector2) -> float:
 ## track outside it).
 func slider_hit(x: float) -> String:
 	var sp := span()
-	var tl: Object = host.timeline
+	var tl: Object = _tl()
 	var x0 := _x_of(tl.t0, sp)
 	var x1 := _x_of(tl.view_end(), sp)
 	if absf(x - x0) <= END_PX and x < (x0 + x1) * 0.5:
@@ -186,9 +195,9 @@ func slider_hit(x: float) -> String:
 
 
 func slider_input(event: InputEvent) -> void:
-	if host == null or host.sequence == null or host.timeline == null:
+	if host == null or host.sequence == null or _tl() == null:
 		return
-	var tl: Object = host.timeline
+	var tl: Object = _tl()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var e := event as InputEventMouseButton
 		if e.pressed and e.double_click:
@@ -231,9 +240,9 @@ func _draw_slider() -> void:
 	var sz := slider.size
 	var bar := Rect2(INSET, sz.y * 0.25, maxf(sz.x - 2.0 * INSET, 1.0), sz.y * 0.5)
 	slider.draw_rect(bar, Color(pal.shade, 0.3))
-	if host == null or host.sequence == null or host.timeline == null:
+	if host == null or host.sequence == null or _tl() == null:
 		return
-	var tl: Object = host.timeline
+	var tl: Object = _tl()
 	var sp := span()
 	# The sequence, a little brighter than the space around it.
 	var s0 := _x_of(0.0, sp)
