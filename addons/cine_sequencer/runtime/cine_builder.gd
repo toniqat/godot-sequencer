@@ -233,6 +233,33 @@ func sub_on(binding: CineBinding, start: float, end: float, child: CineSequence,
 	return _sub_section("Sub", start, end, child, opts, tr)
 
 
+## A Path Follow section (RUNTIME 3.7): binding moves along the Path3D bound by path. The position
+## goes from `from` to `to` (ratio or meters by opts.units) over the section, linear unless
+## opts.ease names a preset. opts: units, orient, face, speed_property, speed_scale.
+func path_follow(binding: CineBinding, path: CineBinding, start: float, end: float, from := 0.0, to := 1.0,
+		opts := {}) -> CineSection:
+	var tr: CinePathTrack = null
+	for t in binding.tracks:
+		if t is CinePathTrack:
+			tr = t
+	if tr == null:
+		tr = CinePathTrack.new()
+		binding.tracks.append(tr)
+	var s := CineSection.make(start, end)
+	s.params["path"] = path.id
+	s.params["units"] = str(opts.get("units", "ratio"))
+	s.params["orient"] = str(opts.get("orient", "yaw"))
+	s.params["face"] = str(opts.get("face", "-z"))
+	s.params["speed_property"] = str(opts.get("speed_property", ""))
+	s.params["speed_scale"] = float(opts.get("speed_scale", 1.0))
+	var c := s.ensure_channel(&"position")
+	var ease_name := str(opts.get("ease", ""))
+	c.add_key(0.0, from, CineChannel.Interp.EASE if ease_name != "" else CineChannel.Interp.LINEAR, ease_name)
+	c.add_key(end - start, to, CineChannel.Interp.LINEAR)
+	tr.add_section(s)
+	return s
+
+
 func _sub_section(type_name: String, start: float, end: float, child: CineSequence, opts: Dictionary,
 		on: CineTrack = null) -> CineSection:
 	var tr := on if on != null else _master(type_name)

@@ -26,6 +26,7 @@ const BUILTIN_TRACKS := {
 	"Shot": "res://addons/cine_sequencer/runtime/tracks/shot_track.gd",
 	"Audio": "res://addons/cine_sequencer/runtime/tracks/audio_track.gd",
 	"Animation Player": "res://addons/cine_sequencer/runtime/tracks/anim_player_track.gd",
+	"Path": "res://addons/cine_sequencer/runtime/tracks/path_track.gd",
 }
 
 const BUILTIN_INFO := {
@@ -57,6 +58,10 @@ const BUILTIN_INFO := {
 	# Stage 8: sound clips (master or on a binding), an AnimationPlayer's animations.
 	"Audio": {"menu": "Audio", "order": 900, "master_ok": true, "lanes": true},
 	"Animation Player": {"menu": "Animation Player", "order": 100},
+	# After Transform (it may start from the keys), before project tracks (a walk animation reads
+	# the speed it writes) and Attach.
+	"Path": {"menu": "Path Follow", "order": -100,
+			"section_defaults": {"units": "ratio", "orient": "yaw", "face": "-z", "speed_scale": 1.0}},
 }
 
 static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}

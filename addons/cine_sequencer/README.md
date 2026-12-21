@@ -93,12 +93,13 @@ player.queue_free()
 | `cine_context.gd` | `CineContext` | Per playback state handed to tracks; `bid()` maps a subsequence's binding ids to their scoped / mapped ids (`target`, `adapter` go through it); `speed` (the evaluated sequence's time against the wall clock, audio pitch follows it) |
 | `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order (order, depth, index); `read_binding_at` reads one binding at another time. Subsequences: Sub / Shot children flattened under `Scope`s (child time through the child's warp, origin * offset, scoped ids, own captured state), `gate_markers` / `hold_sections` / `skip_events` in root time (recomputed when a child's Time tracks change), `to_root`, cycle refusal |
 | `cine_player.gd` | `CinePlayer` | The player node |
-| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections, `sub_on(binding, ...)` (a Sub track on a binding); `condition()`, `row_condition()`; `audio()`, `anim_player()` (stage 8) |
+| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections, `sub_on(binding, ...)` (a Sub track on a binding); `path_follow()`; `condition()`, `row_condition()`; `audio()`, `anim_player()` (stage 8) |
 | `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
 | `tracks/transform_track.gd` | `CineTransformTrack` | Location, rotation (euler, optional quaternion slerp), scale, relative to the player origin |
 | `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
 | `tracks/spawn_track.gd` | `CineSpawnTrack` | When a spawnable is in the tree |
 | `tracks/attach_track.gd` | `CineAttachTrack` | Follow another binding's node / socket with an offset |
+| `tracks/path_track.gd` | `CinePathTrack` | "Path Follow": move a Node3D along a Path3D binding (`units` ratio / meters, `orient` path / yaw / keep, `face` -z / +z; channels position, offset, turn), the speed along the path written to `speed_property` (times `speed_scale`) for a walk animation |
 | `tracks/event_track.gd` | `CineEventTrack` | Trigger keys and repeater sections; flags on_scrub, on_skip, editor, reverse |
 | `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion); in a subsequence it changes only the child's speed |
 | `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
@@ -438,6 +439,10 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
   the child's sections additive or relative so it plays from where the actor is. The section's
   `scale_loc`, `scale_rot`, `scale_scale` and `prop_scales` ({property path: factor}) scale what
   the child plays (also on master Sub sections).
+- **Path Follow** (binding row > Add track > Path Follow): the node moves along a Path3D binding
+  (section inspector: `path`, `units` ratio or meters, `orient`, `face`). Key `position` from 0 to 1
+  (or metres). `speed_property` (for example `AnimationTree:parameters/walk/blend_position`) gets
+  the speed along the path in m/s, so the project's walk animation follows; no walk cycle is built in.
 - **Motion Trail** (View menu): the selected binding's path in the 3D view, with its keys as dots
   you can drag.
 - **Check**: the toolbar's Check button counts errors / warnings (missing nodes, unknown eases,

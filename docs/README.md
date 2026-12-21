@@ -477,3 +477,11 @@ godot-sequencer/
   - Checked: 4.7 / 4.5 모두 245 시험, 3198 검사, 0 실패 (새 파일 `test_template.gd` 7개); 골든 PASS; headless 에디터
     프로브 (바인딩 Add 메뉴의 Subsequence, 트랙 / 구간 / 시퀀스 지정, 미리보기에서 1 m 이동, 들어가기 / 나오기) 확인
     후 삭제. Not checked: 실제 화면 (`CHECKLIST.md` F-3).
+- 2026-12-21: 경로 따라가기 트랙 (TODO 채택 기능 4/5, RUNTIME 3.7).
+  - 런타임: `CinePathTrack` (새 파일 `tracks/path_track.gd`, 등록 이름 `Path`, 메뉴 "Path Follow", 순서 -100). 구간
+    `units` 는 사용자 결정대로 구간 옵션 (ratio / meters), `orient` path / yaw / keep, `face` -z / +z, 채널 position /
+    offset / turn. `speed_property` 에 경로 속도(m/s, position 채널 기울기 x 길이, 순수 함수) x `speed_scale`. 블렌드
+    기준은 같은 바인딩 Transform 트랙이 활성이면 그 값, 아니면 캡처값. 빌더 `path_follow`.
+  - 정한 것: 걷기 사이클은 넣지 않는다 (속도 속성으로 프로젝트 애니메이션에 넘김). 경로 노드의 씬 위치를 쓰고 origin 은
+    적용하지 않는다. 에디터 기본 orient 는 yaw (캐릭터).
+  - Checked: 4.7 / 4.5 모두 전체 252 시험 3219 검사 0 실패, 그 뒤 더한 `test_path.gd` 의 편집기 기본값 시험까지 8개 통과 (새 파일 `test_path.gd`). Not checked: 실제 화면 (`CHECKLIST.md` F-4).

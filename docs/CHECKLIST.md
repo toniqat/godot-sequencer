@@ -570,3 +570,14 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
 4. 구간을 더블클릭해 들어갔다가 Back 으로 나온다. 끝나면 `_tmp_jump.tres` 를 지운다.
 
 결과:
+
+### F-4. 경로 따라가기 (RUNTIME 3.7)
+
+1. 데모 월드에 Path3D 를 하나 그리고 (점 3 개 이상), 시퀀스에 그 노드의 바인딩을 만든다.
+2. 캐릭터 바인딩 > Add track > Path Follow. 구간 인스펙터 `path` 에 1 의 바인딩, `position` 키 0 초 0, 끝 1.
+3. 기대: 스크럽하면 캐릭터가 경로를 따라가며 경로 방향을 본다 (`orient` yaw: 똑바로 섬). `units` meters 로 바꾸면 키가
+   미터. Motion Trail 에 경로가 보인다.
+4. `speed_property` 에 캐릭터 아래 노드의 속성(예: AnimationTree 파라미터)을 넣고 재생: 그 값이 속도(m/s)로 바뀐다.
+5. 끝나면 씬과 시퀀스를 되돌린다.
+
+결과:

@@ -151,6 +151,7 @@ addons/cine_sequencer/
 | Sub, Shot | 마스터 | 5장 | |
 | Audio | 바인딩(3D) 또는 마스터 | 구간 = AudioStream, 볼륨 채널 | 8단계. seek 시 재생 위치 맞춤 |
 | AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 8단계. `seek(local_t, true)` 로 평가 |
+| Path Follow | Node3D | 구간 = Path3D 바인딩, `position` 채널 | 3.7 (2026-12-21) |
 
 Implemented (stage 8):
 
@@ -210,6 +211,27 @@ Implemented (stage 8):
 
 Vector3, Color, Transform 은 성분별 채널로 나눈다. 회전은 오일러 채널로 저장하되, 구간 옵션 `quat_interp`가 켜져
 있으면 평가 때 인접 키를 쿼터니언 slerp 한다 (짐벌 문제 회피. 기존 코드의 `slerp` 카메라 회전과 맞추는 용도).
+
+### 3.7 Path Follow 트랙 (2026-12-21)
+
+`CinePathTrack` (등록 이름 `Path`, 메뉴 "Path Follow"). 바인딩 노드를 Path3D 를 따라 움직이는 범용 트랙이다
+(캐릭터의 경로 걷기, 수레, 새). 걷기 사이클은 넣지 않는다: 경로를 따라가는 속도를 속성 하나에 써서 프로젝트의 걷기
+애니메이션(AnimationTree 파라미터 등)이 따라가게 한다.
+
+- 구간 params: `path` (Path3D 바인딩 id), `units` (`ratio` 0..1 또는 `meters`, 구간마다 고름), `orient` (`path`:
+  경로 방향 + 경로의 up / tilt, `yaw`: 월드 위축으로만 돌아 똑바로 섬 (캐릭터, 에디터 기본), `keep`: 노드 회전 유지),
+  `face` (`-z` Godot 앞, `+z` 앞이 +Z 인 모델), `speed_property` (속도를 받을 속성 경로: 노드 자신의 `"speed"`,
+  `"position:y"` 또는 아래 노드의 `"AnimationTree:parameters/walk/blend_position"`), `speed_scale` (곱, 기본 1).
+- 채널: `position`, `offset.x / y / z` (경로 프레임: x 오른쪽, y 위, z 뒤), `turn` (방향을 정한 뒤 위축으로 더
+  도는 각, 도).
+- 프레임은 Rail 리그와 같은 함수 (`CineRigRailTrack.rail_frame`). 경로 노드의 씬 위치를 그대로 쓰고
+  `CinePlayer.origin` 은 적용하지 않는다. 노드의 스케일은 유지.
+- 속도: `position` 채널의 기울기(앞뒤 1/240 초 차분) x 구간 rate (x 경로 길이, ratio 일 때), 절댓값, m/s (시퀀스 시간
+  기준). 시간의 순수 함수. 구간 가중치를 곱하고 겹친 구간은 더한다.
+- 가중치 블렌드의 기준: 같은 바인딩의 Transform 트랙이 지금 활성이면 그것이 쓴 값, 아니면 재생 시작 때 캡처한 값
+  (지난 프레임에 이 트랙이 쓴 값이 아님: seek == 재생). restore 는 transform 과 속도 속성을 돌린다.
+- 순서 -100: Transform(-200) 뒤, 프로젝트 트랙(0, 속도를 읽는 걷기 애니메이션)과 Attach(200) 앞.
+- 빌더: `CineBuilder.path_follow(binding, path_binding, start, end, from, to, opts)`.
 
 ## 4. 평가
 
