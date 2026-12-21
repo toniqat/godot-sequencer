@@ -5,7 +5,7 @@ Unity Timeline. A sequence is a resource (`.tres`) with bindings, tracks, sectio
 `CinePlayer` node evaluates it as a pure function of time, so seeking anywhere gives the same result
 as playing up to that point.
 
-Status: stages 1 to 8 of `docs/ROADMAP.md` are done: runtime core, demo project, timeline editor,
+Status: stages 1 to 8 of the plan are done: runtime core, demo project, timeline editor,
 camera tools (noise, shake, impulse, haptics, rigs), curve editor, subsequences / shots / takes, and
 the polish stage (time editing, folders, Motion Trail, checks, movie render, live link, rebindable
 shortcuts, Audio and AnimationPlayer tracks, copies). Some editor features are checked only
@@ -621,6 +621,9 @@ exclude_filter="addons/cine_tools/*, addons/cine_sequencer/editor/*, addons/cine
 ```
 
 ## Editor checks (need a person at the editor)
+
+The full list of checks left, every stage, with steps and a result line for each: `docs/CHECKLIST.md`
+(Korean). The two stages below are the original English notes.
 
 ### Stage 0
 

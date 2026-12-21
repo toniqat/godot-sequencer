@@ -4,12 +4,16 @@ A cutscene sequencer for the Godot editor, in the style of the Unreal Engine 5 L
 Timeline: a timeline panel with bindings, tracks, sections and keys, camera cuts with blends, camera rigs, a curve
 editor, subsequences, and a runtime player that evaluates a sequence as a pure function of time.
 
-Status: runtime core done (stage 1): data model, evaluator, built-in tracks, camera cuts, player,
-code builder, headless tests. Tools stage 1 done (stage 2): take recorder and golden tests.
-Vertical slice done (stage 3): a demo project with its own tracks and two cutscenes, one ported
-from await / tween code and checked frame by frame against it. Timeline editor done (stage 4):
-outliner, timeline with keys, sections and markers, keying from the inspector and auto key,
-undo / redo, save. Camera tools (viewport lock, rigs, noise) are next. See `docs/ROADMAP.md`.
+Status: stages 1 to 8 are implemented and pass the headless tests on Godot 4.7 and 4.5.
+Runtime core (stage 1): data model, evaluator, built-in tracks, camera cuts, player, code builder.
+Tools (stage 2): take recorder and golden tests. Vertical slice (stage 3): a demo project with its
+own tracks and two cutscenes, one ported from await / tween code and checked frame by frame against
+it. Timeline editor (stage 4): outliner, timeline with keys, sections and markers, keying from the
+inspector and auto key, undo / redo, save. Camera tools (stage 5): viewport pilot and lock, rigs,
+noise, guides. Curve editor (stage 6). Subsequences, shots and takes (stage 7). Polish (stage 8):
+time editing, folders, motion trail, checks, movie render, live link, rebindable shortcuts, audio
+and AnimationPlayer tracks, copy / paste. What is left is checking the editor by hand on a real
+screen: `docs/CHECKLIST.md`.
 
 Requires Godot 4.5 or later (developed on 4.7). MIT license.
 
@@ -17,9 +21,9 @@ Requires Godot 4.5 or later (developed on 4.7). MIT license.
 
 | Path | Role |
 |---|---|
-| `docs/` | Development plan (Korean). Start at `docs/README.md`, then `docs/ROADMAP.md` |
+| `docs/` | Development plan (Korean). Start at `docs/README.md`, then `docs/CHECKLIST.md` (what is left) |
 | `addons/cine_sequencer/` | The plugin: `runtime/` ships with the game, `editor/` is editor only. Usage: its `README.md` |
-| `addons/cine_tools/` | Development only add-on: take recorder and golden tests (live link planned). Usage: its `README.md` |
+| `addons/cine_tools/` | Development only add-on: take recorder and golden tests (the live link is in `cine_sequencer` itself). Usage: its `README.md` |
 | `demo/` | A project using the plugin: its own tracks (pose, dialogue, fade), a character adapter, two demo cutscenes. Its `README.md` |
 | `tests/` | Headless unit tests, the test sequence and scene, the golden recording |
 | `.github/workflows/release.yml` | Pushing a tag `vX.Y.Z` (= `plugin.cfg` version) runs the tests and publishes the add-on zip as a GitHub Release, which the editor updater installs (`addons/cine_sequencer/README.md`, "Updating") |

@@ -10,15 +10,15 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | 파일 | 내용 | 읽는 시점 |
 |---|---|---|
 | `README.md` (이 파일) | 확정된 결정, 저장소 구성, 작업 규칙, 열린 질문, 진행 기록 | 항상 먼저 |
-| `ROADMAP.md` | 단계별 할 일과 완료 기준 (체크박스) | 항상. 지금 단계만 자세히 |
+| `CHECKLIST.md` | 남은 일: 사람이 에디터에서 확인할 항목의 절차와 결과 칸 | 항상. 남은 일은 여기만 |
 | `DESIGN_RUNTIME.md` | 데이터 모델, 평가 원칙, 바인딩, `CinePlayer`, 확장 API, 빌더, export | 런타임 / 트랙 작업 전 |
 | `DESIGN_CAMERA.md` | 컷, 블렌드, 리그(레일 / 오빗 / 프레이밍 / 룩앳), 노이즈, 쉐이크, 임펄스 | 카메라 작업 전 |
 | `DESIGN_EDITOR.md` | 패널, 타임라인, 커브, 뷰포트 락 / Pilot, 미리보기 상태 복구, 편의 기능 | 에디터 UI 작업 전 |
 | `TOOLS.md` | 별도 애드온 `cine_tools`: Take Recorder, 골든 테스트, 라이브 링크 | 도구 작업 전 |
 | `MANUAL.md` | 사용 설명서 한국어 요약 (원문: `addons/cine_sequencer/README.md`) | 플러그인을 쓸 때 |
 
-같은 내용을 두 문서에 쓰지 않습니다. `ROADMAP.md`는 "무엇을"만 쓰고 "어떻게"는 설계 문서의 절을 가리킵니다
-(예: `(RUNTIME 4.2)`).
+같은 내용을 두 문서에 쓰지 않습니다. `CHECKLIST.md`는 확인 절차만 쓰고 동작의 근거는 설계 문서의 절을 가리킵니다
+(예: `(RUNTIME 4.2)`). 1 ~ 8단계 구현은 끝나서 `ROADMAP.md`는 지웠습니다 (단계 순서와 한 일은 진행 기록).
 
 ## 확정된 결정 (사용자)
 
@@ -59,7 +59,7 @@ godot-sequencer/
 
 ## 작업 규칙 (다른 세션용)
 
-- 시작 전에 이 파일과 `ROADMAP.md`를 읽는다. 그다음 지금 단계가 가리키는 설계 문서를 읽는다.
+- 시작 전에 이 파일과 `CHECKLIST.md`를 읽는다. 그다음 작업이 가리키는 설계 문서를 읽는다.
 - 코드, 주석, 폴더 `README.md`, 저장소 루트 `README.md`는 영어. 이 `docs/` 폴더만 한국어.
 - 글에 em dash를 쓰지 않는다.
 - 파일을 추가 / 수정하면 그 폴더의 `README.md`를 갱신한다.
@@ -77,8 +77,8 @@ godot-sequencer/
   `editor_plugins/enabled`에 잠시 추가)으로 `--headless --editor`에서 패널을 직접 돌리고 `PROBE` 줄을 출력한 뒤
   삭제한다. 프로브가 저장하는 씬 / 시퀀스는 복사본으로 한다. 4.5 에디터로 연 뒤에는 4.7 이 쓴 `.tscn` / `.tres`가
   4.5 형식으로 다시 저장될 수 있으니 `git status`를 보고 되돌린다.
-- 단계마다 "완료 기준"을 실제로 확인한다. 끝난 항목 / 단계는 `ROADMAP.md`에서 지우고 진행 기록에 남긴다. 확인 못
-  한 것은 남겨 두고 이유를 진행 기록에 적는다.
+- 확인이 끝난 `CHECKLIST.md` 항목은 거기서 지우고 결과를 진행 기록에 남긴다. 안 된 항목은 고치거나 설계 문서를
+  고친 뒤 남겨 두고 이유를 진행 기록에 적는다. 새 기능을 채택하면 아래 "후보 기능"에서 지우고 진행 기록에 적는다.
 - 데모 자산 재생성: `-s res://demo/build_demo.gd` (`demo/cutscenes/sequences.gd`를 고친 뒤). 골든 회귀(실제 프레임):
   `-s res://tests/run_golden.gd [-- --case=standard|pickup] [--update]`.
 - `-s`로 도는 스크립트에서 프로젝트 등록(`register()`)을 했으면 `quit()` 전에 `CineRegistry.clear()` (RUNTIME 6).
@@ -87,8 +87,23 @@ godot-sequencer/
 
 ## 열린 질문 (진행 중 사용자에게 확인)
 
-- 오디오를 시퀀서에서 어디까지 다룰지. 지금 계획은 Audio 트랙을 8단계로 미룸.
 - 배포 형태: 저장소에서 `addons/` 복사, 릴리스 zip, Godot Asset Library 등록 중 무엇을 지원할지.
+
+## 후보 기능 (채택 전)
+
+채택하면 여기서 지우고 진행 기록에 남긴다.
+
+| 기능 | 출처 | 메모 |
+|---|---|---|
+| 카메라 우선순위 기반 자동 전환 (게임플레이 중 가상 카메라) | Cinemachine Brain | 컷씬 밖 게임 카메라까지 맡기는 것. 범위가 크다 |
+| 조건부 구간 / 트랙 (플래그에 따라 평가) | UE 5.5 Conditions | 지금은 코드가 분기하고 시퀀스를 나눈다 |
+| Template Sequence (바인딩 하나짜리 재사용 시퀀스) | UE | 서브시퀀스 + 바인딩 맵으로 대체 가능 |
+| 시퀀스 디렉터 (이벤트를 그래프로) | UE Sequence Director | 이벤트는 이름으로 코드에 넘긴다 |
+| 온이온 스킨 (앞뒤 프레임 고스트) | 애니메이션 툴 | Motion Trail 로 일부 대체 |
+| 자막 / 로컬라이즈 트랙 | Unity / UE | 대사는 프로젝트 트랙의 몫. 범용화는 수요가 생기면 |
+| 걷기 사이클 / 경로 따라 걷기 트랙 | 게임별 구현 | 캐릭터 구조에 의존. 데모에 예제로만 |
+| FBX / glTF 카메라 가져오기 | UE | |
+| 커브 필터 (스무딩, 오일러 필터) | UE Curve Editor | 키 줄이기만 넣는다 |
 
 ## 진행 기록
 
@@ -378,3 +393,30 @@ godot-sequencer/
     오류가 난 시험 파일은 건너뛰고도 "0 failed" 라고 한다.
   - Not checked: Godot 4.5, 실제 화면 / 소리 / 실행 중 게임과의 연결: ROADMAP "8단계" GUI 항목. 완료 기준(설명서만
     보고 새 컷씬 만들기)은 사람이 해 봐야 한다.
+- 2026-12-21: Godot 4.5 단위 시험 (D10, U1 / U2 / 5단계 / 8단계 항목).
+  - 4.5 에서 208 시험 모두 통과했지만 종료 시 "13 resources still in use" 와 segfault. 원인은 시험 러너: 시험을
+    `t.call()` 로 부르고 기다리지 않아, 프레임을 두 번 `await` 하는 시험 3개(`test_editor.gd` 의 sections_and_markers,
+    color_component_tracks, sub_tracks)가 끝나기 전에 `after_each` / 검사 수 집계 / 해제가 일어났다. 4.5 는 멈춘
+    코루틴의 객체를 해제하면 새고, 4.7 은 조용했다. await 뒤의 검사는 결과에 들어가지 않고 있었다.
+  - 고침: `run_tests.gd` 가 `await t.call(mname)`. 로드 안 되는 시험 파일(파싱 오류)은 실패 1건으로 센다 (12-20 에
+    적은 러너 약점 중 하나). 실행 중 GDScript 오류를 실패로 잡는 것은 아직 안 함.
+  - Checked: 4.7 / 4.5 모두 208 시험, 3009 검사 (전에는 3004: await 뒤 5개가 새로 집계), 0 실패, 4.5 종료 깨끗함;
+    일부러 깨뜨린 시험 파일이 FAIL 로 보고됨; 4.5 headless 에디터 시작에 스크립트 오류 없음, 4.5 가 다시 저장한 파일 없음.
+  - 4.5 에는 `EditorSettings.add_shortcut` 이 없다 (`ClassDB` 로 확인, 4.7 에는 있음). 패널은 `has_method` 로 보고
+    건너뛰므로 4.5 에서는 기본 키로 동작하고 Editor Settings 에서 다시 지정할 수 없다 (설계대로, EDITOR 13).
+- 2026-12-21: `docs/CHECKLIST.md` 추가. ROADMAP 의 사람 확인 항목(0, 4 ~ 8단계, U1 ~ U5)마다 준비, 순서, 기대 결과,
+  결과 칸. 루트 `README.md` 의 낡은 상태 문장("Camera tools are next", "live link planned")을 1 ~ 8단계 구현 완료로
+  고침.
+- 2026-12-21: `ROADMAP.md` 삭제. 1 ~ 8단계 구현이 끝나 남은 것은 사람 확인 항목뿐이었고, 그것은 `CHECKLIST.md`에
+  옮겼다. "후보 기능" 표는 이 파일로, ROADMAP 의 완료 기준("됨 / 안 됨 + 대안", 설계 문서 갱신)은 `CHECKLIST.md`로.
+- 2026-12-21: 시험 러너가 시험 중 오류를 검사 (사용자 결정: 안 B, 예상 오류는 선언).
+  - 알게 된 것: 시험 중 스크립트 오류는 그 함수만 멈추고 부른 쪽은 계속 가서, 그 시험은 검사 수만 적게 `ok` 였다.
+    `Logger` 의 `error_type` 으로 `push_error`(0), 경고(1), 스크립트 오류(2)를 구별할 수 있다 (4.5, 4.7 같음).
+  - `run_tests.gd`: `ErrorLog extends Logger` (Mutex), 시험마다 `before_each` 부터 시험 뒤 한 프레임까지의 오류를 모아
+    `_check_errors`. 스크립트 오류는 항상 실패, `push_error` 는 선언한 것만 허용, 선언한 것이 안 나오거나 횟수가 다르면
+    실패. `test_base.gd`: `expect_error(part, count := 1)` (선언 하나가 검사 하나).
+  - 일부러 내던 오류 6건에 선언 추가: `test_editor` / `test_extension` (authored 덮어쓰기 거절), `test_player` (필수
+    바인딩), `test_subsequence` (순환), `test_tools` (잘못된 sampler 2건). 숨어 있던 스크립트 오류는 없었다.
+  - Checked: 4.7 / 4.5 모두 208 시험, 3015 검사, 0 실패. 임시 시험 파일로 다섯 경우(스크립트 오류, 선언 안 한 오류,
+    안 나온 선언, await 뒤 오류, 선언대로 나온 오류) 확인 후 삭제.
+- 2026-12-21: 열린 질문에서 오디오 범위 항목을 지움 (8단계에서 Audio 트랙이 들어가 답이 나왔다).
