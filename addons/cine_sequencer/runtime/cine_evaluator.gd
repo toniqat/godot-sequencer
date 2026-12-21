@@ -39,6 +39,9 @@ class Scope:
 	var cuts := false
 	## Gate markers of the child in root time (first pass).
 	var gates: Array[CineMarker] = []
+	## Value scales of the section and the scopes above (RUNTIME 5.1): {loc, rot, scale: float,
+	## props: {property path: float}}. Empty when every scale is 1.
+	var scales: Dictionary = {}
 
 
 ## True when the conditions of a scope's Sub / Shot track, section and row hold (and its parents').
@@ -88,7 +91,7 @@ func build(seq: CineSequence) -> void:
 
 func _add_seq(seq: CineSequence, scope: Scope, stack: Array, idx: Array) -> void:
 	for b in seq.bindings:
-		_add_binding(b, [], [], idx, scope)
+		_add_binding(b, [], [], idx, scope, stack)
 	for t in seq.master_tracks:
 		if t == null:
 			continue
@@ -101,7 +104,10 @@ func _add_seq(seq: CineSequence, scope: Scope, stack: Array, idx: Array) -> void
 				_add_scope(e, t, i, scope, stack, idx)
 
 
-func _add_scope(owner: Dictionary, t: CineSubTrack, i: int, parent: Scope, stack: Array, idx: Array) -> void:
+## owner_binding: the scoped id of the binding a Sub track sits on (RUNTIME 5.1): the child's first
+## binding plays on it unless binding_map says otherwise. &"" for master Sub / Shot tracks.
+func _add_scope(owner: Dictionary, t: CineSubTrack, i: int, parent: Scope, stack: Array, idx: Array,
+		owner_binding: StringName = &"") -> void:
 	var s: CineSection = t.sections[i]
 	var child := CineSubTrack.sequence_of(s)
 	if child == null:
@@ -121,8 +127,14 @@ func _add_scope(owner: Dictionary, t: CineSubTrack, i: int, parent: Scope, stack
 	sc.prefix = (parent.prefix if parent != null else "") + "%s@%d/" % [t.id, i]
 	sc.owner_entry = owner
 	sc.cuts = t.promotes_cuts() and (parent == null or parent.cuts)
+	sc.scales = CineSubTrack.combined_scales(s, parent.scales if parent != null else {})
 	var bmap: Dictionary = s.params.get("binding_map", {})
+	var first: CineBinding = CineSubTrack.template_binding(child) if owner_binding != &"" else null
 	for b in child.all_bindings():
+		if b == first and bmap.get(b.id, bmap.get(String(b.id), "")) == "":
+			sc.id_map[b.id] = owner_binding
+			sc.mapped[b.id] = true
+			continue
 		var to: Variant = bmap.get(b.id, bmap.get(String(b.id)))
 		if to != null and str(to) != "":
 			sc.id_map[b.id] = scoped_id(parent, StringName(str(to)))
@@ -171,7 +183,7 @@ func _sync_warps() -> void:
 				_holds.append([s, end_t, e])
 
 
-func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope) -> void:
+func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope, stack: Array) -> void:
 	if b == null:
 		return
 	var id := scoped_id(scope, b.id)
@@ -181,11 +193,16 @@ func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array,
 	ids.append(id)
 	for t in b.tracks:
 		if t != null:
-			entries.append({"track": t, "binding": id, "chain": chain, "chain_ids": ids, "order": t.get_order(),
-					"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope})
+			var e := {"track": t, "binding": id, "chain": chain, "chain_ids": ids, "order": t.get_order(),
+					"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope}
+			entries.append(e)
 			idx[0] += 1
+			if t is CineSubTrack:
+				# A subsequence on a binding (UE Template Sequence): its first binding plays on this one.
+				for i in t.sections.size():
+					_add_scope(e, t, i, scope, stack, idx, id)
 	for c in b.children:
-		_add_binding(c, chain, ids, idx, scope)
+		_add_binding(c, chain, ids, idx, scope, stack)
 
 
 ## The id a binding of a scope plays under (the id itself at the root).
@@ -350,6 +367,7 @@ func evaluate(t: float, ctx: CineContext) -> void:
 		ctx.speed = st.speed
 		ctx.id_map = sc.id_map
 		ctx.pre = sc.pre
+		ctx.value_scale = sc.scales
 		var saved_cam := ctx.camera_out
 		var saved_cam_id := ctx.camera_binding
 		if st.wrapped and track is CineEventTrack:
@@ -372,6 +390,7 @@ func evaluate(t: float, ctx: CineContext) -> void:
 		ctx.speed = root_speed
 		ctx.id_map = {}
 		ctx.pre = root_pre
+		ctx.value_scale = {}
 	ctx.current_binding = &""
 
 

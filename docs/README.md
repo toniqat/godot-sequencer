@@ -464,3 +464,16 @@ godot-sequencer/
   - Checked: 4.7 / 4.5 모두 238 시험, 3175 검사, 0 실패 (새 파일 `test_conditions.gd` 11개). headless 에디터 프로브
     (조건 넣기, View 메뉴 플래그 항목과 토글, 대화상자, 행 메뉴, Undo) 확인 후 삭제. Not checked: 실제 화면
     (`CHECKLIST.md` F-2).
+- 2026-12-21: 바인딩 위 서브시퀀스와 값 배율 (TODO 채택 기능 3/5, RUNTIME 5.1).
+  - 런타임: Sub 트랙이 바인딩에도 (`master_ok`). 자식의 첫 바인딩이 그 바인딩 위에서 돈다 (평가기가 `binding_map`
+    항목처럼 매핑, 명시 항목이 이김). Sub 구간 params `scale_loc` / `scale_rot` / `scale_scale` / `prop_scales`
+    (중첩이면 곱, `ctx.value_scale`, `CineTrack.mix` 의 `k` / `around`). `CineSubTrack.template_binding` /
+    `combined_scales` / `sub_tracks_of` (순환 검사, 미리보기 지문, 라이브 사본이 바인딩 Sub 도 봄). 빌더 `sub_on`.
+  - 에디터: 바인딩 Add track 메뉴에 Subsequence, 검사 패널이 자식 바인딩 없음(경고) / 여러 개(info)를 알림.
+  - 발견 -> 고침: Transform 트랙 기저가 `Basis(q).scaled(scl)` (부모 축 스케일)라 돌아간 노드의 불균일 스케일이 틀렸다
+    (값 배율 시험이 앞 시험의 135도 회전을 이어받아 드러남). `Basis(q) * Basis.from_scale(scl)`. 회귀 시험 추가.
+    골든 3 사례 PASS (균일 스케일뿐이라 영향 없음).
+  - 정한 것: 값 배율은 상수 (키 애니메이션 안 함). 위치 / 회전 0 기준, 스케일 1 기준.
+  - Checked: 4.7 / 4.5 모두 245 시험, 3198 검사, 0 실패 (새 파일 `test_template.gd` 7개); 골든 PASS; headless 에디터
+    프로브 (바인딩 Add 메뉴의 Subsequence, 트랙 / 구간 / 시퀀스 지정, 미리보기에서 1 m 이동, 들어가기 / 나오기) 확인
+    후 삭제. Not checked: 실제 화면 (`CHECKLIST.md` F-3).

@@ -408,6 +408,27 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
   `CineTimeWarp`: the section's local time is the child's clock). Not done: the editor rendering scopes as nested
   rows.
 
+### 5.1 바인딩 위의 서브시퀀스와 값 배율 (2026-12-21, UE Template Sequence 대신)
+
+UE 의 Template Sequence(바인딩 하나짜리 재사용 시퀀스)는 새 에셋 종류를 만들지 않고 지금의 Sub 위에 얹는다.
+
+- Sub 트랙을 바인딩에도 둘 수 있다 (레지스트리 `master_ok`). 바인딩 위 Sub 구간의 자식은 **첫 바인딩**
+  (`CineSubTrack.template_binding`, `bindings[0]`)이 그 바인딩 위에서 돈다: 평가기가 `binding_map` 에 그 항목을 쓴 것처럼
+  매핑한다 (`_add_scope` 의 `owner_binding`). 저장되는 `binding_map` 은 그대로이고, 거기 명시한 항목이 있으면 그것이
+  이긴다. 다른 자식 바인딩은 보통 Sub 처럼 자기 범위 id 로 해석된다 (검사 패널이 info 로 알림, 자식에 바인딩이 없으면
+  경고). 매핑된 자식 바인딩의 하위 바인딩(`children`)은 그 노드 아래에서 찾는다. Shot 은 마스터 전용 그대로.
+- 자식의 Transform 키는 보통 그 시퀀스의 origin 기준 절대값이므로, 어디서나 쓰는 템플릿은 구간 `blend` 를 additive /
+  relative 로 둔다 (지금 위치 위에 "2 m 위로").
+- **값 배율** (구간 params, 상수. 키 애니메이션은 하지 않음): `scale_loc`, `scale_rot`, `scale_scale` (기본 1) 과
+  `prop_scales` (`{속성 경로: 배율}`). 위치 / 회전은 0 기준으로 곱하고 스케일은 1 기준 (`1 + (v - 1) * k`), 속성은
+  0 기준 (float 성분만). 채널 표본에 곱한 뒤 섞는다 (`CineTrack.mix` 의 `k`, `around`). quat_interp 회전은 각도에
+  곱한다. 중첩된 서브시퀀스의 배율은 곱해진다 (`Scope.scales`, `CineSubTrack.combined_scales`). 평가 중
+  `ctx.value_scale` 에 들어가고 (`scale_of`, `prop_scale`), 마스터 Sub 에서도 같게 동작한다.
+- 순환 검사, 미리보기 세션 지문, 라이브 사본, 조건 플래그 목록은 바인딩의 Sub 트랙도 본다 (`CineSubTrack.sub_tracks_of`).
+- 빌더: `CineBuilder.sub_on(binding, start, end, child, opts)`.
+- 함께 고침: Transform 트랙이 기저를 `Basis(q).scaled(scl)` (부모 축으로 스케일)로 만들어, 돌아간 노드의 불균일
+  스케일이 틀렸다. `Basis(q) * Basis.from_scale(scl)` (Node3D 와 같은 순서)로 바꿈.
+
 ## 6. 확장 API (범용성의 핵심, D1)
 
 플러그인은 게임 코드를 절대 참조하지 않는다. 프로젝트 쪽 등록 스크립트가 시작 시 1회 등록한다

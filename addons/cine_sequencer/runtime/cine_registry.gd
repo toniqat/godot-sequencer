@@ -51,7 +51,8 @@ const BUILTIN_INFO := {
 			"section_defaults": {"targets": [], "yaw_space": "world", "fit": "distance"}},
 	"Rig Look-at": {"menu": "Camera/Rig/Look-at", "order": 270},
 	# Subsequences: the track itself does nothing, its child's tracks keep their own order.
-	"Sub": {"menu": "Subsequence", "order": -500, "master": true},
+	# Sub on a binding: the child's first binding plays on it (UE Template Sequence).
+	"Sub": {"menu": "Subsequence", "order": -500, "master_ok": true},
 	"Shot": {"menu": "Shot", "order": -500, "master": true},
 	# Stage 8: sound clips (master or on a binding), an AnimationPlayer's animations.
 	"Audio": {"menu": "Audio", "order": 900, "master_ok": true, "lanes": true},

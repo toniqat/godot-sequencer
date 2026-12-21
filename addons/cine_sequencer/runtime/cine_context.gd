@@ -34,6 +34,9 @@ var targets: Dictionary = {}
 ## While a subsequence's track evaluates: its binding ids -> the ids they play under (see bid()).
 ## Empty at the root.
 var id_map: Dictionary = {}
+## While a subsequence's track evaluates: the value scales of its Sub sections (RUNTIME 5.1,
+## {loc, rot, scale, props: {path: k}}), empty at the root. Transform and Property tracks apply them.
+var value_scale: Dictionary = {}
 ## binding id -> Object returned by the binding's adapter factory
 var adapters: Dictionary = {}
 ## binding id -> spawned instance (kept even while removed from the tree by a Spawn track)
@@ -162,6 +165,19 @@ func read_flag(flag_name: StringName) -> bool:
 	if d is Dictionary:
 		return bool(d.get(flag_name, d.get(String(flag_name), false)))
 	return false
+
+
+## A value scale of the subsequence being evaluated: "loc", "rot", "scale" (1 when none).
+func scale_of(kind: String) -> float:
+	return float(value_scale.get(kind, 1.0)) if not value_scale.is_empty() else 1.0
+
+
+## The value scale of a property path in the subsequence being evaluated (1 when none).
+func prop_scale(path: String) -> float:
+	if value_scale.is_empty():
+		return 1.0
+	var props: Dictionary = value_scale.get("props", {})
+	return float(props.get(path, 1.0))
 
 
 func is_gate_open(gate_name: StringName) -> bool:

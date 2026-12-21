@@ -219,8 +219,23 @@ func shot(start: float, end: float, child: CineSequence, opts := {}) -> CineSect
 	return _sub_section("Shot", start, end, child, opts)
 
 
-func _sub_section(type_name: String, start: float, end: float, child: CineSequence, opts: Dictionary) -> CineSection:
-	var tr := _master(type_name)
+## A Sub section on a binding (RUNTIME 5.1, UE Template Sequence): the child's first binding plays
+## on `binding`. opts as sub(), plus scale_loc, scale_rot, scale_scale (float) and prop_scales
+## ({property path: float}).
+func sub_on(binding: CineBinding, start: float, end: float, child: CineSequence, opts := {}) -> CineSection:
+	var tr: CineSubTrack = null
+	for t in binding.tracks:
+		if t is CineSubTrack and not t is CineShotTrack:
+			tr = t
+	if tr == null:
+		tr = CineSubTrack.new()
+		binding.tracks.append(tr)
+	return _sub_section("Sub", start, end, child, opts, tr)
+
+
+func _sub_section(type_name: String, start: float, end: float, child: CineSequence, opts: Dictionary,
+		on: CineTrack = null) -> CineSection:
+	var tr := on if on != null else _master(type_name)
 	var s := CineSection.make(start, end)
 	s.clip_in = float(opts.get("clip_in", 0.0))
 	s.rate = float(opts.get("rate", 1.0))
@@ -228,7 +243,7 @@ func _sub_section(type_name: String, start: float, end: float, child: CineSequen
 	s.post = opts.get("post", CineSection.Extrap.NONE)
 	if child != null:
 		s.params["sequence"] = child
-	for k in ["loop", "binding_map", "offset", "takes", "take_index"]:
+	for k in ["loop", "binding_map", "offset", "takes", "take_index", "scale_loc", "scale_rot", "scale_scale", "prop_scales"]:
 		if opts.has(k):
 			s.params[k] = opts[k]
 	tr.add_section(s)

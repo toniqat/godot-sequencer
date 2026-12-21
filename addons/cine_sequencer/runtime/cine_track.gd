@@ -217,7 +217,8 @@ func active_at(t: float) -> Array:
 ## absolute: weighted average, the missing weight is filled with base.
 ## additive: value * weight added on top.
 ## relative: like absolute, but the value is an offset from the result at the section start.
-func mix(active: Array, channel_name: StringName, base: float) -> float:
+## k: a value scale (RUNTIME 5.1): each sample becomes around + (value - around) * k.
+func mix(active: Array, channel_name: StringName, base: float, k := 1.0, around := 0.0) -> float:
 	var abs_sum := 0.0
 	var w_sum := 0.0
 	var add := 0.0
@@ -229,12 +230,14 @@ func mix(active: Array, channel_name: StringName, base: float) -> float:
 			continue
 		found = true
 		var v := c.sample(a.local_t)
+		if k != 1.0:
+			v = around + (v - around) * k
 		var w: float = a.weight
 		match s.blend:
 			CineSection.Blend.ADDITIVE:
 				add += v * w
 			CineSection.Blend.RELATIVE:
-				var ref := _mix_without_relative(active_at(s.start), channel_name, base)
+				var ref := _mix_without_relative(active_at(s.start), channel_name, base, k, around)
 				abs_sum += (ref + v) * w
 				w_sum += w
 			_:
@@ -250,12 +253,12 @@ func mix(active: Array, channel_name: StringName, base: float) -> float:
 	return result + add
 
 
-func _mix_without_relative(active: Array, channel_name: StringName, base: float) -> float:
+func _mix_without_relative(active: Array, channel_name: StringName, base: float, k := 1.0, around := 0.0) -> float:
 	var filtered: Array = []
 	for a in active:
 		if a.section.blend != CineSection.Blend.RELATIVE:
 			filtered.append(a)
-	return mix(filtered, channel_name, base)
+	return mix(filtered, channel_name, base, k, around)
 
 
 ## True when any active section has the channel (so the track should write that value).

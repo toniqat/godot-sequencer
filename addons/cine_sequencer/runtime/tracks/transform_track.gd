@@ -53,27 +53,36 @@ func evaluate(_t: float, active: Array, target: Object, ctx: CineContext) -> voi
 		base = captured
 	else:
 		base = _read_local(target, ctx)
-	_write_local(target, compose(active, base), ctx)
+	var ks := Vector3(ctx.scale_of("loc"), ctx.scale_of("rot"), ctx.scale_of("scale"))
+	_write_local(target, compose(active, base, ks), ctx)
 
 
-## Mixed local transform of the active sections over base.
-func compose(active: Array, base: Transform3D) -> Transform3D:
+## Mixed local transform of the active sections over base. ks: value scales of location,
+## rotation and scale (RUNTIME 5.1: location and rotation around 0, scale around 1).
+func compose(active: Array, base: Transform3D, ks := Vector3.ONE) -> Transform3D:
 	var bp := base.origin
 	var bs := base.basis.get_scale()
 	var br := base.basis.orthonormalized().get_euler(EULER_ORDER_YXZ) * (180.0 / PI)
-	var pos := Vector3(mix(active, LOC[0], bp.x), mix(active, LOC[1], bp.y), mix(active, LOC[2], bp.z))
-	var scl := Vector3(mix(active, SCL[0], bs.x), mix(active, SCL[1], bs.y), mix(active, SCL[2], bs.z))
+	var pos := Vector3(mix(active, LOC[0], bp.x, ks.x), mix(active, LOC[1], bp.y, ks.x), mix(active, LOC[2], bp.z, ks.x))
+	var scl := Vector3(mix(active, SCL[0], bs.x, ks.z, 1.0), mix(active, SCL[1], bs.y, ks.z, 1.0),
+			mix(active, SCL[2], bs.z, ks.z, 1.0))
 	var q: Quaternion
 	if active.size() == 1 and active[0].section.params.get("quat_interp", false) \
 			and has_channel(active, ROT[0]):
 		q = _quat_interp(active[0], br)
+		if ks.y != 1.0:
+			# The rotation's angle times the scale, about the same axis.
+			var ang := q.get_angle()
+			q = Quaternion(q.get_axis(), ang * ks.y) if ang > 1e-9 else Quaternion.IDENTITY
 		var w: float = active[0].weight
 		if w < 1.0:
 			q = Quaternion.from_euler(br * (PI / 180.0)).slerp(q, w)
 	else:
-		var rot := Vector3(mix(active, ROT[0], br.x), mix(active, ROT[1], br.y), mix(active, ROT[2], br.z))
+		var rot := Vector3(mix(active, ROT[0], br.x, ks.y), mix(active, ROT[1], br.y, ks.y), mix(active, ROT[2], br.z, ks.y))
 		q = Quaternion.from_euler(rot * (PI / 180.0))
-	return Transform3D(Basis(q).scaled(scl), pos)
+	# Rotation then scale in the node's own axes, as Node3D builds its basis (Basis.scaled would
+	# scale along the parent's axes: wrong for a non-uniform scale on a turned node).
+	return Transform3D(Basis(q) * Basis.from_scale(scl), pos)
 
 
 func _quat_interp(a: Dictionary, base_rot: Vector3) -> Quaternion:

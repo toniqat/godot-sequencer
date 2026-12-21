@@ -77,6 +77,10 @@ static func check(seq: CineSequence, resolve: Callable = Callable()) -> Array:
 					out.append(_msg(ERROR, "%s: the section has no sequence (or its file is missing)" % _tname(tr), sx))
 				elif CineSubTrack.would_cycle(seq, child):
 					out.append(_msg(ERROR, "%s: '%s' plays this sequence again (a cycle)" % [_tname(tr), child.resource_path.get_file()], sx))
+				elif b != null and CineSubTrack.template_binding(child) == null:
+					out.append(_msg(WARNING, "%s: the child has no binding to play on '%s'" % [_tname(tr), b.name], sx))
+				elif b != null and child.bindings.size() > 1:
+					out.append(_msg(INFO, "%s: only the child's first binding plays on '%s', the others on their own" % [_tname(tr), b.name], sx))
 			for m in tr.validate(s, ctx):
 				out.append(_msg(str(m.get("level", WARNING)), "%s: %s" % [_tname(tr), str(m.get("text", ""))], sx))
 	# Markers.

@@ -560,3 +560,13 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
 5. Ctrl + Z 로 조건이 차례로 사라진다.
 
 결과:
+
+### F-3. 바인딩 위 서브시퀀스와 값 배율 (RUNTIME 5.1, EDITOR 10.1)
+
+1. 새 시퀀스(`res://_tmp_jump.tres`)를 만들어 바인딩 하나(아무 노드)에 Transform 트랙, 구간 blend 를 additive 로 두고
+   0 초 위치 0, 1 초 위치 (0, 1, 0) 키.
+2. `duet.tres` 의 캐릭터 바인딩 행 > Add track > Subsequence, 구간을 만들고 Set Sequence... 로 1 의 파일.
+3. 기대: 스크럽하면 캐릭터가 제자리에서 1 m 오른다. 구간 인스펙터 `scale_loc` 을 0.5 로 하면 0.5 m.
+4. 구간을 더블클릭해 들어갔다가 Back 으로 나온다. 끝나면 `_tmp_jump.tres` 를 지운다.
+
+결과:

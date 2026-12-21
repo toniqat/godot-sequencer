@@ -55,9 +55,7 @@ static func live_copy(seq: CineSequence, depth := 0) -> CineSequence:
 	var c: CineSequence = seq.duplicate(true)
 	if depth > 8:
 		return c
-	for tr in c.master_tracks:
-		if not tr is CineSubTrack:
-			continue
+	for tr in CineSubTrack.sub_tracks_of(c):
 		for s: CineSection in tr.sections:
 			if s == null:
 				continue

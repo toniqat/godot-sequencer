@@ -554,6 +554,12 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
   "Linearize" is the Linear interpolation item. Not done: a value snap toggle in the toolbar, curve
   view state saved per sequence.
 
+## 10.1 바인딩 위의 서브시퀀스 (2026-12-21, RUNTIME 5.1)
+
+- 바인딩 행 메뉴 > Add track > Subsequence 로 바인딩에 Sub 트랙을 둔다. 구간의 Set Sequence, 더블클릭으로 들어가기,
+  Fit to the Child 는 마스터 Sub 와 같다. 자식의 첫 바인딩이 그 바인딩 위에서 돈다 (따로 고를 것 없음).
+- 값 배율은 구간 인스펙터의 `scale_loc`, `scale_rot`, `scale_scale`, `prop_scales` (마스터 Sub 에도 있음).
+
 ## 11. Takes 와 컷 썸네일 (D6)
 
 - **Takes**: 샷 구간 우클릭 > New Take (현재 테이크 파일 복제 후 전환), Switch Take (목록), Delete Take.

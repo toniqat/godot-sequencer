@@ -93,7 +93,7 @@ player.queue_free()
 | `cine_context.gd` | `CineContext` | Per playback state handed to tracks; `bid()` maps a subsequence's binding ids to their scoped / mapped ids (`target`, `adapter` go through it); `speed` (the evaluated sequence's time against the wall clock, audio pitch follows it) |
 | `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order (order, depth, index); `read_binding_at` reads one binding at another time. Subsequences: Sub / Shot children flattened under `Scope`s (child time through the child's warp, origin * offset, scoped ids, own captured state), `gate_markers` / `hold_sections` / `skip_events` in root time (recomputed when a child's Time tracks change), `to_root`, cycle refusal |
 | `cine_player.gd` | `CinePlayer` | The player node |
-| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections; `audio()`, `anim_player()` (stage 8) |
+| `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections, `sub_on(binding, ...)` (a Sub track on a binding); `condition()`, `row_condition()`; `audio()`, `anim_player()` (stage 8) |
 | `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
 | `tracks/transform_track.gd` | `CineTransformTrack` | Location, rotation (euler, optional quaternion slerp), scale, relative to the player origin |
 | `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
@@ -102,7 +102,7 @@ player.queue_free()
 | `tracks/event_track.gd` | `CineEventTrack` | Trigger keys and repeater sections; flags on_scrub, on_skip, editor, reverse |
 | `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion); in a subsequence it changes only the child's speed |
 | `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
-| `tracks/sub_track.gd` | `CineSubTrack` | Master track: sections play another sequence (`sequence` or `takes` / `take_index`, `loop`, `binding_map`, `offset`, clip_in / rate); `sequence_of`, `child_time`, `child_clock`, `child_ends` (where the child ends, for the timeline), `has_cycle`, `would_cycle` |
+| `tracks/sub_track.gd` | `CineSubTrack` | Master or binding track: sections play another sequence (`sequence` or `takes` / `take_index`, `loop`, `binding_map`, `offset`, value scales `scale_loc` / `scale_rot` / `scale_scale` / `prop_scales`, clip_in / rate); on a binding the child's first binding plays on it (`template_binding`); `combined_scales`, `sub_tracks_of`; `sequence_of`, `child_time`, `child_clock`, `child_ends` (where the child ends, for the timeline), `has_cycle`, `would_cycle` |
 | `tracks/shot_track.gd` | `CineShotTrack` | A Sub track whose child Camera Cut tracks drive the output (shots, takes) |
 | `camera/cine_camera.gd` | `CineCamera` | Cut camera (values only, renders nothing): fov, near, far, roll, focus distance, aperture |
 | `camera/cine_camera_state.gd` | `CineCameraState` | Camera value and blend (lerp / slerp), arc blend around a pivot, `view_crossing`, `apply_dof` (depth of field on CameraAttributesPractical) |
@@ -433,6 +433,11 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
   switches / deletes takes. A Time track inside the child changes only the child's speed (slow
   motion in one shot): a white line on the section shows where the child ends, and the section menu's
   "Fit to the Child" moves the section's end there.
+  A Sub track can also sit on a binding (binding row > Add track > Subsequence): the child's first
+  binding plays on that binding, so one short sequence (a jump, a nod) is reused on any actor. Make
+  the child's sections additive or relative so it plays from where the actor is. The section's
+  `scale_loc`, `scale_rot`, `scale_scale` and `prop_scales` ({property path: factor}) scale what
+  the child plays (also on master Sub sections).
 - **Motion Trail** (View menu): the selected binding's path in the 3D view, with its keys as dots
   you can drag.
 - **Check**: the toolbar's Check button counts errors / warnings (missing nodes, unknown eases,

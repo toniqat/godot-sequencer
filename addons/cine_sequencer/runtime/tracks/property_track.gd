@@ -92,13 +92,14 @@ func evaluate(_t: float, active: Array, target: Object, ctx: CineContext) -> voi
 	var base: Variant = ctx.pre.get(id)
 	if base == null:
 		base = target.get_indexed(property)
-	var v: Variant = compose(active, base)
+	var v: Variant = compose(active, base, ctx.prop_scale(String(property)))
 	if v != null:
 		target.set_indexed(property, v)
 
 
-## Mixed value of the active sections, components missing in every section taken from base.
-func compose(active: Array, base: Variant) -> Variant:
+## Mixed value of the active sections, components missing in every section taken from base. k:
+## the value scale of the property (RUNTIME 5.1, float components only, around 0).
+func compose(active: Array, base: Variant, k := 1.0) -> Variant:
 	match value_type:
 		TYPE_BOOL, TYPE_INT, TYPE_STRING, TYPE_STRING_NAME:
 			if not has_channel(active, &"value"):
@@ -110,19 +111,19 @@ func compose(active: Array, base: Variant) -> Variant:
 		TYPE_FLOAT:
 			if not has_channel(active, &"value"):
 				return null
-			return mix(active, &"value", float(base) if base != null else 0.0)
+			return mix(active, &"value", float(base) if base != null else 0.0, k)
 		TYPE_VECTOR2:
 			var b: Vector2 = base if base is Vector2 else Vector2.ZERO
-			return Vector2(mix(active, &"x", b.x), mix(active, &"y", b.y))
+			return Vector2(mix(active, &"x", b.x, k), mix(active, &"y", b.y, k))
 		TYPE_VECTOR3:
 			var b: Vector3 = base if base is Vector3 else Vector3.ZERO
-			return Vector3(mix(active, &"x", b.x), mix(active, &"y", b.y), mix(active, &"z", b.z))
+			return Vector3(mix(active, &"x", b.x, k), mix(active, &"y", b.y, k), mix(active, &"z", b.z, k))
 		TYPE_VECTOR4:
 			var b: Vector4 = base if base is Vector4 else Vector4.ZERO
-			return Vector4(mix(active, &"x", b.x), mix(active, &"y", b.y), mix(active, &"z", b.z),
-					mix(active, &"w", b.w))
+			return Vector4(mix(active, &"x", b.x, k), mix(active, &"y", b.y, k), mix(active, &"z", b.z, k),
+					mix(active, &"w", b.w, k))
 		TYPE_COLOR:
 			var b: Color = base if base is Color else Color.WHITE
-			return Color(mix(active, &"r", b.r), mix(active, &"g", b.g), mix(active, &"b", b.b),
-					mix(active, &"a", b.a))
+			return Color(mix(active, &"r", b.r, k), mix(active, &"g", b.g, k), mix(active, &"b", b.b, k),
+					mix(active, &"a", b.a, k))
 	return null

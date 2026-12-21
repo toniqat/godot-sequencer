@@ -16,6 +16,13 @@ extends CineTrack
 ##   binding_map: {child binding id: parent binding id}  the child binding plays on the parent's
 ##                                                       binding (no own lookup / spawn)
 ##   offset: Transform3D           child origin = parent origin * offset
+##   scale_loc, scale_rot, scale_scale: float   value scales of the child's Transform tracks
+##                                 (location and rotation around 0, scale around 1; default 1)
+##   prop_scales: {property path: float}        value scales of the child's Property tracks
+##
+## On a binding (RUNTIME 5.1, UE Template Sequence) the child's first binding plays on the binding
+## the track sits on (as if binding_map said so; an explicit entry wins), its other bindings as
+## usual. The scales multiply through nested subsequences.
 ##
 ## Child bindings that are not mapped get their own targets under a scoped id
 ## ("<track id>@<section index>/<child id>"); CinePlayer.bind() accepts those ids too.
@@ -54,7 +61,48 @@ func key_properties(_section: CineSection, key: Variant) -> Array:
 		{"name": "loop", "type": TYPE_BOOL},
 		{"name": "binding_map", "type": TYPE_DICTIONARY},
 		{"name": "offset", "type": TYPE_TRANSFORM3D},
+		{"name": "scale_loc", "type": TYPE_FLOAT},
+		{"name": "scale_rot", "type": TYPE_FLOAT},
+		{"name": "scale_scale", "type": TYPE_FLOAT},
+		{"name": "prop_scales", "type": TYPE_DICTIONARY},
 	]
+
+
+## The binding of a child that a Sub track on a binding plays on that binding: its first one.
+static func template_binding(child: CineSequence) -> CineBinding:
+	for b in child.bindings:
+		if b != null:
+			return b
+	return null
+
+
+## The value scales of a section times those of the scopes above ({} when all are 1).
+static func combined_scales(section: CineSection, above: Dictionary) -> Dictionary:
+	var out := {}
+	for k in ["loc", "rot", "scale"]:
+		var v := float(section.params.get("scale_" + k, 1.0)) * float(above.get(k, 1.0))
+		if v != 1.0:
+			out[k] = v
+	var props: Dictionary = (above.get("props", {}) as Dictionary).duplicate()
+	var own: Dictionary = section.params.get("prop_scales", {})
+	for p in own:
+		props[str(p)] = float(own[p]) * float(props.get(str(p), 1.0))
+	if not props.is_empty():
+		out["props"] = props
+	return out
+
+
+## Every Sub / Shot track of a sequence: master tracks and those on bindings.
+static func sub_tracks_of(seq: CineSequence) -> Array:
+	var out: Array = []
+	for t in seq.master_tracks:
+		if t is CineSubTrack:
+			out.append(t)
+	for b in seq.all_bindings():
+		for t in b.tracks:
+			if t is CineSubTrack:
+				out.append(t)
+	return out
 
 
 ## The child sequence a section plays: the current take, else params.sequence.
@@ -117,13 +165,12 @@ static func has_cycle(seq: CineSequence, stack: Array = []) -> bool:
 	if stack.has(seq):
 		return true
 	stack.append(seq)
-	for t in seq.master_tracks:
-		if t is CineSubTrack:
-			for s in t.sections:
-				var child := sequence_of(s)
-				if child != null and has_cycle(child, stack):
-					stack.pop_back()
-					return true
+	for t in sub_tracks_of(seq):
+		for s in t.sections:
+			var child := sequence_of(s)
+			if child != null and has_cycle(child, stack):
+				stack.pop_back()
+				return true
 	stack.pop_back()
 	return false
 

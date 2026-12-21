@@ -457,14 +457,16 @@ static func signature(seq: CineSequence, depth := 0) -> String:
 	for t in seq.master_tracks:
 		if t != null:
 			parts.append(_track_sig(t))
-			if t is CineSubTrack and depth < 8:
-				# A child's structure, which take plays, its binding map: the session resolved them.
-				for s in t.sections:
-					var child := CineSubTrack.sequence_of(s)
-					parts.append("    sub %d|%s|%s" % [child.get_instance_id() if child != null else 0,
-							var_to_str(s.params.get("binding_map", {})), s.params.get("take_index", 0)])
-					if child != null:
-						parts.append(signature(child, depth + 1))
+	if depth < 8:
+		# A child's structure, which take plays, its binding map: the session resolved them (Sub
+		# tracks on bindings too).
+		for t in CineSubTrack.sub_tracks_of(seq):
+			for s in t.sections:
+				var child := CineSubTrack.sequence_of(s)
+				parts.append("    sub %d|%s|%s" % [child.get_instance_id() if child != null else 0,
+						var_to_str(s.params.get("binding_map", {})), s.params.get("take_index", 0)])
+				if child != null:
+					parts.append(signature(child, depth + 1))
 	return "\n".join(parts)
 
 
