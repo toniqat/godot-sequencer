@@ -137,7 +137,7 @@ player.queue_free()
 | `palette.gd` | The colours of the drawn parts (`DEFAULTS`; `of(control)` maps the editor theme's `Editor` colours onto them: rows, text, accent, playhead, range, keys, shade). The outliner, the timeline and the range bar read it on `NOTIFICATION_THEME_CHANGED` |
 | `range_bar.gd` | The bar under the timeline: playback start / view start fields, the range slider (thumb = the view: drag the middle to pan, an end to zoom, click outside to centre, double click = whole sequence; shows the playback range and the playhead), view end / playback end / sequence length fields. Refreshed when the timeline draws `timeline`: the timeline it follows (the curve window's own), default the panel's. |
 | `outliner.gd` | (Colours from `palette.gd`, sizes times `set_ui_scale`.) Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, backgrounds by depth (top level bright, the rows right below less bright, deeper dark: `Rows.tier`), left block pin / lock / enable toggles (pin only on top level rows and master tracks: `Rows.can_pin`), right block previous key / key / next key on every row but Master (a group row: its channels, a channel row: one channel, a sub track: its section row; camera lock on camera rows), dim except on the row under the mouse and the selected row and the rows below it, pinned block at the top, "+" (no background, left of the right block) add track / sub track, add / remove channels (a track with channels, a group row), drag to reorder, in-place rename (line edit over the name). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name. Value field (`value_rect`, `value_channel`, `edit_value`: the channel's value at the playhead, dragged or typed, keyed through `key_values_live` / `key_values`) A second outliner (the curve window) sets `tl`, `focus`, `click_fn`. |
-| `node_info.gd` | What the inspector shows for an object's properties (class, groups, label; a script category under its `class_name`, not its file name): Property track names and the "Property" menu |
+| `node_info.gd` | What the inspector shows for an object's properties (class, groups, label; a script category under its `class_name`, not its file name): Property track names, the "Property" menu and the class rows of the outliner (`track_groups`) |
 | `timeline_view.gd` | Ruler (labels at the bottom, minor ticks (`_minor_count`), playhead (a tall pentagon at the top pointing down at its line, the current frame in white beside it, `_draw_playhead`), negative times too, the playback range's green / red handles at the bottom, dragged directly: one undo step), playback range lines over the lanes, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping (by the snap menu options: `snap_option`, `SNAP_DEFAULTS`; the playhead follows dragged keys), `set_view` / `view_end` / `play_bounds` / `range_value`, UE style mouse (wheel scrolls rows, Shift pans, Ctrl zooms eased; right / middle drag pans, right click menu on release, middle click keys), jump targets (`nav_times`, `next_time`), the view following the playhead (`follow_time`). Look: colours from `palette.gd`, sizes times `set_ui_scale`; key shape by interpolation (`_draw_key`), whole-sequence sections as bands (`is_band`), hover on keys / edges / ease corners / range handles (`_hover`), drag tooltip (`_tip`), hatched locked rows. Binding rows: summary keys (`row_keys`, `_summary_keys`) and the layer bar (`layer_bar`, drag: move / scale through `Commands.retime_live`); key bars between equal keys (`key_bars`). Section drags: Ctrl + edge scales the time, Alt + body slips (`clip_in`). The selection range (`selection_bounds`, `keys_in_time`), marker tooltips (`_get_tooltip`) `ruler_only` / `on_scroll` for the curve window's timeline. |
 | `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then folders (stage 8) with their bindings, then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; a collapsed laned track is one row of one lane height (`merged`) that draws `merged_spans` (its clips' time spans joined), nothing to click or drag on it; `tier` (background shade by depth) and `can_pin`; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); channels removed by the user left out, `channel_menu` (what the channels "+" lists); key times of a track or of one channel; the row filters (`isolate`, `scene_only` / `scene_bindings`, `only_keyed`, `has_content`), combined with the search text. The Camera Cut track is one row at the very top (`THUMB_H`, outside the Master header, no sub rows) |
 | `validator.gd` | Sequence checks (stage 8, DESIGN_EDITOR 12): `check(seq, resolve)` -> messages {level, text, binding, track, section, marker, t}, `scene_resolver`, `count`, `format`. Pure, unit tested |
@@ -153,7 +153,7 @@ player.queue_free()
 | `ghosts.gd` | Ghost overlay of a recording (View > Ghost): see-through copies of the matched preview nodes and camera frustums moved by a `_ref/<name>.ref.tres` at the playhead; Lock to Reference Camera (panel `set_ghost_lock`). Not owned, never saved; closed when the edited scene changes |
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included) |
-| `inspector_keys.gd` | EditorInspectorPlugin: key buttons for bound nodes |
+| `inspector_keys.gd` | EditorInspectorPlugin for bound nodes: the "Key transform" / "Key property" header, the engine's key icon on tracked properties |
 | `camera_gizmo.gd` | 3D view gizmo of `CineCamera`: frustum, up triangle, focus plane; the pick shape |
 | `thumbnails.gd` | Camera Cut thumbnails: renders what a cut's camera sees at a frame (scene at that time) in an offscreen `SubViewport` sharing the edited scene's world, one per editor frame once edits settle, and caches them |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes (a child sequence's structure included). Focus: while a subsequence is edited the root plays and times / binding ids / captured values go through the focused scope (`set_focus`, `to_root`, `from_root`, `focus_scope`, `pre_of`). Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
@@ -351,6 +351,14 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
 - **Look**: colours follow the editor theme (light theme and accent colour included) and sizes
   follow the editor scale. Refusals (a locked track, nothing to key, a wrong file, a save error)
   show in the status line and as an editor toast.
+- **Class rows**: under a binding the tracks sit where the inspector shows what they key: a row per
+  class of the node, its own class first (`Hero > Humanoid`, `Node3D`), and per inspector group in
+  it (`Humanoid > Gaze > Turn`). Transform and Visibility are right under Node3D. Only classes with a
+  track have a row; tracks with no place in the inspector (Event, Attach, Audio, rigs...) come first,
+  right under the binding; a project track names its place with `inspector`. A class row shows the
+  keys of its tracks as a binding row does, has key buttons, and folds. It is only a view: nothing of
+  it is saved, a binding that resolved to no node yet shows its tracks flat, and dragging a track
+  reorders it among the tracks of its group.
 - **Channel rows**: the arrow of a track shows its channels. Transform shows Position, Rotation
   and Scale, each with X, Y, Z (the stored channel names stay `loc.x`...); a key on a group row
   stands for its three channels. A Color property shows r, g, b, a, and its bar is drawn as the
@@ -379,8 +387,8 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   set its blend: the left one blends in from the cut before it (from the game camera on the
   first cut), the right one of the last cut blends out to the game camera. Off (the default),
   the corners resize the cut like its edges; switching it off removes the blends.
-- **Keying**: select a bound node; the inspector shows "Key transform" and "Key property", and a key
-  button under every animated property. Enter keys the selected track with the node's current
+- **Keying**: select a bound node; the inspector shows "Key transform" and "Key property", and
+  the engine's key icon on the line of every animated property. Enter keys the selected track with the node's current
   value, S keys the transform. With Auto key on, changing an animated property in the inspector or
   moving the node with the gizmo keys it at the playhead (Pilot moves too).
 - **Pilot** (Shift+P): select a camera (CineCamera or Camera3D) and fly the editor view (right mouse
@@ -567,7 +575,8 @@ validation know the project types), and a game can run the same with
 CineRegistry.register_track(PoseHandler, {name = "Pose", menu = "Character/Pose", order = 10})
 # more info keys: aliases = ["OldName"] (former names, see below), lanes = true (clips on sub
 # tracks), section_defaults = {ease_in = 0.2} (fields / params of a section the editor adds),
-# icon = "Animation" (name of an editor theme icon for the outliner row)
+# icon = "Animation" (name of an editor theme icon for the outliner row), inspector =
+# "Humanoid/Anim" (class / inspector group the outliner shows the track under)
 CineRegistry.register_adapter(&"character", func(node, ctx): return CharacterWrapper.new(node))
 CineRegistry.register_ease(&"in_out", MyEasing.in_out)   # override a default preset
 CineRegistry.register_sampler(&"character", func(target): return {...})

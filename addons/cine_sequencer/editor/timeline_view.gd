@@ -331,11 +331,12 @@ func spans_sequence(s: CineSection) -> bool:
 ## Drawable keys of a row: [{key (selection entry), keys (every selection entry the mark stands
 ## for: the channels of a group row), x, y, interp (CineChannel.Interp, -1 for an item), item, t,
 ## summary}]. A binding row has summary keys (UE combined keys, D6): one mark per key time of the
-## tracks below it (enabled ones, children's too), standing for every key at that time.
+## tracks below it (enabled ones, children's too), standing for every key at that time; a class /
+## inspector group row the same for its tracks.
 func row_keys(ri: int) -> Array:
 	var out: Array = []
 	var r: Dictionary = host.rows.rows[ri]
-	if r.kind == "binding" and not r.off:
+	if (r.kind == "binding" or r.kind == "category") and not r.off:
 		return _summary_keys(ri, r)
 	if not r.kind in ["track", "subtrack", "group", "channel"] or r.laned or r.off:
 		return out
@@ -399,7 +400,10 @@ func _add_key(out: Array, tr: CineTrack, s: CineSection, lt: float, ch: StringNa
 
 func _summary_keys(ri: int, r: Dictionary) -> Array:
 	var tracks: Array = []
-	_enabled_tracks(r.binding, tracks)
+	if r.kind == "category":
+		tracks = r.tracks.filter(func(t): return t.enabled)
+	else:
+		_enabled_tracks(r.binding, tracks)
 	var by_time := {}   # snapped sequence time -> mark
 	var y: float = row_top(ri) + r.h * 0.5
 	for tr in tracks:
@@ -871,9 +875,11 @@ func _press(e: InputEventMouseButton) -> void:
 				for x in _press_hit.keys:
 					sel.add_key(x)
 			sel.track = k.track
-			if host.rows.rows[_press_hit.row].kind == "binding":
-				# A summary key: the binding row stays the focused row.
+			if host.rows.rows[_press_hit.row].kind in ["binding", "category"]:
+				# A summary key: the binding / class row stays the focused row.
 				sel.track = null
+				sel.sub = Rows.sub_key(host.rows.rows[_press_hit.row])
+				sel.tracks = host.rows.rows[_press_hit.row].tracks
 				sel.binding = host.rows.rows[_press_hit.row].binding
 			host.selection_changed()
 			_drag = "pending:keys"

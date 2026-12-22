@@ -19,10 +19,13 @@ var track: CineTrack:
 	set(v):
 		track = v
 		sub = ""
+		tracks = []
 var binding: CineBinding
 ## The sub row of `track` that was clicked (Rows.sub_key: a channel group, a channel, a sub track),
-## "" for the track row itself.
+## "" for the track row itself. Without a track: the class / inspector group row of `binding`.
 var sub := ""
+## The tracks of that class / inspector group row (the curve editor shows only theirs).
+var tracks: Array = []
 ## Copied keys: [{track, channel, item, dt (seconds after the first copied key), data}]
 var clipboard: Array = []
 
@@ -101,7 +104,9 @@ func clear(emit := true) -> void:
 func row_selected(r: Dictionary) -> bool:
 	match r.kind:
 		"binding":
-			return r.binding == binding and track == null
+			return r.binding == binding and track == null and sub == ""
+		"category":
+			return r.binding == binding and track == null and Rows.sub_key(r) == sub
 		"track", "group", "channel", "subtrack":
 			return r.track == track and track != null and Rows.sub_key(r) == sub
 	return false

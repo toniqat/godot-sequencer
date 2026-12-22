@@ -2,13 +2,15 @@
 extends EditorInspectorPlugin
 ## Key buttons in the inspector (DESIGN_EDITOR 6) for nodes bound in the open sequence (or their
 ## stand-ins): a header with "Key transform" and "Key property" (a menu of the node's animatable
-## properties), and a key button under every property that already has a track. Pressing one keys
+## properties), and the engine's key icon on the line of every property that already has a track. Pressing one keys
 ## the current value at the playhead through the panel (commands.gd). Editor only, no class_name.
 
 const ANIMATABLE := [TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING, TYPE_STRING_NAME, TYPE_VECTOR2,
 		TYPE_VECTOR3, TYPE_VECTOR4, TYPE_COLOR]
 const TRANSFORM_PROPS := ["position", "rotation", "rotation_degrees", "scale", "transform", "quaternion",
 		"basis", "global_position", "global_rotation", "global_transform"]
+## Inspector property -> the part of the Transform track it keys.
+const TRANSFORM_KEYED := {"position": "loc", "rotation": "rot", "rotation_degrees": "rot", "scale": "scale"}
 
 var panel: Object
 
@@ -53,51 +55,56 @@ func _parse_begin(object: Object) -> void:
 	add_custom_control(box)
 
 
+## The tracked properties of the object being parsed (their editors are made after _parse_property).
+var _tracked: Dictionary = {}
+
+
 func _parse_property(object: Object, type: Variant.Type, name: String, _hint: PropertyHint,
 		_hint_string: String, usage: int, _wide: bool) -> bool:
-	if not (usage & PROPERTY_USAGE_EDITOR):
-		return false
-	var b: CineBinding = panel.binding_for_node(object)
-	if b == null:
-		return false
-	var tracked := false
-	if object is Node3D and TRANSFORM_PROPS.has(name):
-		tracked = b.find_track("Transform") != null and name in ["position", "rotation", "rotation_degrees", "scale"]
-	elif ANIMATABLE.has(type):
-		tracked = panel.cmd.find_property_track(b, name) != null
-	if not tracked:
-		return false
-	var ed := KeyButton.new()
-	ed.panel = panel
-	ed.node = object
-	ed.prop = name
-	add_property_editor(name, ed, true, "")
+	if usage & PROPERTY_USAGE_EDITOR and is_tracked(panel, object, type, name):
+		_tracked[name] = true
 	return false
 
 
-## A thin row under a tracked property: key the current value at the playhead.
-class KeyButton extends EditorProperty:
-	var panel: Object
-	var node: Object
-	var prop := ""
-	var _btn: Button
+func _parse_end(object: Object) -> void:
+	if _tracked.is_empty():
+		return
+	var names := _tracked
+	_tracked = {}
+	_show_keys.call_deferred(object.get_instance_id(), names)
 
-	func _init() -> void:
-		_btn = Button.new()
-		_btn.flat = true
-		_btn.text = "Key at playhead"
-		_btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		_btn.pressed.connect(_on_pressed)
-		add_child(_btn)
 
-	func _update_property() -> void:
-		var has: bool = panel != null and panel.has_key_now(node, prop)
-		_btn.text = ("◆ " if has else "◇ ") + "Key %s at playhead" % prop
+## True when the node's binding has a track for this property (Transform for a Node3D's position,
+## rotation, scale).
+static func is_tracked(panel_: Object, object: Object, type: int, name: String) -> bool:
+	var b: CineBinding = panel_.binding_for_node(object)
+	if b == null:
+		return false
+	if object is Node3D and TRANSFORM_PROPS.has(name):
+		return b.find_track("Transform") != null and TRANSFORM_KEYED.has(name)
+	return ANIMATABLE.has(type) and panel_.cmd.find_property_track(b, name) != null
 
-	func _on_pressed() -> void:
-		if prop in ["position", "rotation", "rotation_degrees", "scale"] and node is Node3D:
-			var part: String = {"position": "loc", "rotation": "rot", "rotation_degrees": "rot", "scale": "scale"}[prop]
-			panel.key_node_transform(node, [part])
-		else:
-			panel.key_node_property(node, prop)
-		_update_property()
+
+## Turns on the engine's own key icon on the property lines (EditorProperty.keying, what the
+## Animation panel uses), so a tracked property stays one line. While the Animation panel shows its
+## key icons itself they are left to it.
+func _show_keys(id: int, names: Dictionary) -> void:
+	var object := instance_from_id(id)
+	if object == null or panel == null:
+		return
+	for ed: EditorProperty in EditorInterface.get_inspector().find_children("*", "EditorProperty", true, false):
+		if ed.get_edited_object() != object or ed.keying or not names.has(String(ed.get_edited_property())):
+			continue
+		ed.keying = true
+		# The engine emits a second argument (advance) the documented signal does not have.
+		ed.property_keyed.connect(func(prop: StringName, _advance: Variant = null): _on_keyed(prop, id))
+
+
+func _on_keyed(prop: StringName, id: int) -> void:
+	var node := instance_from_id(id) as Node
+	if node == null or panel == null:
+		return
+	if node is Node3D and TRANSFORM_KEYED.has(String(prop)):
+		panel.key_node_transform(node, [TRANSFORM_KEYED[String(prop)]])
+	else:
+		panel.key_node_property(node, String(prop))

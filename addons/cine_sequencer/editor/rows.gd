@@ -6,10 +6,17 @@ extends RefCounted
 ## "subtrack" row per section row (the top one wins when clips overlap).
 ## Pure data code (no editor API), unit tested. Editor only, no class_name.
 ##
-## A row: {kind: "master" | "folder" | "binding" | "track" | "subtrack" | "group" | "channel",
+## Under a binding whose node is known the tracks sit where the inspector shows what they key: a row
+## per class (Node3D) and per inspector group in it (Humanoid > Gaze), in the inspector's order
+## (groups_fn). Tracks with no place in the inspector (Event, Attach ...) come first, right under the
+## binding. Only a view: the tracks stay in binding.tracks, and only groups with a track have a row.
+##
+## A row: {kind: "master" | "folder" | "binding" | "category" | "track" | "subtrack" | "group" | "channel",
 ## binding: CineBinding or null, track: CineTrack or null, channel: StringName, depth: int,
 ## y: float, h: float, lanes: int, laned: bool, lane: int, group: String, label: String,
-## channels: Array}
+## channels: Array, path: Array, tracks: Array}
+## path: the class and inspector groups of a category row, or of a track row (those above it);
+## tracks: every track under a category row.
 ## lanes: section rows drawn in a track row (CineSection.row + 1), each lane_h high; 0 for the
 ## header of a laned track (its sections are in the subtrack rows). lane: the section row of a
 ## subtrack row. merged: a collapsed laned track, one row that draws merged_spans() of its sub
@@ -75,6 +82,9 @@ var expanded: Dictionary = {}
 var filter := ""
 ## Text of a row for the filter: (row) -> String. Unset: row_text().
 var label_fn: Callable
+## Where the tracks of a binding sit in the inspector: (binding) -> {order: [class names, the
+## inspector's order], of: {track: [class, group, ...]}}. Unset, or a track left out: no class rows.
+var groups_fn: Callable
 ## While filtering: rows (row_key) opened because a match is below them.
 var _force_open: Dictionary = {}
 ## While filtering: rows the user closed (not opened again until the filter text changes).
@@ -189,6 +199,8 @@ static func has_content(r: Dictionary, seq_len: float) -> bool:
 			return false
 		"binding":
 			return _binding_content(r.binding, seq_len)
+		"category":
+			return r.tracks.any(func(t): return track_has_content(t, seq_len))
 		"track":
 			return track_has_content(r.track, seq_len)
 		"subtrack":
@@ -253,11 +265,14 @@ static func row_key(r: Dictionary) -> Variant:
 			return &"__master"
 		"folder":
 			return folder_key(r.label)
+		"category":
+			return category_key(r.binding, r.path)
 	return "%d|%s" % [r.track.get_instance_id(), sub_key(r)]
 
 
 ## Which sub row of its track a row is: "" for the track row, "g:<group>", "c:<channel>",
-## "l:<lane>" for a channel group, a channel, a sub track.
+## "l:<lane>" for a channel group, a channel, a sub track; "p:<path>" for a class / inspector group
+## row (of its binding, it has no track).
 static func sub_key(r: Dictionary) -> String:
 	match r.kind:
 		"group":
@@ -266,6 +281,8 @@ static func sub_key(r: Dictionary) -> String:
 			return "c:" + String(r.channel)
 		"subtrack":
 			return "l:%d" % r.lane
+		"category":
+			return "p:" + "/".join(PackedStringArray(r.path))
 	return ""
 
 
@@ -280,6 +297,8 @@ func row_open(r: Dictionary) -> bool:
 			return not collapsed.has(&"__master")
 		"folder":
 			return not collapsed.has(folder_key(r.label))
+		"category":
+			return not collapsed.has(category_key(r.binding, r.path))
 		"track":
 			if is_laned(r.track):
 				return not collapsed.has(r.track)
@@ -305,6 +324,8 @@ func toggle_row(r: Dictionary) -> void:
 			_set_flag(collapsed, &"__master", not open)
 		"folder":
 			_set_flag(collapsed, folder_key(r.label), not open)
+		"category":
+			_set_flag(collapsed, category_key(r.binding, r.path), not open)
 		"track":
 			if is_laned(r.track):
 				_set_flag(collapsed, r.track, not open)
@@ -409,17 +430,86 @@ func _add_binding(b: CineBinding, depth: int, off: bool, frozen: bool, pins: Arr
 			"frozen": frozen, "top": top})
 	if not _open(b, not collapsed.has(b)):
 		return
-	for t in b.tracks:
-		if t != null and (_pinned or not pins.has(t)):
-			_add_track(b, t, depth + 1, off, frozen)
+	_add_node(b, _track_tree(b, b.tracks.filter(func(t): return t != null and (_pinned or not pins.has(t)))),
+			depth + 1, off, frozen)
 	for c in b.children:
 		_add_binding(c, depth + 1, off, frozen, pins)
 
 
-func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: bool) -> void:
+## Class and inspector group of every track of a binding (groups_fn), {order: [], of: {}} without.
+func _groups_of(b: CineBinding) -> Dictionary:
+	var g: Variant = groups_fn.call(b) if groups_fn.is_valid() and b != null else null
+	return g if g is Dictionary else {"order": [], "of": {}}
+
+
+## The class / inspector group path of a track ([] for none): tracks with the same path are
+## siblings in the outliner.
+func path_of(b: CineBinding, t: CineTrack) -> Array:
+	return _groups_of(b).of.get(t, [])
+
+
+## Index delta in binding.tracks that moves t one place up (dir -1) / down (1) among the rows it
+## shows with (the tracks with the same path), 0 when it is the first / last of them.
+func sibling_delta(b: CineBinding, t: CineTrack, dir: int) -> int:
+	var of: Dictionary = _groups_of(b).of
+	var i := b.tracks.find(t)
+	var j := i + dir
+	while i >= 0 and j >= 0 and j < b.tracks.size():
+		if of.get(b.tracks[j], []) == of.get(t, []):
+			return j - i
+		j += dir
+	return 0
+
+
+## The tracks as a tree of classes and inspector groups: {path, tracks (all below), items}. An item
+## is a track or such a node, in track order; the classes in the inspector's order, after the tracks
+## that have none.
+func _track_tree(b: CineBinding, tracks: Array) -> Dictionary:
+	var g := _groups_of(b)
+	var top := {"path": [], "tracks": tracks, "items": []}
+	var nodes := {"": top}
+	for t in tracks:
+		var path: Array = g.of.get(t, [])
+		var node := top
+		for i in path.size():
+			var p: Array = path.slice(0, i + 1)
+			var key := "/".join(PackedStringArray(p))
+			if not nodes.has(key):
+				nodes[key] = {"path": p, "tracks": [], "items": []}
+				node.items.append(nodes[key])
+			node = nodes[key]
+			node.tracks.append(t)
+		node.items.append(t)
+	var loose: Array = top.items.filter(func(x): return x is CineTrack)
+	var classes: Array = top.items.filter(func(x): return x is Dictionary)
+	var ordered: Array = []
+	for c in g.order:
+		ordered.append_array(classes.filter(func(x): return x.path[0] == c))
+	ordered.append_array(classes.filter(func(x): return not g.order.has(x.path[0])))
+	top.items = loose + ordered
+	return top
+
+
+func _add_node(b: CineBinding, node: Dictionary, depth: int, off: bool, frozen: bool) -> void:
+	for x in node.items:
+		if x is CineTrack:
+			_add_track(b, x, depth, off, frozen, node.path)
+			continue
+		_add({"kind": "category", "binding": b, "depth": depth, "h": lane_h, "lanes": 0, "off": off,
+				"frozen": frozen, "label": x.path.back(), "path": x.path, "tracks": x.tracks})
+		if _open(category_key(b, x.path), not collapsed.has(category_key(b, x.path))):
+			_add_node(b, x, depth + 1, off, frozen)
+
+
+## The collapsed key of a class / inspector group row.
+static func category_key(b: CineBinding, path: Array) -> String:
+	return "path:%d|%s" % [b.get_instance_id(), "/".join(PackedStringArray(path))]
+
+
+func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: bool, path := []) -> void:
 	off = off or not t.enabled
 	frozen = frozen or off or t.locked
-	var f := {"off": off, "frozen": frozen}
+	var f := {"off": off, "frozen": frozen, "path": path}
 	var lanes := lane_count(t)
 	if is_laned(t) and _open(t, not collapsed.has(t)):
 		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": lane_h, "lanes": 0, "laned": true}))
@@ -470,8 +560,9 @@ func _add(r: Dictionary) -> void:
 	for k in ROW_DEFAULTS:
 		if not r.has(k):
 			r[k] = ROW_DEFAULTS[k]
-	if not r.has("channels"):
-		r["channels"] = []
+	for k in ["channels", "path", "tracks"]:
+		if not r.has(k):
+			r[k] = []
 	r["y"] = height
 	r["pinned"] = _pinned
 	height += r.h
@@ -547,6 +638,10 @@ static func is_frozen(seq: CineSequence, t: CineTrack) -> bool:
 func set_open(obj: Object, open: bool) -> void:
 	if obj is CineBinding:
 		_set_flag(collapsed, obj, not open)
+		var of: Dictionary = _groups_of(obj).of
+		for t in of:
+			for i in of[t].size():
+				_set_flag(collapsed, category_key(obj, of[t].slice(0, i + 1)), not open)
 		for t in obj.tracks:
 			if t != null:
 				set_open(t, open)

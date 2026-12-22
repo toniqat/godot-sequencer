@@ -220,6 +220,11 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   (더블 클릭 / 행 메뉴 Rename, Enter 또는 바깥 클릭 = 적용, Escape = 취소).
 - **인스펙터와 같은 이름**: Property 트랙은 인스펙터에 보이는 이름으로 표시한다 (`light_energy` -> "Light > Energy",
   `node_info.gd`). 사용자가 이름을 바꾼 트랙은 그 이름을 유지한다. 트랙 행에는 값 타입 / 트랙 종류 아이콘.
+- **클래스 행**: 바인딩 아래 트랙은 인스펙터에서 그 값이 있는 자리에 놓인다: 노드의 클래스마다 한 행 (자기 클래스
+  먼저), 그 안에 인스펙터 그룹마다 한 행 (`Hero > Humanoid > Gaze > Turn`, `Hero > Node3D > Transform`). 트랙이 있는
+  클래스만 보이고, 인스펙터에 자리가 없는 트랙 (Event, Attach 등)은 바인딩 바로 아래 먼저 온다. 프로젝트 트랙은 등록 정보
+  `inspector` ("Class/Group")로 자리를 정한다. 보기만 바꾼다: 저장되는 데이터는 `binding.tracks` 그대로다
+  (`rows.gd`의 `groups_fn`, `node_info.gd`의 `track_groups`). 노드를 아직 못 찾은 바인딩은 예전처럼 평평하다.
 - **Add track menu**: "Property" on top (the node's animatable properties as class > group > property,
   a script class under its `class_name`; each adds a Property track, except a Node3D's Position / Rotation / Scale,
   which add the whole Transform track or add back the removed channels of that group, and Visible, which adds the
@@ -374,8 +379,9 @@ Implemented (stage 8, `commands.gd` time editing):
 
 - **인스펙터 키 버튼** (`EditorInspectorPlugin`): 바인딩된 노드(또는 대역)를 선택하면 인스펙터 머리에
   "Key transform"(위치 / 회전 / 스케일 묶음)과 "Key property"(애니메이션 가능한 속성 메뉴, 트랙이 없으면 만들고 현재
-  시간에 키), 그리고 이미 트랙이 있는 속성 아래에 키 버튼 줄(현재 시간에 키가 있으면 채운 마름모). 모든 속성에
-  버튼 줄을 달면 인스펙터가 두 배로 길어져서 트랙이 있는 속성에만 단다.
+  시간에 키), 그리고 이미 트랙이 있는 속성의 줄 끝에 엔진의 키 아이콘(`EditorProperty.keying`, 애니메이션 패널과
+  같은 것). 속성 아래에 따로 버튼 줄을 달던 방식은 같은 이름의 속성이 둘로 보여서 없앴다 (현재 시간에 키가 있는지는
+  아웃라이너 / 타임라인에서 본다). 애니메이션 패널이 이미 키 아이콘을 켰으면 그대로 둔다.
 - 키를 넣을 구간: 그 시각에 활성인 구간(가장 낮은 줄), 없으면 가장 가까운 구간을 그 시각까지 늘림(내용은 제자리),
   구간이 없으면 시퀀스 전체 구간을 만든다. 새 수치 키는 cubic auto, bool / int / String 은 constant. 회전 키는
   곡선의 값에 가장 가까운 각도로 넣는다 (360 도 뒤집힘 방지).

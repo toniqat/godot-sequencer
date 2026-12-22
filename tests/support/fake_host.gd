@@ -73,6 +73,7 @@ func row_clicked(i: int) -> void:
 	var r: Dictionary = rows.rows[i]
 	sel.track = r.track
 	sel.sub = Rows.sub_key(r)
+	sel.tracks = r.tracks
 	sel.binding = r.binding
 
 func row_key_action(i: int, action: String) -> void:

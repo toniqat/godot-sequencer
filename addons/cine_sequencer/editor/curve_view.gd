@@ -94,7 +94,7 @@ static func curves_for(sel, seq: CineSequence, keys: Variant = null) -> Array:
 					or (sub.begins_with("c:") and String(e.name) == sub.substr(2)):
 				add.call(sel.track, e.name)
 	elif sel.binding != null:
-		for t in sel.binding.tracks:
+		for t in (sel.tracks if sel.sub.begins_with("p:") else sel.binding.tracks):
 			if t != null and not t is CineReferenceTrack:
 				for e in Rows.channel_entries(t):
 					add.call(t, e.name)

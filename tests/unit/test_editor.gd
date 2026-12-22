@@ -1068,6 +1068,8 @@ func test_camera_cut_is_one_row() -> void:
 # --- scene node names, inspector names ------------------------------------------------------------
 
 const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
+const CurveView := preload("res://addons/cine_sequencer/editor/curve_view.gd")
+const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
 
 
 func test_inspector_names() -> void:
@@ -1113,6 +1115,124 @@ func test_outliner_shows_scene_names() -> void:
 	eq(seq.bindings[0].name, "lamp", "the stored binding name is not touched")
 	seq.bindings[0].tracks[0].display_name = "Glow"
 	eq(ol.label_of(host.rows.rows[ti]), "Glow", "a track renamed by the user keeps its name")
+
+
+## A binding's tracks under the class (and inspector group) that has what they key.
+func test_class_rows() -> void:
+	var b := CineBuilder.new(4.0, 30)
+	var lamp := b.possess("lamp", {path = "Lamp"})
+	b.transform(lamp).pos_key(0.0, Vector3.ZERO)
+	b.property(lamp, "light_energy", TYPE_FLOAT).key(0.0, 1.0).key(2.0, 0.0)
+	b.property(lamp, "omni_range", TYPE_FLOAT).key(1.0, 1.0)
+	b.property(lamp, "light_color", TYPE_COLOR).key(0.0, Color.RED)
+	b.visibility(lamp).key(0.0, true, "constant")
+	b.call_method(lamp, 0.5, "queue_redraw")
+	var seq := b.build()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	host.rows.groups_fn = ol.groups_of
+	host.rebuild_rows()
+	ok(not host.rows.rows.any(func(r): return r.kind == "category"), "not resolved: no class rows")
+	var node := OmniLight3D.new()
+	node.name = "Lamp"
+	host.add_child(node)
+	host.nodes[lamp.id] = node
+	host.rebuild_rows()
+	var shape := func() -> String:
+		return "|".join(PackedStringArray(host.rows.rows.map(func(r): return "%d%s" % [r.depth, ol.label_of(r)])))
+	eq(shape.call(), "0Lamp|1Event|1OmniLight3D|2Omni|3Range|1Light3D|2Light|3Energy|3Color|1Node3D|2Transform|2Visibility",
+			"own class first, only classes with a track, a track without a place first")
+	var row := func(text: String) -> int:
+		for i in host.rows.rows.size():
+			if ol.label_of(host.rows.rows[i]) == text:
+				return i
+		return -1
+	# Keys of a class row, its selection, its curves.
+	var li: int = row.call("Light3D")
+	eq(host.timeline.row_keys(li).size(), 2, "one mark per key time of its tracks")
+	ok(ol.row_buttons(li).any(func(x): return x.name == "key"), "key buttons")
+	ok(not ol.row_buttons(li).any(func(x): return x.name in ["pin", "lock", "add"]), "no toggles of its own")
+	host.row_clicked(li)
+	ok(host.sel.row_selected(host.rows.rows[li]), "a class row can be selected")
+	ok(not host.sel.row_selected(host.rows.rows[0]), "not its binding with it")
+	var names := {}
+	for c in CurveView.curves_for(host.sel, seq):
+		names[c.track] = true
+	eq(names.size(), 2, "the curves of its tracks only")
+	host.sel.track = null
+	ok(host.sel.row_selected(host.rows.rows[0]), "the binding row again")
+	# Expand / collapse; the state lives across rebuilds.
+	host.rows.toggle_row(host.rows.rows[li])
+	host.rebuild_rows()
+	eq(row.call("Energy"), -1, "collapsed")
+	host.rows.set_open(lamp, true)
+	host.rebuild_rows()
+	ok(row.call("Energy") > 0, "opened with everything under the binding")
+	host.rows.set_open(lamp, false)
+	host.rebuild_rows()
+	eq(host.rows.rows.size(), 1, "closed")
+	host.rows.set_open(lamp, true)
+	# The filter finds a class with its tracks, and a property with the rows above it.
+	host.rows.label_fn = ol.label_of
+	host.rows.filter = "light3d"
+	host.rebuild_rows()
+	ok(row.call("Energy") > 0 and row.call("Transform") < 0, "filter by class")
+	host.rows.filter = "energy"
+	host.rebuild_rows()
+	eq(shape.call(), "0Lamp|1Light3D|2Light|3Energy|4value", "filter by property (its channel is open)")
+	host.rows.filter = ""
+	# Order: only among the tracks of the same group.
+	var energy := host.cmd.find_property_track(lamp, "light_energy")
+	var color := host.cmd.find_property_track(lamp, "light_color")
+	eq(host.rows.sibling_delta(lamp, energy, 1), 2, "past the track of another class")
+	eq(host.rows.sibling_delta(lamp, energy, -1), 0, "the first of its group")
+	host.rebuild_rows()
+	ol._reorder(row.call("Energy"), row.call("Transform"))
+	eq(lamp.tracks.find(energy), 1, "not dragged into another class")
+	ol._reorder(row.call("Energy"), row.call("Color"))
+	ok(lamp.tracks.find(energy) > lamp.tracks.find(color), "dragged inside its group")
+	# A spawnable that is gone for now keeps its rows; a project track says its own place.
+	host.nodes.erase(lamp.id)
+	host.rebuild_rows()
+	ok(row.call("Light3D") > 0, "classes kept while the node is away")
+	ol.clear_labels()
+	host.rebuild_rows()
+	ok(row.call("Light3D") > 0, "after a refresh too")
+	CineRegistry.register_track(CineTrackHandler, {name = "Glow", inspector = "Light3D/Light"})
+	var glow := CineRegistry.create_track("Glow")
+	eq(str(NodeInfo.track_groups(NodeInfo.entries(node), [glow]).of[glow]), str(["Light3D", "Light"]), "registered place")
+	var box := Node3D.new()
+	ok(NodeInfo.track_groups(NodeInfo.entries(box), [glow]).of.is_empty(), "not on a node without that class")
+	box.free()
+	CineRegistry.unregister_track("Glow")
+
+
+## Which inspector lines get the key icon.
+func test_inspector_tracked() -> void:
+	var b := CineBuilder.new(4.0, 30)
+	var lamp := b.possess("lamp", {path = "Lamp"})
+	b.transform(lamp).pos_key(0.0, Vector3.ZERO)
+	b.property(lamp, "light_energy", TYPE_FLOAT).key(0.0, 1.0)
+	var seq := b.build()
+	var node := OmniLight3D.new()
+	var p := FakePanel.new()
+	p.cmd = _cmd(seq)
+	p.b = seq.bindings[0]
+	ok(InspectorKeys.is_tracked(p, node, TYPE_FLOAT, "light_energy"), "a Property track")
+	ok(InspectorKeys.is_tracked(p, node, TYPE_VECTOR3, "rotation"), "the Transform track")
+	ok(not InspectorKeys.is_tracked(p, node, TYPE_TRANSFORM3D, "transform"), "not the raw matrix")
+	ok(not InspectorKeys.is_tracked(p, node, TYPE_FLOAT, "omni_range"), "no track")
+	p.b = null
+	ok(not InspectorKeys.is_tracked(p, node, TYPE_FLOAT, "light_energy"), "not bound")
+	node.free()
+
+
+class FakePanel extends RefCounted:
+	var cmd: Object
+	var b: CineBinding
+
+	func binding_for_node(_n: Object) -> CineBinding:
+		return b
 
 
 func test_outliner_renames_in_place() -> void:

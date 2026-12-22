@@ -106,7 +106,8 @@ static func _ensure_builtins() -> void:
 ## color: Color, icon: Texture2D, aliases: former names of the type (sequences saved with one
 ## still load; the editor rewrites them to `name`), lanes: bool (the editor shows the track as a
 ## header with sub tracks of clips, the top one wins), section_defaults: Dictionary (fields and
-## params of a section the editor adds).
+## params of a section the editor adds), inspector: String ("Class/Group": where the outliner shows
+## the track, next to the properties the inspector shows there; "" = right under the binding).
 static func register_track(handler: Variant, info: Dictionary) -> void:
 	_ensure_builtins()
 	var n: String = info.get("name", "")

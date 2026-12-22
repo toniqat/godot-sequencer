@@ -69,6 +69,44 @@ static func entries(obj: Object) -> Array:
 	return out
 
 
+## Where the inspector shows what each track of a binding keys, for the outliner's class rows
+## (rows.gd groups_fn): {order: [classes, the inspector's order: the node's own class first],
+## of: {track: [class, group, ...]}}. info: entries(node). A Property track sits in its property's
+## groups; Transform and Visibility are the group themselves, right under their class; another type
+## where its registration says (`inspector`, "Class/Group"), when the node has that class. The
+## others (Event, Attach ...) key nothing the inspector shows: left out.
+static func track_groups(info: Array, tracks: Array) -> Dictionary:
+	var order: Array = []
+	var places := {}
+	for e in info:
+		if not order.has(e.category):
+			order.push_front(e.category)
+		places[e.name] = [e.category] + e.path
+	var of := {}
+	for t in tracks:
+		if t == null:
+			continue
+		var path: Array = []
+		if t is CinePropertyTrack:
+			path = places.get(String(t.property).get_slice(":", 0), [])
+		elif t is CineTransformTrack:
+			path = places.get("position", []).slice(0, 1)
+		elif t is CineVisibilityTrack:
+			path = places.get("visible", []).slice(0, 1)
+		else:
+			var at := str(CineRegistry.track_info(t.type_name()).get("inspector", ""))
+			if at != "" and order.has(at.get_slice("/", 0)):
+				path = Array(at.split("/"))
+		if not path.is_empty() and path[0] != "":
+			of[t] = path
+	return {"order": order, "of": of}
+
+
+## The last part of label(): the property's own name, under its class rows.
+static func short_label(obj: Object, property: String) -> String:
+	return label(obj, property).get_slice(SEP, label(obj, property).get_slice_count(SEP) - 1)
+
+
 ## A script category is named after its file ("character_rig.gd", hint_string: the script path);
 ## the inspector shows its class_name ("CharacterRig") when it has one, so do the same.
 static func category_name(name: String, hint: String) -> String:

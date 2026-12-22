@@ -244,6 +244,7 @@ func _ready() -> void:
 	outliner.host = self
 	outliner.set_ui_scale(_editor_scale())
 	rows.label_fn = outliner.label_of
+	rows.groups_fn = outliner.groups_of
 	outliner.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_child(outliner)
 	# The transport under the outliner (UE: bottom left).
@@ -884,6 +885,7 @@ func rebuild_rows() -> void:
 
 func _refresh_view() -> void:
 	_apply_range()
+	outliner.clear_labels()
 	rows.build(sequence)
 	_update_scroll()
 	_update_crumb()
@@ -891,7 +893,6 @@ func _refresh_view() -> void:
 	_transport.update_time(time, sequence, show_frames, preview.is_playing())
 	_toolbar.update_fps(sequence)
 	_range_bar.refresh()
-	outliner.clear_labels()
 	timeline.queue_redraw()
 	outliner.queue_redraw()
 	_refresh_proxy_values()
@@ -1378,6 +1379,11 @@ func row_icon(r: Dictionary) -> Texture2D:
 	match r.kind:
 		"folder":
 			return _theme_icon("Folder")
+		"category":
+			if r.path.size() > 1:
+				return null   # an inspector group
+			var own := _theme_icon(r.label)   # a built-in class; a script class: its node's
+			return own if own != null else class_icon(node_of_binding(r.binding))
 		"binding":
 			var b: CineBinding = r.binding
 			var n := node_of_binding(b)
@@ -1520,6 +1526,7 @@ func row_clicked(i: int) -> void:
 	var r: Dictionary = rows.rows[i]
 	sel.track = r.track
 	sel.sub = Rows.sub_key(r)
+	sel.tracks = r.tracks
 	sel.binding = r.binding
 	if r.kind == "binding":
 		sel.track = null
@@ -2430,27 +2437,6 @@ func key_node_property(node: Object, prop: String, merge := 0) -> void:
 	cmd.key_property(b, prop, v, time, merge)
 
 
-func has_key_now(node: Object, prop: String) -> bool:
-	var b := binding_for_node(node)
-	if b == null:
-		return false
-	var tr: CineTrack
-	if prop in ["position", "rotation", "rotation_degrees", "scale"]:
-		tr = b.find_track("Transform")
-	else:
-		tr = cmd.find_property_track(b, prop)
-	if tr == null:
-		return false
-	for s in tr.sections:
-		if s == null or time < s.start - 1e-6 or time > s.end + 1e-6:
-			continue
-		var lt := s.local_time(time)
-		for n in s.channels:
-			if KeyOps.find_key(s.channels[n], lt) >= 0:
-				return true
-	return false
-
-
 ## Enter: key the selected track at the playhead with the current value. row: the section row
 ## (sub track) a new section goes to.
 func key_selected_track(row := 0) -> void:
@@ -3038,8 +3024,11 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			m.add_separator()
 			if not sub_row:
 				_menu_add(m, "Rename", func(): _rename_track(tr), false, "Rename")
-				_menu_add(m, "Move up", func(): cmd.move_track(tr, -1), false, "MoveUp")
-				_menu_add(m, "Move down", func(): cmd.move_track(tr, 1), false, "MoveDown")
+				# Past the tracks shown in other classes / groups.
+				var up := rows.sibling_delta(r.binding, tr, -1) if r.binding != null else -1
+				var down := rows.sibling_delta(r.binding, tr, 1) if r.binding != null else 1
+				_menu_add(m, "Move up", func(): cmd.move_track(tr, up), up == 0, "MoveUp")
+				_menu_add(m, "Move down", func(): cmd.move_track(tr, down), down == 0, "MoveDown")
 				_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(tr.id, Color(0, 0, 0, 0)),
 						func(c): cmd.set_label(tr, c))
 				_menu_add(m, "Duplicate track", func(): cmd.duplicate_track(tr), false, "Duplicate")
@@ -3054,8 +3043,12 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 	var obj: Resource = r.binding if r.kind == "binding" else r.track
 	var open := rows.row_open(r)
 	m.add_separator()
-	_menu_add(m, "Expand", func(): _open_subtree(obj, true), obj == null, "ExpandTree", 0 if open else KEY_MASK_SHIFT | KEY_V)
-	_menu_add(m, "Collapse", func(): _open_subtree(obj, false), obj == null, "CollapseTree", KEY_MASK_SHIFT | KEY_V if open else 0)
+	if r.kind == "category":
+		_menu_add(m, "Collapse" if open else "Expand", func(): _open_category(r, not open), false,
+				"CollapseTree" if open else "ExpandTree", KEY_MASK_SHIFT | KEY_V)
+	else:
+		_menu_add(m, "Expand", func(): _open_subtree(obj, true), obj == null, "ExpandTree", 0 if open else KEY_MASK_SHIFT | KEY_V)
+		_menu_add(m, "Collapse", func(): _open_subtree(obj, false), obj == null, "CollapseTree", KEY_MASK_SHIFT | KEY_V if open else 0)
 	_menu_add(m, "Expand all", func(): expand_all(true), false, "ExpandTree")
 	_menu_add(m, "Collapse all", func(): expand_all(false), false, "CollapseTree")
 	m.position = Vector2i(pos)
@@ -3159,7 +3152,9 @@ func toggle_selected_row(deep: bool) -> void:
 	if r.is_empty():
 		warn("Select a row in the outliner first")
 		return
-	if deep:
+	if deep and r.kind == "category":
+		_open_category(r, not rows.row_open(r))
+	elif deep:
 		_open_subtree(r.binding if r.kind == "binding" else r.track, not rows.row_open(r))
 	else:
 		rows.toggle_row(r)
@@ -3175,6 +3170,15 @@ func rename_selected() -> void:
 		outliner.edit_name(rows.index_of_binding(r.binding))
 	elif r.track != null:
 		_rename_track(r.track)
+
+
+## A class / inspector group row with its tracks.
+func _open_category(r: Dictionary, open: bool) -> void:
+	if rows.row_open(r) != open:
+		rows.toggle_row(r)
+	for t in r.tracks:
+		rows.set_open(t, open)
+	rebuild_rows()
 
 
 func _open_subtree(obj: Resource, open: bool) -> void:
@@ -3205,6 +3209,8 @@ func row_key_action(i: int, action: String) -> void:
 	var tracks: Array = []
 	if r.kind == "binding":
 		_tracks_under(r.binding, tracks)
+	elif r.kind == "category":
+		tracks.append_array(r.tracks)
 	elif r.track != null:
 		tracks.append(r.track)
 	if action == "key":

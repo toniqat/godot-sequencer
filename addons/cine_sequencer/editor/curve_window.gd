@@ -278,6 +278,7 @@ func set_sync(on: bool, push := true) -> void:
 			panel.sel.binding = focus.binding
 			panel.sel.track = focus.track
 			panel.sel.sub = focus.sub
+			panel.sel.tracks = focus.tracks
 		var m: Object = panel.timeline
 		m.t0 = timeline.t0
 		m.pps = timeline.pps
@@ -287,6 +288,7 @@ func set_sync(on: bool, push := true) -> void:
 		focus.binding = panel.sel.binding
 		focus.track = panel.sel.track
 		focus.sub = panel.sel.sub
+		focus.tracks = panel.sel.tracks
 	_view = Vector2(timeline.t0, timeline.pps)
 	panel.curves_changed()
 	refresh()
@@ -300,6 +302,7 @@ func _row_clicked(i: int) -> void:
 	focus.binding = r.binding
 	focus.track = r.track if r.kind != "binding" else null
 	focus.sub = Rows.sub_key(r) if r.kind != "binding" else ""
+	focus.tracks = r.tracks
 	panel.curves_changed()
 	refresh()
 

@@ -89,7 +89,8 @@ var _drag_row := -1
 var _drag_on := false
 var _press_y := 0.0
 var _drop_row := -1
-var _labels: Dictionary = {}       # "<node id>|<property>" -> inspector label
+var _labels: Dictionary = {}       # "<node id>|<property>|<short>" -> inspector label
+var _infos: Dictionary = {}        # binding -> {node (instance id), info (NodeInfo.entries)}
 var _hover_btn := ""               # "<row>|<button name>" under the mouse, "" for none
 var _hover_row := -1               # row under the mouse, -1 for none
 var _edit: LineEdit                # the in-place name editor, null when closed
@@ -371,7 +372,7 @@ func _has_arrow(r: Dictionary) -> bool:
 	match r.kind:
 		"binding":
 			return not r.binding.tracks.is_empty() or not r.binding.children.is_empty()
-		"master", "folder":
+		"master", "folder", "category":
 			return true
 		"track":
 			return Rows.has_channels(r.track) or Rows.is_laned(r.track)
@@ -396,16 +397,30 @@ func label_of(r: Dictionary) -> String:
 	if r.kind == "track" and r.track is CinePropertyTrack and r.track.display_name == "":
 		var n: Node = host.node_of_binding(r.binding, false)
 		if n != null:
-			var key := "%d|%s" % [n.get_instance_id(), r.track.property]
+			# Under its class rows only the property's own name.
+			var short: bool = not r.path.is_empty()
+			var key := "%d|%s|%s" % [n.get_instance_id(), r.track.property, short]
 			if not _labels.has(key):
-				_labels[key] = NodeInfo.label(n, String(r.track.property))
+				_labels[key] = NodeInfo.short_label(n, String(r.track.property)) if short \
+						else NodeInfo.label(n, String(r.track.property))
 			return _labels[key]
 	return row_label(r)
 
 
-## Forgets the inspector names (a script of a bound node may have changed).
+## Forgets the inspector names and classes (a script of a bound node may have changed).
 func clear_labels() -> void:
 	_labels.clear()
+	for b in _infos.keys():
+		_infos[b].node = 0
+
+
+## Class rows of a binding (rows.gd groups_fn) from the node it resolved to. A node that is gone for
+## now (a spawnable outside its time) keeps the classes it had, so rows do not jump while scrubbing.
+func groups_of(b: CineBinding) -> Dictionary:
+	var n: Node = host.node_of_binding(b, false) if host != null and host.has_method("node_of_binding") else null
+	if n != null and (not _infos.has(b) or _infos[b].node != n.get_instance_id()):
+		_infos[b] = {"node": n.get_instance_id(), "info": NodeInfo.entries(n)}
+	return NodeInfo.track_groups(_infos[b].info, b.tracks) if _infos.has(b) else {"order": [], "of": {}}
 
 
 ## Text of a row from the sequence alone (no scene).
@@ -427,7 +442,7 @@ static func row_label(r: Dictionary) -> String:
 			return r.label if r.label != "" else String(r.channel)
 		"subtrack":
 			return r.label + condition_suffix(CineCondition.row_condition(r.track, maxi(r.lane, 0)))
-		"group", "folder":
+		"group", "folder", "category":
 			return r.label
 	return ""
 
@@ -608,6 +623,8 @@ func _reorder(from_i: int, to_i: int) -> void:
 	if a.pinned != b.pinned:
 		return
 	if a.kind == "track" and b.kind == "track" and cmd.owner_of_track(a.track) == cmd.owner_of_track(b.track):
+		if a.path != b.path:
+			return   # its class is the property's, not a place to choose
 		var owner: Resource = cmd.owner_of_track(a.track)
 		var arr: Array = owner.tracks if owner is CineBinding else host.sequence.master_tracks
 		cmd.move_track(a.track, arr.find(b.track) - arr.find(a.track))
