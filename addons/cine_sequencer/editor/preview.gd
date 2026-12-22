@@ -44,6 +44,11 @@ var _suspended := false
 ## Preview nodes owned by the scene root for now (see set_scene_owned).
 var _marked: Array[Node] = []
 var _scene_owned := true
+var _first_child: Node             # see open()
+## Seconds new preview nodes wait before the scene root owns them (own_waiting()); 0: at once.
+var own_delay := 0.0
+var _own_wait := 0.0
+var _own_ids := 0                  # hash of the nodes that were there at the last look
 
 
 func is_ready() -> bool:
@@ -130,6 +135,13 @@ func open(seq: CineSequence, root: Node, scene_player: CinePlayer) -> void:
 		player.lookup_root = root
 		own_player = true
 		root.add_child(player)   # owned by the root only between saves (set_scene_owned)
+	if player.get_child_count() == 0:
+		# Takes child index 0 of the player (no owner: not listed, never saved). The spawned nodes are its
+		# children, and Godot 4.7 breaks the Scene dock's Tree when a row is inserted at index 0 of a
+		# parent that has rows (fixed in 4.8): "Index p_pos ... out of bounds", then a crash.
+		_first_child = Node.new()
+		_first_child.name = "_CineFirst"
+		player.add_child(_first_child)
 	player.in_editor = true
 	player.simulate_damping = simulate_damping
 	player.flag_fn = func(n: StringName) -> bool: return bool(flags.get(String(n), false))
@@ -165,6 +177,9 @@ func close() -> void:
 		player.in_editor = false
 		player.flag_fn = Callable()
 	_release_marked()
+	if is_instance_valid(_first_child):
+		_first_child.free()
+	_first_child = null
 	if player != null and is_instance_valid(player) and own_player:
 		# Out of the scene now, not at the end of the frame: nothing may pack it meanwhile.
 		if player.get_parent() != null:
@@ -397,7 +412,8 @@ func is_suspended() -> bool:
 func set_scene_owned(on: bool) -> void:
 	_scene_owned = on
 	if on:
-		_mark_owned()
+		_own_ids = 0   # own_waiting() starts to wait
+		_mark_owned(own_delay <= 0.0)
 		return
 	for n in _marked:
 		if is_instance_valid(n) and n.owner != null:
@@ -419,31 +435,58 @@ func is_preview_node(node: Node) -> bool:
 func _on_player_evaluated(_t: float, _ctx: CineContext) -> void:
 	# Every evaluation: a Spawn track takes its node out of the tree and puts it back, and a node
 	# that leaves the tree loses its owner.
-	_mark_owned()
+	_mark_owned(own_delay <= 0.0)
 
 
-func _mark_owned() -> void:
+## Called every frame when own_delay is set: the root owns the preview nodes once they have been the
+## same for own_delay seconds. Every new session frees and makes them again, and Godot 4.7's Scene dock
+## can crash when rows are removed and added in quick succession (DESIGN_EDITOR 8.1).
+func own_waiting(delta: float) -> void:
+	if not _scene_owned or not is_ready() or player.context() == null:
+		return
+	var ids: Array = [player.get_instance_id()]
+	var ctx := player.context()
+	for n in ctx.folder_nodes.values() + ctx.spawned.values():
+		if is_instance_valid(n) and n.is_inside_tree():
+			ids.append(n.get_instance_id())
+	var h := hash(ids)
+	if h != _own_ids:
+		_own_ids = h
+		_own_wait = own_delay
+	elif _own_wait > 0.0:
+		# A long frame (the editor scans files) is not a pause: at least five frames.
+		_own_wait -= minf(delta, own_delay * 0.2)
+		if _own_wait <= 0.0:
+			_mark_owned()
+
+
+## Notes the preview nodes, and with own gives them to the scene root.
+func _mark_owned(own := true) -> void:
 	if not _scene_owned or not is_ready() or _root == null or not is_instance_valid(_root):
 		return
-	if own_player:
-		_own(player)
+	var nodes: Array = [player] if own_player else []
 	var ctx := player.context()
-	if ctx == null:
-		return
-	for f in ctx.folder_nodes:
-		_own(ctx.folder_nodes[f])
-	for id in ctx.spawned:
-		_own(ctx.spawned[id])
+	if ctx != null:
+		nodes += ctx.folder_nodes.values() + ctx.spawned.values()
+	var parents := {}
+	for n in nodes:
+		if _own(n, own):
+			parents[n.get_parent()] = true
+	# The Scene dock does not notice a new owner. It looks at the children again for this signal.
+	for p: Node in parents:
+		p.child_order_changed.emit()
 
 
-## n: untyped, a node the user deleted may be freed already.
-func _own(n: Variant) -> void:
+## True when the node got its owner now. n: untyped, a node the user deleted may be freed already.
+func _own(n: Variant, own: bool) -> bool:
 	if not is_instance_valid(n) or not n.is_inside_tree() or not _root.is_ancestor_of(n):
-		return
+		return false
 	if not _marked.has(n):
 		_marked.append(n)
-	if n.owner != _root:
-		n.owner = _root
+	if not own or n.owner == _root:
+		return false
+	n.owner = _root
+	return true
 
 
 func _release_marked() -> void:

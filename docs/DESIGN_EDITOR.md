@@ -462,7 +462,7 @@ Implemented (stage 8, `commands.gd` time editing):
   미리보기 중에는 `_CinePreview`, 스포너블, 대역의 owner 를 씬 루트로 둔다 (`preview.gd`의 `set_scene_owned`).
   owner 가 있는 노드는 씬 파일에 저장되므로, 씬이 pack 되기 전에 부르는 `_apply_changes`에서 owner 를 떼고 저장 뒤
   (deferred)에 다시 준다. `_save_external_data`는 pack 뒤에 불리므로 떼는 시점으로 쓸 수 없다. 트리에서 빠진 노드는
-  owner 를 잃으므로 (Spawn 트랙) 평가할 때마다 다시 준다. 미리보기를 닫을 때 플레이어는 그 자리에서 씬에서 뺀다.
+  owner 를 잃으므로 (Spawn 트랙) 다시 준다 (잠시 기다렸다가, 8.1). 미리보기를 닫을 때 플레이어는 그 자리에서 씬에서 뺀다.
   락 카메라(`_CineLockCamera`)는 owner 없이 둔다. Scene 독에서 `_CinePreview`를 선택해도 시퀀스를 다시 열지 않고,
   미리보기 노드는 "씬 선택에서 바인딩 만들기" 대상에서 뺀다. 확인 (4.7 headless 에디터): Scene 독에 `_CinePreview`,
   `cam_a`, `cam_b`가 보이고, 저장한 씬 파일에는 없고, 저장 뒤 owner 가 돌아온다.
@@ -483,7 +483,8 @@ Implemented (stage 8, `commands.gd` time editing):
   쓰므로 쓰지 않는다. 바꾼 객체마다 `touch()` 하므로 빠지는 변경은 없다.
 - **편집 한 번에 화면 갱신 한 번**: `edited`가 갱신한 프레임의 `history_changed`는 건너뛴다. 인스펙터 목록
   (`get_property_list`) 캐시는 시퀀스 편집으로는 지우지 않는다 (`_refresh_view(false)`).
-- **드래그 한 걸음**은 `Rows.layout_sig`가 같으면 행을 다시 만들지 않는다. 인스펙터 값은 초당 10번까지만 다시 읽는다.
+- **드래그 한 걸음**은 `Rows.layout_sig`가 같으면 행을 다시 만들지 않는다. 인스펙터는 항목 구성이
+  같으면 값 칸만 갱신한다 (`KeyInspector.follow` + `EditorProperty.update_property`). 구성이 바뀔 때만 전체를 다시 만든다.
 - **그리기**는 보이는 행만 (`Rows.shown_range`), 키 찾기는 정렬된 시간에서 이분 탐색, 선택 확인은 `Selection.KeySet`.
 - 씬 노드 이름 감시 (`_sync_scene_nodes`)는 초당 10번.
 
@@ -492,6 +493,12 @@ Implemented (stage 8, `commands.gd` time editing):
 - 행 번호는 `rows.serial`이 같을 때만 유효하다. 드래그는 객체를 기억하고 다시 찾는다 (`Outliner._follow_drag`).
 - 컨텍스트의 `spawned` / `targets` / `folder_nodes`는 밖에서 해제될 수 있다. 타입 변수에 담기 전에 `is_instance_valid`로
   본다 (해제된 노드를 타입 변수에 넣으면 그 함수가 거기서 끝난다).
+- **미리보기 노드와 Scene 독** (Godot 4.6 / 4.7 엔진 버그 회피, 4.8 에서 첫째는 고쳐짐):
+  - 행이 이미 있는 부모의 0번 자리에 행이 들어가면 `Tree`의 자식 캐시가 깨진다 (`local_vector.h` "Index p_pos ... out of
+    bounds"). 스폰된 노드의 부모인 `_CinePreview`의 0번은 owner 없는 `_CineFirst`가 차지한다.
+  - 행이 짧은 간격으로 지워지고 생기면 에디터가 죽을 수 있다 (`SceneTreeEditor::_update_tree`, 힙 손상, 엔진의 정확한 결함은
+    못 찾음). 새 노드는 0.15초, 다섯 프레임 이상 변화가 없을 때 owner 를 받는다 (`Preview.own_delay`, `own_waiting`). owner 만
+    바뀌면 독이 모르므로 부모의 `child_order_changed`를 한 번 보낸다.
 - 언제 올지 모르는 신호(`frame_post_draw`)는 `await` 하지 않고 연결한 뒤 `_exit_tree`에서 끊는다. 멈춘 코루틴은 잡고 있는
   리소스를 에디터가 끝날 때까지 놓지 않는다 (4.5 에서 종료 때 크래시).
 - 드래그 중의 undo 는 열린 편집을 먼저 취소한다 (`_apply_many`). 다른 시퀀스를 열거나 씬을 바꿀 때는 `_stop_drags()`.

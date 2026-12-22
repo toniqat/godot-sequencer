@@ -183,7 +183,7 @@ var _sync_wait := 0.0                # seconds to the next _sync_scene_nodes()
 var _sync_ctx: CineContext           # the preview session it last looked at
 var _edit_frame := -1                # frame whose edit was shown already (_on_edited)
 var _proxy_dirty := false            # the key inspector's values are to be read again
-var _proxy_wait := 0.0
+var _proxy_fields: Array[Node] = []   # the inspector's fields of the proxy
 var _node_sig := 0                   # names / parents of the bound scene nodes at the last check
 
 
@@ -292,6 +292,7 @@ func _ready() -> void:
 
 	thumbs = Thumbnails.new()
 	thumbs.preview = preview
+	preview.own_delay = 0.15
 	thumbs.pixel_h = int((Rows.THUMB_H - 6.0) * _editor_scale())
 	thumbs.can_render = func() -> bool:
 		return timeline._drag == "" and not cmd.is_open() and not _lock.is_piloting()
@@ -988,6 +989,7 @@ func _process(_delta: float) -> void:
 	if preview.is_playing():
 		_transport.update_time(time, sequence, show_frames, true)
 	_check_gizmo_edits()
+	preview.own_waiting(_delta)
 	if sequence != null and preview.lost_player() and EditorInterface.get_edited_scene_root() == preview.root():
 		var t := time
 		_open_preview()
@@ -998,11 +1000,9 @@ func _process(_delta: float) -> void:
 		_sync_wait = 0.1
 		_sync_ctx = preview.context()
 		_sync_scene_nodes()
-	# The inspector builds all of its fields again for this: not on every step of a drag.
-	_proxy_wait -= _delta
-	if _proxy_dirty and _proxy_wait <= 0.0:
+	# Once a frame, however many mouse moves there were.
+	if _proxy_dirty:
 		_proxy_dirty = false
-		_proxy_wait = 0.1
 		_refresh_proxy_values()
 	_update_trail(_delta)
 	_update_checks(_delta)
@@ -1619,9 +1619,19 @@ func selection_changed() -> void:
 		EditorInterface.inspect_object(proxy, "", true)
 
 
+## Shows the current values of the selected key, section or marker. Only the fields are read again
+## while the property list stays the same: the inspector making all of them anew takes many times longer.
 func _refresh_proxy_values() -> void:
-	if not proxy.is_empty():
-		proxy.notify_property_list_changed()
+	if proxy.is_empty() or not proxy.follow(cmd, sel):
+		return
+	var insp := EditorInterface.get_inspector()
+	if insp == null or insp.get_edited_object() != proxy:
+		return
+	if _proxy_fields.is_empty() or not _proxy_fields.all(func(f): return is_instance_valid(f) and f.is_inside_tree()):
+		_proxy_fields = insp.find_children("*", "EditorProperty", true, false)
+	for f: EditorProperty in _proxy_fields:
+		if f.get_edited_object() == proxy:
+			f.update_property()
 
 
 func row_clicked(i: int) -> void:

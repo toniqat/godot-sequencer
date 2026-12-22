@@ -96,8 +96,10 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	# A project callable in a static variable crashes at exit otherwise.
+	# Project callables and scripts left in static variables crash the engine at exit (4.5), however the
+	# game ends: --quit, the window's close button. The player, a child, has left the tree already.
 	CineLive.on_start = Callable()
+	CineRegistry.clear()
 
 
 func _process(_delta: float) -> void:

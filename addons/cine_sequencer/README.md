@@ -694,7 +694,8 @@ one on the node tree when `ctx.in_editor` (see `demo/demo_register.gd`).
 
 The registry keeps what a project registers in static variables. Scripts run with `-s` should call
 `CineRegistry.clear()` before `quit()`: project callables left there crash the engine at exit (the
-editor plugin does this when it exits).
+editor plugin does this when it exits). A game calls it where it ends, for example in `_exit_tree` of the
+node that registered (see `demo/world/demo_world.gd`).
 
 ## Updating
 

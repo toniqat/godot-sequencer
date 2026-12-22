@@ -281,3 +281,67 @@ func test_visible_rows() -> void:
 				ok(got.has(i), "row %d is drawn at scroll %d" % [i, scroll])
 		ok(rows.shown_range(true, scroll, 120.0).all(func(i): return rows.rows[i].pinned), "pinned rows apart")
 	host.free()
+
+
+## Long frames, as while the editor scans files.
+func _wait(pv, frames: int) -> void:
+	for i in frames:
+		pv.own_waiting(0.5)
+
+
+## Godot 4.7's Scene dock breaks when a row goes to index 0 of a parent that has rows, and when rows come
+## and go quickly: a hidden first child, and new nodes listed only after a while without changes.
+func test_scene_dock_is_spared() -> void:
+	var seq := _seq()
+	var cmd = Commands.new(ur, seq)
+	var pv = Preview.new()
+	pv.own_delay = 0.15
+	pv.open(seq, root, null)
+	pv.seek(1.0)
+	var first: Node = pv.player.get_child(0)
+	ok(first.owner == null, "a hidden child takes index 0")
+	_wait(pv, 4)
+	var cam: Node = pv.node_of(&"c0")
+	ok(cam.owner == null and pv.is_preview_node(cam), "new nodes wait, long frames or not, and are known already")
+	_wait(pv, 4)
+	ok(cam.owner == root and pv.player.owner == root, "listed after own_delay")
+
+	cmd.set_props(seq.bindings[0], {"enabled": false}, "Enable")
+	pv.refresh()
+	cam = pv.node_of(&"c0")
+	_wait(pv, 4)
+	ok(cam.owner == null, "a new session waits again")
+	ok(pv.player.get_child(0) == first and cam.get_index() > 0, "the hidden child stays the first")
+	_wait(pv, 4)
+	ok(cam.owner == root, "listed again")
+
+	pv.set_scene_owned(false)
+	_wait(pv, 8)
+	ok(cam.owner == null and pv.player.owner == null, "never while the scene is saved")
+	pv.set_scene_owned(true)
+	_wait(pv, 8)
+	ok(cam.owner == root, "back after the save")
+	pv.shutdown()
+
+
+func test_inspector_follows_a_drag() -> void:
+	var seq := _seq()
+	var cmd = Commands.new(ur, seq)
+	var tr: CineTrack = seq.bindings[0].tracks[0]
+	var s: CineSection = tr.sections[0]
+	var sel := Selection.new()
+	sel.keys = [Selection.key(tr, s, 4.0, s.channels.keys()[0], false)]
+	var proxy := KeyInspector.new()
+	proxy.setup(cmd, sel)
+	var told := [0]
+	proxy.property_list_changed.connect(func(): told[0] += 1)
+	cmd.begin("Move keys")
+	sel.keys = cmd.move_keys_live(sel.keys, -1.0)
+	ok(proxy.follow(cmd, sel), "a moved key: only values")
+	near(proxy.get("time"), 3.0, 1e-6, "the key where the drag has it")
+	eq(told[0], 0, "the inspector keeps its fields")
+	cmd.commit()
+	cmd.set_interp(sel.keys, CineChannel.Interp.EASE, "")
+	ok(not proxy.follow(cmd, sel), "a new field (ease): the list is another one")
+	eq(told[0], 1, "the inspector is told once")
+	ok(proxy.follow(cmd, sel), "and not again")

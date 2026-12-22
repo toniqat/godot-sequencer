@@ -26,6 +26,29 @@ var on_keys_moved: Callable
 
 
 func setup(commands: Commands, sel) -> void:
+	_take(commands, sel)
+	_layout = _get_property_list().hash()
+	notify_property_list_changed()
+
+
+## Follows an edit or a drag step. True when only values can have changed: the fields that show them
+## are enough to refresh. Else the inspector was told to build its fields again (slow).
+func follow(commands: Commands, sel) -> bool:
+	if not sel.is_empty():
+		_take(commands, sel)   # moved keys are new entries of the selection
+	var layout := _get_property_list().hash()
+	if layout == _layout:
+		return true
+	_layout = layout
+	notify_property_list_changed()
+	return false
+
+
+## hash() of the property list the inspector was last told about.
+var _layout := 0
+
+
+func _take(commands: Commands, sel) -> void:
 	cmd = commands
 	keys = []
 	section = null
@@ -52,7 +75,6 @@ func setup(commands: Commands, sel) -> void:
 	elif sel.markers.size() == 1:
 		mode = "marker"
 		marker = sel.markers[0]
-	notify_property_list_changed()
 
 
 func is_empty() -> bool:
