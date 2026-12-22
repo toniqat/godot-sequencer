@@ -10,21 +10,34 @@ extends Control
 ## stand-in, which carries the binding's name) and the icon of its class; a Property track reads as
 ## in the inspector ("Light > Energy").
 ##
-## Each binding / track row has two button blocks, set apart by vertical lines:
-## - left: pin, lock, enable toggles (dim when off, brighter under the mouse, lit when on).
+## Row icons of the button blocks show for the selected node only (family_rows()): normal on the
+## selected row, dim on the other rows of its node, the rows above it and its children; hidden on
+## every other row, but a toggle that is on always shows in its colour. The row under the mouse shows
+## all of its icons, the one under the mouse bright (button_alpha()).
+##
+## A spawned binding is dragged into an Empty (CineBinding.is_empty_node()) as into a folder.
+##
+## Folder rows (CineFolder) have an icon in the folder's colour, closed or open as the row is; double
+## click it for the colour picker (host.edit_folder_color(folder, pos), optional). Top level bindings,
+## master tracks and folders are dragged into a folder (dropped on its row, or among the rows in
+## it), and out of it on a top level row or the empty area under the rows (drop_target()).
+##
+## Each binding / track / folder row has two button blocks, set apart by vertical lines:
+## - left: pin, lock, enable toggles (lit when on).
 ##   Pin keeps the row at the top (no scroll), lock stops key / section edits, the enable toggle
-##   switches the track off (a ban sign when off). Lock and enable reach every track below a binding.
-##   Pin only on top level rows and master tracks (Rows.can_pin), not on the rows under a binding.
+##   switches the track off (a ban sign when off). Lock and enable reach every track below a binding
+##   or a folder.
+##   Pin only on top level rows, folders and master tracks (Rows.can_pin), not on the rows under a binding.
 ## Row backgrounds by depth (Rows.tier): top level bright, the rows right below less bright, the
 ## deeper ones dark.
 ## - "+" (no background, just left of the right block) on a binding (add a track), a laned track
 ##   (add a sub track), a track with channels (Transform: Position / Rotation / Scale) and a channel
-##   group (Position: X / Y / Z): adds or removes channels (host.open_channel_menu(row, pos)).
-## - right: previous key, key at the playhead, next key on every row but the Master header (a
+##   group (Position: X / Y / Z): adds or removes channels (host.open_channel_menu(row, pos)). Dim,
+##   brighter on the row under the mouse and on the selected row (add_alpha()).
+## - right: previous key, key at the playhead, next key on every row but folders (a
 ##   group row: its channels, a channel row: that channel, a sub track: its section row); on a
 ##   camera binding and the Camera Cut row a camera button instead (camera lock: the 3D view looks
-##   through it, one at a time). The key buttons are dim, lit on the row under the mouse and on the
-##   selected row and the rows below it.
+##   through it, one at a time).
 ## - value field (UX review D7), just left of the right block on a channel row and on the row of a
 ##   track with one channel: the channel's value at the playhead (host.channel_value_now). Drag
 ##   it sideways to change it (Shift: 10 times faster), click it to type a value: either keys the
@@ -47,6 +60,10 @@ const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 const NodeInfo := preload("res://addons/cine_sequencer/editor/node_info.gd")
 const Palette := preload("res://addons/cine_sequencer/editor/palette.gd")
 
+## Folder icon colour of a folder without one of its own.
+const FOLDER_COLOR := Color(0.8, 0.66, 0.42)
+## Dropping a folder on this upper part of a folder row puts it before that folder, below: into it.
+const DROP_BEFORE := 0.3
 const INDENT := 14.0
 const ICON_W := 18.0
 const ROW_ICON := 16.0
@@ -88,13 +105,14 @@ var value_w := VALUE_W
 var _drag_row := -1
 var _drag_on := false
 var _press_y := 0.0
-var _drop_row := -1
+var _drop: Dictionary = {}         # where the dragged row would go (drop_target())
 var _labels: Dictionary = {}       # "<node id>|<property>|<short>" -> inspector label
 var _infos: Dictionary = {}        # binding -> {node (instance id), info (NodeInfo.entries)}
 var _hover_btn := ""               # "<row>|<button name>" under the mouse, "" for none
 var _hover_row := -1               # row under the mouse, -1 for none
 var _edit: LineEdit                # the in-place name editor, null when closed
 var _edit_target: Resource         # the binding / track being renamed
+var _edit_lane := -1               # the sub track of it being renamed, -1 for the track itself
 var _edit_from := ""               # its name when the edit opened
 var _vdrag: Dictionary = {}        # value field drag: {row, track, channel, from, x, moved, value}
 var _hover_value := -1             # row whose value field is under the mouse, -1 for none
@@ -153,13 +171,15 @@ func _row_at(y: float) -> int:
 	return host.rows.row_at_screen(y, _scroll())
 
 
-## The binding or track a row stands for (its own toggles), null for the other rows.
+## The binding, track or folder a row stands for (its own toggles), null for the other rows.
 static func row_object(r: Dictionary) -> Resource:
 	match r.kind:
 		"binding":
 			return r.binding
 		"track":
 			return r.track
+		"folder":
+			return r.folder
 	return null
 
 
@@ -322,7 +342,7 @@ func row_buttons(i: int) -> Array:
 			if b[0] != "pin" or Rows.can_pin(r):
 				out.append({"name": b[0], "rect": Rect2(x, by, btn_w, btn_h), "on": b[1], "enabled": true})
 			x += btn_step
-	if r.kind != "master" and r.kind != "folder":
+	if r.kind != "folder":
 		var x := _right_x()
 		if obj != null and is_camera_row(r):
 			var locked: bool = host.camera_locked(r) if host.has_method("camera_locked") else false
@@ -334,7 +354,7 @@ func row_buttons(i: int) -> Array:
 				out.append({"name": n, "rect": Rect2(x, by, btn_w, btn_h), "on": false, "enabled": can})
 				x += btn_step
 	var add_rect := Rect2(size.x - right_w - icon_w - 2.0 * u, y, icon_w - 2.0 * u, 16.0 * u)
-	if (r.kind == "track" and r.laned) or r.kind == "binding" or r.kind == "master":
+	if (r.kind == "track" and r.laned) or r.kind == "binding":
 		out.append({"name": "add", "rect": add_rect, "on": false,
 				"enabled": not (r.kind == "track" and r.frozen)})
 	elif (r.kind == "track" and Rows.has_channel_menu(r.track)) or r.kind == "group":
@@ -342,23 +362,55 @@ func row_buttons(i: int) -> Array:
 	return out
 
 
-## Rows whose key buttons are lit: the selected row and every row below it (deeper, up to the
-## next row at its depth or above).
-func _lit_rows() -> Dictionary:
+## Strength of the "+" of row i: dim, brighter on the row under the mouse and on the selected row,
+## full with the mouse on the button itself.
+func add_alpha(i: int, button: Dictionary) -> float:
+	if not button.enabled:
+		return 0.08
+	if _hover_btn == "%d|%s" % [i, button.name]:
+		return 0.95
+	return 0.55 if _hover_row == i or _focus().row_selected(host.rows.rows[i]) else 0.2
+
+
+## Rows of the selected node: 2 for a selected row, 1 for the others: the rows of its binding (or
+## master track, folder), those below it and the ones above it. Rows of no kin are left out.
+func family_rows() -> Dictionary:
 	var out := {}
 	var rs: Array = host.rows.rows
-	var i := 0
-	while i < rs.size():
-		if not _focus().row_selected(rs[i]):
-			i += 1
+	for s in rs.size():
+		if not _focus().row_selected(rs[s]):
 			continue
-		var depth: int = rs[i].depth
-		out[i] = true
-		i += 1
-		while i < rs.size() and rs[i].depth > depth and rs[i].pinned == rs[i - 1].pinned:
-			out[i] = true
+		# The row of the node (or master track) the selected row is under.
+		var top := s
+		while top > 0 and rs[top].depth > 0 and not rs[top].kind in ["binding", "folder"] \
+				and not (rs[s].binding == null and rs[top].kind == "track"):
+			top -= 1
+		var depth: int = rs[top].depth
+		var i := top
+		while i < rs.size() and rs[i].pinned == rs[top].pinned and (i == top or rs[i].depth > depth):
+			out[i] = maxi(out.get(i, 0), 1)
 			i += 1
+		i = top - 1
+		while i >= 0 and depth > 0 and rs[i].pinned == rs[top].pinned:
+			if rs[i].depth < depth:
+				depth = rs[i].depth
+				out[i] = maxi(out.get(i, 0), 1)
+			i -= 1
+		out[s] = 2
 	return out
+
+
+## Strength of a toggle / key button of row i (0: not drawn). family: family_rows(). A toggle that is
+## on has its own colour instead.
+func button_alpha(i: int, button: Dictionary, family: Dictionary) -> float:
+	var hovered := _hover_row == i
+	if not hovered and not family.has(i):
+		return 0.0
+	if not button.enabled:
+		return 0.08
+	if _hover_btn == "%d|%s" % [i, button.name]:
+		return 0.95
+	return 0.55 if family.get(i, 0) == 2 else 0.22
 
 
 func _arrow_rect(i: int) -> Rect2:
@@ -372,7 +424,7 @@ func _has_arrow(r: Dictionary) -> bool:
 	match r.kind:
 		"binding":
 			return not r.binding.tracks.is_empty() or not r.binding.children.is_empty()
-		"master", "folder", "category":
+		"folder", "category":
 			return true
 		"track":
 			return Rows.has_channels(r.track) or Rows.is_laned(r.track)
@@ -393,7 +445,9 @@ func label_of(r: Dictionary) -> String:
 		return row_label(r)
 	if r.kind == "binding":
 		var n: Node = host.node_of_binding(r.binding, false)
-		return String(n.name) if n != null else row_label(r)
+		if n == null:
+			return row_label(r)
+		return String(n.name) + ("  (runtime)" if r.binding.runtime_bound else "")
 	if r.kind == "track" and r.track is CinePropertyTrack and r.track.display_name == "":
 		var n: Node = host.node_of_binding(r.binding, false)
 		if n != null:
@@ -419,21 +473,23 @@ func clear_labels() -> void:
 func groups_of(b: CineBinding) -> Dictionary:
 	var n: Node = host.node_of_binding(b, false) if host != null and host.has_method("node_of_binding") else null
 	if n != null and (not _infos.has(b) or _infos[b].node != n.get_instance_id()):
-		_infos[b] = {"node": n.get_instance_id(), "info": NodeInfo.entries(n)}
-	return NodeInfo.track_groups(_infos[b].info, b.tracks) if _infos.has(b) else {"order": [], "of": {}}
+		_infos[b] = {"node": n.get_instance_id(), "info": NodeInfo.entries(n), "own": NodeInfo.own_class(n)}
+	if not _infos.has(b):
+		return {"order": [], "of": {}}
+	var g := NodeInfo.track_groups(_infos[b].info, b.tracks)
+	g["own"] = _infos[b].own
+	return g
 
 
 ## Text of a row from the sequence alone (no scene).
 static func row_label(r: Dictionary) -> String:
 	match r.kind:
-		"master":
-			return "Master"
 		"binding":
 			var b: CineBinding = r.binding
 			var n := b.name if b.name != "" else String(b.id)
 			if b.kind == CineBinding.Kind.SPAWN:
-				return n + "  (spawn)"
-			if b.lookup.is_empty():
+				return n if b.is_empty_node() else n + "  (spawn)"
+			if b.waits_for_bind():
 				return n + "  (runtime)"
 			return n
 		"track":
@@ -512,7 +568,7 @@ func _gui_input(event: InputEvent) -> void:
 		if not _drag_on and absf(e.position.y - _press_y) > 6.0:
 			_drag_on = true
 		if _drag_on:
-			_drop_row = _row_at(e.position.y)
+			_drop = drop_target(_drag_row, e.position.y)
 			queue_redraw()
 
 
@@ -582,13 +638,18 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 		elif host.has_method("warn"):
 			host.warn("Track is locked or disabled" if r.frozen else "This channel is not a number")
 		return
-	if e.double_click and (r.kind == "binding" or r.kind == "track") and e.position.x > left_w:
+	if e.double_click and r.kind == "folder" and _icon_rect(i).grow(2.0 * ui_scale).has_point(e.position) \
+			and host.has_method("edit_folder_color"):
+		host.edit_folder_color(r.folder, get_screen_transform() * e.position)
+		return
+	if e.double_click and can_rename(r) and e.position.x > left_w:
 		host.rename_row(i)
 		return
 	_click(i)
-	if r.kind == "binding" or r.kind == "track":
+	if row_object(r) != null:
 		_drag_row = i
 		_drag_on = false
+		_drop = {}
 		_press_y = e.position.y
 
 
@@ -602,12 +663,96 @@ func _release() -> void:
 			edit_value(d.row)
 		queue_redraw()
 		return
-	if _drag_on and _drag_row >= 0 and _drop_row >= 0 and _drop_row != _drag_row:
-		_reorder(_drag_row, _drop_row)
+	if _drag_on and _drag_row >= 0 and _drag_row < host.rows.rows.size() and not _drop.is_empty():
+		if _drop.mode == "reorder":
+			_reorder(_drag_row, _drop.row)
+		else:
+			var into: Resource = _drop.get("empty")
+			var moved := row_object(host.rows.rows[_drag_row])
+			if into != null:
+				host.cmd.move_to_empty(moved, into, _drop.at)
+			else:
+				into = _drop.folder
+				host.cmd.move_to_folder([moved], into, _drop.at)
+			if _drop.mode == "into" and into != null and host.rows.collapsed.erase(into):
+				host.rebuild_rows()   # a closed folder opens to show what went in
 	_drag_row = -1
 	_drag_on = false
-	_drop_row = -1
+	_drop = {}
 	queue_redraw()
+
+
+## What dropping row from_i at y does: {} for nothing, else {mode, row, folder, at}. mode "into": to
+## the end of folder (null: the top level), its row is framed; "line": to folder, in the place of
+## `at` (empty: the Empty it goes in, instead of a folder); "root": out of its folder (the empty area under the rows); "reorder": among its siblings.
+func drop_target(from_i: int, y: float) -> Dictionary:
+	var rs: Array = host.rows.rows
+	if from_i < 0 or from_i >= rs.size():
+		return {}
+	var a: Dictionary = rs[from_i]
+	var obj := row_object(a)
+	var cmd = host.cmd
+	var i := _row_at(y)
+	if i == from_i:
+		return {}
+	var movable: bool = cmd.can_move_to_folder(obj)
+	var cur: CineFolder = cmd.folder_of(obj) if movable else null
+	var cur_empty: CineBinding = cmd.empty_of(obj)
+	if i < 0:
+		if (cur != null or cur_empty != null) and y >= host.rows.screen_y(rs.size() - 1, _scroll()) + rs.back().h:
+			return {"mode": "root", "row": rs.size() - 1, "folder": null, "at": null}
+		return {}
+	var b: Dictionary = rs[i]
+	var reorder := {"mode": "reorder", "row": i, "folder": null, "at": null}
+	if not movable:
+		return reorder
+	if b.kind == "folder":
+		if obj is CineFolder or (a.pin_root and b.pin_root):
+			var rect := row_rect(i)
+			if y < rect.position.y + rect.size.y * DROP_BEFORE:
+				if a.pin_root and b.pin_root:
+					return reorder
+				var above: CineFolder = cmd.folder_of(b.folder)
+				if cmd.can_move_to_folder(obj, above):
+					return {"mode": "line", "row": i, "folder": above, "at": b.folder}
+				return {}
+		if cur == b.folder or not cmd.can_move_to_folder(obj, b.folder):
+			return {}
+		return {"mode": "into", "row": i, "folder": b.folder, "at": null}
+	if a.pin_root or b.pin_root:
+		return reorder
+	if b.binding != null:
+		# Into an Empty: on its row (the upper part: beside it), or among the rows in it.
+		var rect := row_rect(i)
+		if b.kind == "binding" and cmd.can_move_to_empty(obj, b.binding) \
+				and y >= rect.position.y + rect.size.y * DROP_BEFORE:
+			if cur_empty == b.binding:
+				return {}
+			return {"mode": "into", "row": i, "folder": null, "empty": b.binding, "at": null}
+		var holder: CineBinding = cmd.empty_of(b.binding)
+		if holder != null and cmd.can_move_to_empty(obj, holder):
+			if cur_empty == holder:
+				return reorder
+			return {"mode": "line", "row": i, "folder": null, "empty": holder, "at": b.binding}
+	# A row among others: in the folder its top level binding / master track is in.
+	var top := _top_object(b)
+	var folder: CineFolder = cmd.folder_of(top)
+	if folder == cur and cur_empty == null:
+		return reorder
+	if not cmd.can_move_to_folder(obj, folder):
+		return {}
+	return {"mode": "line", "row": i, "folder": folder, "at": top}
+
+
+## The top level binding (or the master track) a row is of or under.
+func _top_object(r: Dictionary) -> Resource:
+	if r.binding == null:
+		return r.track
+	var parents := Rows.parent_map(host.sequence)
+	var out: Resource = r.binding
+	while parents.get(out) is CineBinding:
+		out = parents[out]
+	return out
 
 
 ## Moves the dragged binding / track to the drop row's place among its siblings.
@@ -622,6 +767,8 @@ func _reorder(from_i: int, to_i: int) -> void:
 		return
 	if a.pinned != b.pinned:
 		return
+	if a.kind == "folder":
+		return   # folders move by drop_target()
 	if a.kind == "track" and b.kind == "track" and cmd.owner_of_track(a.track) == cmd.owner_of_track(b.track):
 		if a.path != b.path:
 			return   # its class is the property's, not a place to choose
@@ -683,9 +830,14 @@ func _draw() -> void:
 	# The lines that set the button blocks apart.
 	draw_line(Vector2(left_w, 0), Vector2(left_w, size.y), Color(pal.line, 0.9), 1.0)
 	draw_line(Vector2(size.x - right_w, 0), Vector2(size.x - right_w, size.y), Color(pal.line, 0.9), 1.0)
-	if _drag_on and _drop_row >= 0:
-		var rr := row_rect(_drop_row)
-		draw_line(Vector2(0, rr.position.y), Vector2(size.x, rr.position.y), pal.accent, 2.0)
+	if _drag_on and not _drop.is_empty() and _drop.row < host.rows.rows.size():
+		var rr := row_rect(_drop.row)
+		if _drop.mode == "into":
+			draw_rect(rr, Color(pal.accent, 0.15))
+			draw_rect(rr.grow(-1.0), pal.accent, false, 2.0)
+		else:
+			var ly: float = rr.end.y if _drop.mode == "root" else rr.position.y
+			draw_line(Vector2(0, ly), Vector2(size.x, ly), pal.accent, 2.0)
 
 
 func _draw_rows(pinned: bool) -> void:
@@ -693,7 +845,7 @@ func _draw_rows(pinned: bool) -> void:
 	var fs := get_theme_default_font_size()
 	var small := maxi(fs - 3, 9)
 	var top_limit: float = 0.0 if pinned else host.rows.pinned_h
-	var lit_rows := _lit_rows()
+	var family := family_rows()
 	for i in host.rows.rows.size():
 		var r: Dictionary = host.rows.rows[i]
 		if r.pinned != pinned:
@@ -718,8 +870,11 @@ func _draw_rows(pinned: bool) -> void:
 					if not _expanded(r) else PackedVector2Array([c + Vector2(-4, -3) * u, c + Vector2(4, -3) * u, c + Vector2(0, 4) * u])
 			draw_colored_polygon(pts, pal.dim_text)
 		var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
-		var x := _label_x(r, icon != null)
-		if icon != null:
+		var x := _label_x(r, icon != null or r.kind == "folder")
+		if r.kind == "folder":
+			var fc: Color = folder_color(r.folder)
+			draw_folder_icon(self, _icon_rect(i), _expanded(r), Color(fc, 0.45) if r.off else fc)
+		elif icon != null:
 			draw_texture_rect(icon, Rect2(x - row_icon_px - 4.0 * ui_scale, rect.position.y + (line_h - row_icon_px) * 0.5, row_icon_px, row_icon_px), false,
 					Color(1, 1, 1, 0.45) if r.off else Color.WHITE)
 		var tcol: Color = pal.text
@@ -738,7 +893,9 @@ func _draw_rows(pinned: bool) -> void:
 			_draw_value(i, r, vr, font, small)
 		var fsz := small if r.kind == "channel" or r.kind == "group" or r.kind == "subtrack" else fs
 		# The line edit of an in-place rename covers the name.
-		var editing: bool = _edit != null and (r.kind == "binding" or r.kind == "track") and row_object(r) == _edit_target
+		var editing: bool = _edit != null and _edit_target != null \
+				and (r.track == _edit_target and r.kind == "subtrack" and r.lane == _edit_lane if _edit_lane >= 0 \
+				else row_object(r) == _edit_target)
 		if not editing:
 			draw_string(font, Vector2(x, rect.position.y + line_h * 0.5 + fsz * 0.35), label_of(r),
 					HORIZONTAL_ALIGNMENT_LEFT, maxf(max_w, 10.0), fsz, tcol)
@@ -746,30 +903,21 @@ func _draw_rows(pinned: bool) -> void:
 			var hover: bool = b.enabled and _hover_btn == "%d|%s" % [i, b.name]
 			if b.name == "add" or b.name == "channels":
 				# A plain "+", no background.
-				var pc := Color(pal.icon, 0.08)
-				if b.enabled:
-					pc = Color(pal.icon, 0.95) if hover else Color(pal.icon, 0.55)
+				var pc := Color(pal.icon, add_alpha(i, b))
 				var c: Vector2 = b.rect.get_center()
 				draw_line(c - Vector2(ADD_R, 0) * ui_scale, c + Vector2(ADD_R, 0) * ui_scale, pc, ADD_W * ui_scale, true)
 				draw_line(c - Vector2(0, ADD_R) * ui_scale, c + Vector2(0, ADD_R) * ui_scale, pc, ADD_W * ui_scale, true)
 				continue
 			var lit: Color = pal.ban if b.name == "enable" else pal.accent
-			var col := Color(pal.icon, 0.16)
-			if b.name in ["prev", "key", "next"]:
-				col = Color(pal.icon, 0.62) if lit_rows.has(i) or _hover_row == i else Color(pal.icon, 0.2)
-				if not b.enabled:
-					col = Color(pal.icon, 0.08)
-				if hover:
-					col = Color(pal.icon, 0.85)
-					draw_rect(b.rect, Color(pal.icon, 0.07))
-			elif b.on:
+			var alpha := button_alpha(i, b, family)
+			var col := Color(pal.icon, alpha)
+			if b.on:
 				col = lit.lerp(Color.WHITE, 0.25) if hover else lit
 				draw_rect(b.rect, Color(lit, 0.16))
+			elif alpha <= 0.0:
+				continue
 			elif hover:
-				col = Color(pal.icon, 0.62)
-				draw_rect(b.rect, Color(pal.icon, 0.05))
-			if not b.enabled and not b.on:
-				col = Color(pal.icon, 0.08)
+				draw_rect(b.rect, Color(pal.icon, 0.07))
 			# The icon shapes are drawn for 1x: scaled around the button's centre.
 			draw_set_transform(b.rect.get_center(), 0.0, Vector2(ui_scale, ui_scale))
 			draw_button_icon(self, b.name, b.on, Vector2.ZERO, col)
@@ -802,26 +950,60 @@ func _label_x(r: Dictionary, has_icon: bool) -> float:
 	return left_w + 4.0 * u + r.depth * indent + 16.0 * u + (row_icon_px + 4.0 * u if has_icon else 0.0)
 
 
+## The icon of row i (rows with one), left of its name.
+func _icon_rect(i: int) -> Rect2:
+	var r: Dictionary = host.rows.rows[i]
+	var rect := row_rect(i)
+	return Rect2(_label_x(r, true) - row_icon_px - 4.0 * ui_scale, rect.position.y + (rect.size.y - row_icon_px) * 0.5,
+			row_icon_px, row_icon_px)
+
+
+static func folder_color(f: CineFolder) -> Color:
+	return Color(f.color, 1.0) if f.color.a > 0.0 else FOLDER_COLOR
+
+
+## Draws a folder in rect on ci: closed, or open (its front leaning forward).
+static func draw_folder_icon(ci: CanvasItem, rect: Rect2, open: bool, col: Color) -> void:
+	var k := rect.size.x / 16.0
+	var shape := func(pts: Array) -> PackedVector2Array:
+		return PackedVector2Array(pts.map(func(p): return rect.position + p * k))
+	var right := 12.5 if open else 14.5
+	ci.draw_colored_polygon(shape.call([Vector2(1.5, 3.0), Vector2(6.0, 3.0), Vector2(7.5, 4.5),
+			Vector2(right, 4.5), Vector2(right, 13.0), Vector2(1.5, 13.0)]), Color(col.darkened(0.35), col.a))
+	if open:
+		ci.draw_colored_polygon(shape.call([Vector2(4.5, 7.5), Vector2(15.5, 7.5), Vector2(12.5, 13.0),
+				Vector2(1.5, 13.0)]), col)
+	else:
+		ci.draw_colored_polygon(shape.call([Vector2(1.5, 6.0), Vector2(14.5, 6.0), Vector2(14.5, 13.0),
+				Vector2(1.5, 13.0)]), col)
+
+
 # --- in-place rename ----------------------------------------------------------------------------------
 
-## Opens a line edit over the name of row i (a binding or track row). Enter or focus out applies
+## True for a row whose name can be edited: a binding, a track, a folder, a sub track.
+static func can_rename(r: Dictionary) -> bool:
+	return row_object(r) != null or r.kind == "subtrack"
+
+
+## Opens a line edit over the name of row i (can_rename()). Enter or focus out applies
 ## through host.apply_rename(target, text), Escape cancels. An unchanged name does nothing.
 func edit_name(i: int) -> void:
 	finish_edit(false)
 	if host == null or i < 0 or i >= host.rows.rows.size():
 		return
 	var r: Dictionary = host.rows.rows[i]
-	if r.kind != "binding" and r.kind != "track":
+	if not can_rename(r):
 		return
 	var rect := row_rect(i)
 	var icon: Texture2D = host.row_icon(r) if host.has_method("row_icon") else null
-	var x := _label_x(r, icon != null) - 3.0
+	var x := _label_x(r, icon != null or r.kind == "folder") - 3.0
 	var right := size.x - right_w - 4.0
 	for b in row_buttons(i):
 		if b.name == "add" or b.name == "channels":
 			right = b.rect.position.x - 2.0
-	_edit_target = row_object(r)
-	_edit_from = label_of(r)
+	_edit_lane = r.lane if r.kind == "subtrack" else -1
+	_edit_target = r.track if _edit_lane >= 0 else row_object(r)
+	_edit_from = r.label if _edit_lane >= 0 else label_of(r).trim_suffix("  (runtime)").trim_suffix("  (spawn)")
 	_edit = LineEdit.new()
 	_edit.text = _edit_from
 	_edit.position = Vector2(x, rect.position.y + 1.0)
@@ -851,12 +1033,16 @@ func finish_edit(apply: bool) -> void:
 	var ed := _edit
 	var target := _edit_target
 	var text := ed.text.strip_edges()
+	var lane := _edit_lane
 	_edit = null
 	_edit_target = null
+	_edit_lane = -1
 	ed.hide()
 	ed.queue_free()
 	queue_redraw()
-	if apply and target != null and text != "" and text != _edit_from and host.has_method("apply_rename"):
+	if apply and lane >= 0 and target != null and text != "" and text != _edit_from:
+		host.cmd.rename_lane(target, lane, text)
+	elif apply and target != null and text != "" and text != _edit_from and host.has_method("apply_rename"):
 		host.apply_rename(target, text)
 
 

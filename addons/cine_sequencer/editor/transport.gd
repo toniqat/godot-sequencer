@@ -12,6 +12,8 @@ const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
 var panel: Object
 
 var time_edit: LineEdit
+## The frame picked by a right click in the timeline, left of the time field; hidden without one.
+var picked_label: Label
 var play_btn: Button
 var loop_btn: Button
 var prev_key_btn: Button
@@ -31,6 +33,12 @@ func build() -> void:
 	next_key_btn = Toolbar.make_button(self, "", "k>", "Next key, section bound or marker (.)", func(): panel.jump_key(1))
 	Toolbar.make_button(self, "PageLast", ">|", "To end / playback range end (Ctrl+Up, Page Down)", func(): panel.go_end())
 	loop_btn = Toolbar.make_toggle(self, "Loop", "Loop", "Loop playback", func(on): panel.set_loop(on))
+	picked_label = Label.new()
+	picked_label.add_theme_color_override("font_color", Color.WHITE)
+	picked_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	picked_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	picked_label.tooltip_text = "Selected frame (right click in the timeline): the menu acts on it. Click in the timeline clears it"
+	picked_label.hide()
 	time_edit = LineEdit.new()
 	time_edit.custom_minimum_size.x = 64
 	time_edit.alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -94,6 +102,13 @@ func update_time(t: float, seq: CineSequence, show_frames: bool, playing: bool) 
 	if playing != _playing:
 		_playing = playing
 		Toolbar.retag(play_btn, "Pause" if playing else "Play", "Pause" if playing else "Play")
+
+
+## Shows the picked frame (t < 0: none).
+func update_picked(t: float, seq: CineSequence, show_frames: bool) -> void:
+	picked_label.visible = seq != null and t >= 0.0
+	if picked_label.visible:
+		picked_label.text = "| " + format_time(t, seq.fps, show_frames)
 
 
 ## A time for a field: whole frames, or seconds with three decimals (never "-0.000").

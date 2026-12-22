@@ -8,5 +8,6 @@
 /docs export-ignore
 /tests export-ignore
 /LICENSE export-ignore
+/CLAUDE.md export-ignore
 /README.md export-ignore
 /project.godot export-ignore

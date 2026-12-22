@@ -499,6 +499,8 @@ func _begin() -> bool:
 	_update_origin()
 	_evaluator = CineEvaluator.new(sequence)
 	_ctx.evaluator = _evaluator
+	if in_editor:
+		_make_folder_nodes(sequence.folders, _spawn_base())
 	var ok := true
 	for b in sequence.bindings:
 		if not _resolve(b, null):
@@ -545,8 +547,9 @@ func _lookup_base() -> Node:
 
 
 ## Resolves a binding (and its children) under its id: the scoped id in a subsequence. A child
-## binding mapped to a parent binding (binding_map) takes the parent's node.
-func _resolve(b: CineBinding, parent_node: Node, scope: CineEvaluator.Scope = null) -> bool:
+## binding mapped to a parent binding (binding_map) takes the parent's node. empty_id: the Empty it is
+## in (its node is parent_node): a spawn binding is spawned under that node.
+func _resolve(b: CineBinding, parent_node: Node, scope: CineEvaluator.Scope = null, empty_id := &"") -> bool:
 	if b == null:
 		return true
 	var id := CineEvaluator.scoped_id(scope, b.id)
@@ -555,9 +558,13 @@ func _resolve(b: CineBinding, parent_node: Node, scope: CineEvaluator.Scope = nu
 	if mapped:
 		node = _ctx.targets.get(id)
 	elif node == null and b.kind == CineBinding.Kind.SPAWN:
-		node = _spawn(b, id)
+		node = _spawn(b, id, parent_node if empty_id != &"" else null)
+		if node != null and empty_id != &"":
+			_ctx.nested[node] = true
+			_ctx.nest_of[id] = empty_id
 	elif node == null:
-		node = _lookup(b, parent_node)
+		if in_editor or not b.runtime_bound:
+			node = _lookup(b, parent_node)
 		if node == null and in_editor and b.preview_template != null:
 			node = _spawn_stand_in(b, id)
 	if node == null and b.required:
@@ -568,7 +575,7 @@ func _resolve(b: CineBinding, parent_node: Node, scope: CineEvaluator.Scope = nu
 		_make_adapter(b, node, id)
 	var ok := true
 	for c in b.children:
-		if not _resolve(c, node, scope):
+		if not _resolve(c, node, scope, id if b.is_empty_node() and node != null else &""):
 			ok = false
 	return ok
 
@@ -604,7 +611,34 @@ func _instance_spawn(b: CineBinding) -> Node:
 	return null
 
 
-func _spawn(b: CineBinding, id: StringName) -> Node:
+func _spawn_base() -> Node:
+	return spawn_root if spawn_root != null else self
+
+
+## Where a top level binding's instance goes: the node of its folder (editor preview), else the base.
+func _spawn_parent(b: CineBinding) -> Node:
+	for f in _ctx.folder_nodes:
+		if f.items.has(b):
+			return _ctx.folder_nodes[f]
+	return _spawn_base()
+
+
+## Editor preview: a plain Node for every outliner folder, nested as they are, so the Scene dock
+## reads like the outliner. Nodes of the scene itself are not moved into them.
+func _make_folder_nodes(list: Array, parent: Node) -> void:
+	for f in list:
+		if not f is CineFolder:
+			continue
+		var n := Node.new()
+		var folder_name: String = f.name.validate_node_name()
+		n.name = folder_name if folder_name != "" else "Folder"
+		parent.add_child(n, true)
+		_ctx.folder_nodes[f] = n
+		_make_folder_nodes(f.folders, n)
+
+
+## under: the node of the Empty it is in, null for a top level one.
+func _spawn(b: CineBinding, id: StringName, under: Node = null) -> Node:
 	var inst: Node = _prepared.get(id)
 	_prepared.erase(id)
 	if inst == null:
@@ -613,7 +647,7 @@ func _spawn(b: CineBinding, id: StringName) -> Node:
 		push_warning("CinePlayer: spawn binding '%s' has nothing to spawn" % b.id)
 		return null
 	inst.name = String(id).validate_node_name()
-	var parent := spawn_root if spawn_root != null else self
+	var parent := under if under != null else _spawn_parent(b)
 	_ctx.spawned[id] = inst
 	_ctx.spawn_parents[id] = parent
 	parent.add_child(inst)
@@ -623,7 +657,7 @@ func _spawn(b: CineBinding, id: StringName) -> Node:
 func _spawn_stand_in(b: CineBinding, id: StringName) -> Node:
 	var inst := b.preview_template.instantiate()
 	inst.name = (String(id) + "_preview").validate_node_name()
-	var parent := spawn_root if spawn_root != null else self
+	var parent := _spawn_parent(b)
 	_ctx.spawned[id] = inst
 	_ctx.spawn_parents[id] = parent
 	parent.add_child(inst)
@@ -643,16 +677,31 @@ func _keep_spawned(binding_id: StringName) -> bool:
 func _free_spawned(finishing := false) -> void:
 	if _ctx == null:
 		return
+	var kept := {}
+	if finishing:
+		for id in _ctx.spawned:
+			if is_instance_valid(_ctx.spawned[id]) and _keep_spawned(id):
+				kept[_ctx.spawned[id]] = id
+	# A kept instance leaves an Empty or a folder node that goes away.
+	for inst: Node in kept:
+		var p := inst.get_parent()
+		if p != null and p != _spawn_base() and p == _ctx.spawn_parents.get(kept[inst]) and not kept.has(p):
+			inst.reparent(_spawn_base(), inst.is_inside_tree())
 	for id in _ctx.spawned:
 		var inst: Node = _ctx.spawned[id]
-		if not is_instance_valid(inst):
-			continue
-		if finishing and _keep_spawned(id):
+		if not is_instance_valid(inst) or kept.has(inst):
 			continue
 		if inst.get_parent() != null:
 			inst.get_parent().remove_child(inst)
 		inst.queue_free()
 	_ctx.spawned.clear()
+	for f in _ctx.folder_nodes:
+		var n: Node = _ctx.folder_nodes[f]
+		if is_instance_valid(n):
+			if n.get_parent() != null:
+				n.get_parent().remove_child(n)
+			n.queue_free()
+	_ctx.folder_nodes.clear()
 
 
 func _restore_tracks() -> void:

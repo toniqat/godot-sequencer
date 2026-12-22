@@ -23,6 +23,9 @@ const Overlay := preload("res://addons/cine_sequencer/editor/viewport_overlay.gd
 
 const ICON_TYPE := &"EditorIcons"
 const META_ICON := &"cine_icon"
+## On a button that shows its text beside the icon.
+const META_KEEP_TEXT := &"cine_keep_text"
+const MarkersPopup := preload("res://addons/cine_sequencer/editor/markers_popup.gd")
 const META_TEXT := &"cine_text"
 ## Most entries of the recent sequences list.
 const MAX_RECENT := 12
@@ -56,7 +59,8 @@ var check_btn: Button
 var live_btn: Button
 var sub_back_btn: Button
 var view_menu: MenuButton
-var markers_menu: MenuButton
+var markers_btn: Button
+var markers_popup: PopupPanel
 var pilot_btn: Button
 ## The Lock toggle users see, and the stage 0 lock candidates (only with DEBUG_SETTING).
 var lock_btn: Button
@@ -134,12 +138,12 @@ func build() -> void:
 	add_child(view_menu)
 	_sep()
 	gates_btn = make_toggle(self, "Breakpoint", "Stop at gates", "Stop at gates: playback waits at gates (off: gates open at once)", func(on): panel.set_stop_at_gates(on))
-	markers_menu = MenuButton.new()
-	_tag(markers_menu, "Bookmark", "Markers")
-	markers_menu.tooltip_text = "Markers and gates: pick one to move the playhead to it"
-	markers_menu.about_to_popup.connect(_fill_markers_menu)
-	markers_menu.get_popup().id_pressed.connect(func(id): panel.go_marker(id))
-	add_child(markers_menu)
+	markers_btn = make_button(self, "", "Markers", "Markers and gates by group: pick one to move the playhead to it, the eye hides it", func(): open_markers())
+	markers_btn.set_meta(META_KEEP_TEXT, true)
+	markers_popup = MarkersPopup.new()
+	markers_popup.host = panel
+	markers_btn.add_child(markers_popup)   # not a control of the bar
+	_set_marker_icon()
 	var spike := MenuButton.new()
 	_tag(spike, "Debug", "Stage 0")
 	spike.tooltip_text = "Stage 0 editor checks (see addons/cine_sequencer/README.md)"
@@ -408,23 +412,23 @@ func _on_snap_id(id: int) -> void:
 	panel.set_snap_option(SNAP_OPTIONS[id][0], on)
 
 
-## The markers menu (UX review E12): every marker in time order, its colour as the icon, its time at
-## the right; the id is the marker's index in sequence.markers.
-func _fill_markers_menu() -> void:
-	var pm := markers_menu.get_popup()
-	pm.clear()
-	var seq: CineSequence = panel.sequence
-	if seq == null or seq.markers.is_empty():
-		pm.add_item("No markers (M adds one at the playhead)")
-		pm.set_item_disabled(0, true)
-		return
-	var kinds := ["", "  (gate)", "  (loop gate)"]
-	for i in seq.markers.size():
-		var m: CineMarker = seq.markers[i]
-		var label := "%s%s    %s" % [m.name, kinds[m.kind], panel.time_text(m.time)]
-		pm.add_icon_item(panel._swatch(m.color), label, i)
-		if m.comment.strip_edges() != "":
-			pm.set_item_tooltip(pm.item_count - 1, m.comment.strip_edges())
+## Opens the list of markers and marker groups (markers_popup.gd). edit_group: a group to name.
+func open_markers(edit_group := &"") -> void:
+	markers_popup.ui_scale = _scale()
+	markers_popup.open_under(markers_btn, edit_group)
+
+
+## A marker flag (the editor theme has none), in the theme's text colour.
+static func marker_icon(col: Color, px_scale: float) -> Texture2D:
+	var img := Image.new()
+	img.load_svg_from_string('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="#%s" d="M3 1h2v14H3zM5 2l8 3.5L5 9z"/></svg>'
+			% col.to_html(false), px_scale)
+	return ImageTexture.create_from_image(img)
+
+
+func _set_marker_icon() -> void:
+	var col := get_theme_color(&"font_color", &"Label")
+	markers_btn.set_meta(&"cine_texture", marker_icon(col, _scale()))
 
 
 ## The fps menu: frames / seconds (radio), then the frame rates (the sequence's checked).
@@ -467,6 +471,8 @@ func update_fps(seq: CineSequence) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED:
+		if markers_btn != null:
+			_set_marker_icon()
 		apply_icons(self)
 		_apply_lock_icons()
 		if snap_menu != null:
@@ -484,13 +490,13 @@ func _fit_height() -> void:
 	_fitting = false
 	if not is_inside_tree():
 		return
-	var texts: Array = [fps_menu, status, crumb_arrow, crumb_scene, crumb_seq]
+	var texts: Array = [fps_menu, markers_btn, status, crumb_arrow, crumb_scene, crumb_seq]
 	for c in texts:
 		for st in TEXT_STYLES:
 			c.remove_theme_stylebox_override(st)
 	var h := 0.0
 	for c in get_children():
-		if c is Button and c.visible and c.icon != null and c.has_meta(META_ICON):
+		if c is Button and c.visible and c.icon != null and c.has_meta(META_ICON) and not c.has_meta(META_KEEP_TEXT):
 			h = maxf(h, c.get_combined_minimum_size().y)
 	if h <= 0.0:
 		_fit_crumb()
@@ -535,7 +541,10 @@ static func apply_icon(b: Button, from: Control = null) -> void:
 	var icon: Texture2D = b.get_meta(&"cine_texture") if b.has_meta(&"cine_texture") else null
 	if icon == null and n != "" and from.has_theme_icon(n, ICON_TYPE):
 		icon = from.get_theme_icon(n, ICON_TYPE)
-	if icon != null:
+	if icon != null and b.has_meta(META_KEEP_TEXT):
+		b.icon = icon
+		b.text = b.get_meta(META_TEXT)
+	elif icon != null:
 		b.icon = icon
 		b.text = ""
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER

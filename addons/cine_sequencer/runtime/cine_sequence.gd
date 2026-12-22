@@ -13,18 +13,23 @@ const FORMAT_VERSION := 1
 ## Camera cuts, subsequences, shots, master events, time.
 @export var master_tracks: Array[CineTrack] = []
 @export var markers: Array[CineMarker] = []
+## Editor marker groups in display order: {name: String, visible: bool}. The name "" is the default
+## group (always there, listed here only once it was hidden). Hiding is for the editor only: the
+## gates of a hidden group still work.
+@export var marker_groups: Array = []
 ## Editor playback range (the runtime ignores it). Vector2(-1, -1) = whole sequence.
 @export var play_range: Vector2 = Vector2(-1, -1)
 ## Editor selection range (I / O; the runtime ignores it): keys in it can be selected, playback can
 ## loop over it. Vector2(-1, -1) = none.
 @export var selection_range: Vector2 = Vector2(-1, -1)
-## Editor outliner folders (stage 8): [{name: String, color: Color, items: [binding id...]}], top
-## level bindings grouped under a folder row, in this order. The runtime ignores it.
+## Outliner folders (CineFolder), top level ones in display order: they group top level bindings and
+## master tracks. The runtime only reads their enable state. Older files hold dictionaries
+## ({name, color, items: [binding id...]}): migrate() turns them into CineFolder.
 @export var folders: Array = []
 ## Editor colour labels (stage 8): binding or track id -> Color, a strip on the outliner row and a
 ## tint on the timeline lane. The runtime ignores it.
 @export var labels: Dictionary = {}
-## Editor outliner: bindings and tracks pinned to the top of the outliner, in display order. The
+## Editor outliner: bindings, tracks and folders pinned to the top of the outliner, in display order. The
 ## runtime ignores it.
 @export var pins: Array = []
 ## Scene this sequence was made to be previewed in (editor hint).
@@ -35,6 +40,7 @@ const FORMAT_VERSION := 1
 
 ## Upgrades data written by an older format. Call after loading (CinePlayer does).
 func migrate() -> void:
+	_upgrade_folders()
 	if format_version < FORMAT_VERSION:
 		_migrate(format_version)
 		format_version = FORMAT_VERSION
@@ -43,6 +49,91 @@ func migrate() -> void:
 func _migrate(_from: int) -> void:
 	# No older formats yet. Add one step per version: if _from < 2: ...
 	pass
+
+
+## Folders saved as dictionaries become CineFolder. Told by the data, not by format_version: a file
+## does not store that field while it has its default value.
+func _upgrade_folders() -> void:
+	if not folders.any(func(f): return f is Dictionary):
+		return
+	var out: Array = []
+	for f in folders:
+		if not f is Dictionary:
+			out.append(f)
+			continue
+		var n := CineFolder.make(str(f.get("name", "Folder")))
+		n.color = f.get("color", Color(0, 0, 0, 0))
+		var ids: Array = (f.get("items", []) as Array).map(func(x): return String(x))
+		for b in bindings:
+			if b != null and ids.has(String(b.id)):
+				n.items.append(b)
+		out.append(n)
+	folders = out
+
+
+## Names of the marker groups in display order: the default one (&""), the ones in marker_groups,
+## then any other a marker names.
+func marker_group_names() -> Array[StringName]:
+	var out: Array[StringName] = [&""]
+	for g in marker_groups:
+		var n := StringName(str(g.get("name", "")))
+		if not out.has(n):
+			out.append(n)
+	for m in markers:
+		if m != null and not out.has(m.group):
+			out.append(m.group)
+	return out
+
+
+func marker_group_visible(group_name: StringName) -> bool:
+	for g in marker_groups:
+		if StringName(str(g.get("name", ""))) == group_name:
+			return bool(g.get("visible", true))
+	return true
+
+
+## Markers the editor shows: not hidden, in a visible group.
+func shown_markers() -> Array[CineMarker]:
+	var on := {}
+	for n in marker_group_names():
+		on[n] = marker_group_visible(n)
+	return markers.filter(func(m): return m != null and not m.hidden and on[m.group])
+
+
+## Every folder, the ones inside others included (depth first).
+func all_folders() -> Array:
+	var out: Array = []
+	for f in folders:
+		if f is CineFolder:
+			out.append_array(f.with_below())
+	return out
+
+
+## The folder that holds a top level binding, a master track or a folder, null for none.
+func folder_of(obj: Resource) -> CineFolder:
+	for f in all_folders():
+		if f.items.has(obj) or f.folders.has(obj):
+			return f
+	return null
+
+
+## The folders above each binding / master track in a folder: object -> [CineFolder...], outermost
+## first. Objects in no folder are left out.
+func folder_chains() -> Dictionary:
+	var out := {}
+	for f in folders:
+		if f is CineFolder:
+			_collect_chains(f, [], out)
+	return out
+
+
+func _collect_chains(f: CineFolder, above: Array, out: Dictionary) -> void:
+	var chain := above + [f]
+	for x in f.items:
+		out[x] = chain
+	for c in f.folders:
+		if c != null:
+			_collect_chains(c, chain, out)
 
 
 func find_binding(binding_id: StringName) -> CineBinding:

@@ -24,6 +24,7 @@ var nodes: Dictionary = {}
 ## Values of the outliner's value fields: "<track id>|<channel>" -> float (missing: no value).
 var values: Dictionary = {}
 var warnings: Array = []
+var picked_time := -1.0
 
 
 func setup(seq: CineSequence, ur: UndoRedo) -> void:
@@ -53,6 +54,9 @@ func handle_key(e: InputEventKey) -> bool:
 	log.append("key %s" % OS.get_keycode_string(e.keycode))
 	return true
 
+func pick_time(t: float) -> void:
+	picked_time = t
+
 func scroll_changed() -> void:
 	pass
 
@@ -75,6 +79,7 @@ func row_clicked(i: int) -> void:
 	sel.sub = Rows.sub_key(r)
 	sel.tracks = r.tracks
 	sel.binding = r.binding
+	sel.folder = r.folder
 
 func row_key_action(i: int, action: String) -> void:
 	log.append("%s %d" % [action, i])
@@ -98,6 +103,12 @@ func rebuild_rows() -> void:
 
 func node_of_binding(b: CineBinding, _scene_only := false) -> Node:
 	return nodes.get(b.id) if b != null else null
+
+func time_text(t: float) -> String:
+	return str(roundi(t * sequence.fps))
+
+func go_marker(i: int) -> void:
+	log.append("go marker %d" % i)
 
 func set_play_range(a: float, b: float) -> void:
 	cmd.set_props(sequence, {"play_range": TimelineView.range_value(a, b, sequence)}, "Playback range")

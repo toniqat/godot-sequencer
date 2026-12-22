@@ -14,6 +14,7 @@ extends Control
 ## (selection.gd), cmd (commands.gd), time, snap_on, show_frames, scrub(t), edited_live(),
 ## selection_changed(), open_context_menu(hit, screen_pos), handle_key(event) -> bool,
 ## scroll_changed(), edit_marker(m), section_double_clicked(s), row_clicked(row_index). Optional:
+## pick_time(t) and picked_time (the frame a right click picked, drawn as a white line; < 0: none);
 ## key_here(hit) (a middle click on a lane keys its track at the mouse); snap_opts (a Dictionary of
 ## the snap menu's options, SNAP_DEFAULTS keys, a missing key counts as on);
 ## track_base(track) -> the value captured for the track when the preview started (the colours a
@@ -53,6 +54,8 @@ const WHEEL_PX := 40.0
 const WHEEL_PAN_PX := 60.0
 ## Height of the playback range handles at the bottom of the ruler, and their grab half width.
 const RANGE_HANDLE_H := 10.0
+## Height of a marker's flag at the top of the ruler.
+const FLAG_H := 12.0
 const RANGE_HANDLE_PX := 6.0
 ## Snap menu options (toolbar.gd) and their defaults: the frame grid, keys and section bounds (and
 ## the sequence bounds), markers, the playhead, snapping while scrubbing, the playhead following
@@ -300,6 +303,16 @@ func follow_time(t: float, playing: bool) -> void:
 	queue_redraw()
 
 
+## Scrolls the least that shows row i.
+func show_row(i: int) -> void:
+	var r: Dictionary = host.rows.rows[i]
+	if r.pinned:
+		return
+	var view: float = size.y - head_h
+	set_scroll_y(clampf(scroll_y, r.y + r.h - view, r.y - host.rows.pinned_h))
+	host.scroll_changed()
+
+
 func set_scroll_y(v: float) -> void:
 	scroll_y = clampf(v, 0.0, maxf(0.0, content_height() - (size.y - head_h) + 20.0))
 	queue_redraw()
@@ -543,6 +556,14 @@ func hit(p: Vector2) -> Dictionary:
 		return out
 	if p.y < ruler_h:
 		out.kind = "ruler"
+		# A marker's flag at the top of the ruler, but for the playhead's own head.
+		if p.y <= FLAG_H * ui_scale and absf(p.x - x_of(host.time)) > 5.5 * ui_scale:
+			for m in host.sequence.shown_markers():
+				var d := p.x - x_of(m.time)
+				if d >= -4.0 * ui_scale and d <= 8.0 * ui_scale:
+					out.kind = "marker"
+					out["marker"] = m
+					return out
 		if p.y >= ruler_h - range_handle_h:
 			var pb := play_bounds(host.sequence)
 			var ds := absf(p.x - x_of(pb.x))
@@ -552,7 +573,7 @@ func hit(p: Vector2) -> Dictionary:
 				out["edge"] = -1 if ds < de or (ds == de and p.x < x_of(pb.x)) else 1
 		return out
 	if p.y < head_h:
-		for m in host.sequence.markers:
+		for m in host.sequence.shown_markers():
 			if absf(x_of(m.time) - p.x) <= 6.0 * ui_scale:
 				out.kind = "marker"
 				out["marker"] = m
@@ -688,7 +709,7 @@ func snap_time(t: float, exclude: Array = []) -> float:
 	if snap_option("playhead") and not (_drag == "keys" and snap_option("follow_key")):
 		cand.append(host.time)
 	if snap_option("markers"):
-		for m in host.sequence.markers:
+		for m in host.sequence.shown_markers():
 			if not exclude.has(m):
 				cand.append(m.time)
 	var keys := snap_option("keys")
@@ -729,7 +750,7 @@ func nav_times(keys := true, bounds := true, markers := true) -> Array:
 	if host == null or host.sequence == null:
 		return out
 	if markers:
-		for m in host.sequence.markers:
+		for m in host.sequence.shown_markers():
 			out.append(m.time)
 	for ri in host.rows.rows.size():
 		if bounds:
@@ -802,6 +823,8 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			accept_event()
 		MOUSE_BUTTON_LEFT:
 			if e.pressed:
+				if host.has_method("pick_time"):
+					host.pick_time(-1.0)
 				_press(e)
 			else:
 				_release(e)
@@ -830,6 +853,8 @@ func _pan_press(e: InputEventMouseButton) -> void:
 	var h := hit(e.position)
 	if e.button_index == MOUSE_BUTTON_RIGHT:
 		_select_for_menu(h)
+		if host.has_method("pick_time"):
+			host.pick_time(h.t)
 		host.open_context_menu(h, get_screen_transform() * e.position)
 	elif h.kind in ["lane", "section", "edge", "ease"] and host.has_method("key_here"):
 		host.key_here(h)
@@ -1303,7 +1328,7 @@ func _draw() -> void:
 		for x in [sa, sb]:
 			draw_line(Vector2(x, head_h), Vector2(x, size.y), Color(pal.sel_range, 0.55), 1.0)
 	# Marker lines.
-	for m in seq.markers:
+	for m in seq.shown_markers():
 		var x := x_of(m.time)
 		var mc: Color = pal.accent if host.sel.markers.has(m) else m.color
 		draw_line(Vector2(x, head_h), Vector2(x, size.y), Color(mc, 0.45), 1.0)
@@ -1330,8 +1355,14 @@ func _draw() -> void:
 		if _hover.get("kind", "") == "range" and _hover.edge == e:
 			c = c.lightened(0.3)
 		var w: float = range_handle_px * -e
+		draw_line(Vector2(x, 2.0 * u), Vector2(x, ruler_h), c, 2.0 * u)
 		draw_colored_polygon(PackedVector2Array([Vector2(x, hy), Vector2(x + w, hy),
 				Vector2(x + w, ruler_h - 4.0 * u), Vector2(x, ruler_h)]), c)
+	# The frame picked by a right click (what the context menu acts on): a white line without a time.
+	var picked: Variant = host.get("picked_time")
+	if picked is float and picked >= 0.0:
+		var px := x_of(picked)
+		draw_line(Vector2(px, 2.0 * u), Vector2(px, size.y), Color(1, 1, 1, 0.9), 1.0 * u)
 	_draw_playhead(font, small, seq)
 	if _tip != "":
 		_draw_tip(font, small)
@@ -1434,24 +1465,27 @@ static func time_label(t: float, fps: float, frames: bool) -> String:
 	return txt.trim_suffix("0").trim_suffix("0").trim_suffix(".")
 
 
+## The markers in the header: a flag (a gate: a padlock) at the top of the ruler, its line down to the
+## rows, the name in the strip under the ruler.
 func _draw_markers(font: Font, fs: int) -> void:
 	draw_rect(Rect2(0, ruler_h, size.x, marker_h), pal.ruler.lerp(pal.tier0, 0.3))
 	var u := ui_scale
-	for m in host.sequence.markers:
+	var top := 2.0 * u
+	for m in host.sequence.shown_markers():
 		var x := x_of(m.time)
 		var col: Color = pal.accent if host.sel.markers.has(m) else m.color
-		var y := ruler_h + 2.0 * u
 		if m.kind == CineMarker.Kind.LABEL:
-			draw_colored_polygon(PackedVector2Array([Vector2(x, y), Vector2(x + 7.0 * u, y + 3.0 * u),
-					Vector2(x, y + 7.0 * u)]), col)
-			draw_line(Vector2(x, y), Vector2(x, ruler_h + marker_h), col)
+			draw_line(Vector2(x, top), Vector2(x, head_h), col, 1.0 * u)
+			draw_colored_polygon(PackedVector2Array([Vector2(x, top), Vector2(x + 8.0 * u, top + 4.0 * u),
+					Vector2(x, top + 8.0 * u)]), col)
 		else:
 			# Gate: a padlock.
-			draw_rect(Rect2(x - 4.0 * u, y + 5.0 * u, 8.0 * u, 7.0 * u), col)
-			draw_arc(Vector2(x, y + 5.0 * u), 3.0 * u, PI, TAU, 8, col, 1.5 * u)
+			draw_line(Vector2(x, top + 10.0 * u), Vector2(x, head_h), col, 1.0 * u)
+			draw_rect(Rect2(x - 4.0 * u, top + 4.0 * u, 8.0 * u, 6.0 * u), col)
+			draw_arc(Vector2(x, top + 4.0 * u), 3.0 * u, PI, TAU, 8, col, 1.5 * u)
 			if m.kind == CineMarker.Kind.LOOP_GATE:
-				draw_string(font, Vector2(x - 12.0 * u, y + 11.0 * u), "<", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
-		draw_string(font, Vector2(x + 7.0 * u, y + 11.0 * u), String(m.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col, 0.9))
+				draw_string(font, Vector2(x - 12.0 * u, top + 10.0 * u), "<", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+		draw_string(font, Vector2(x + 4.0 * u, ruler_h + 13.0 * u), String(m.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col, 0.9))
 
 
 ## Lanes, grid lines, sections and keys of the pinned rows or of the others. A locked row (frozen,
@@ -1677,6 +1711,8 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 			draw_rect(Rect2(x - 4.0 * u, rect.position.y + 3.0 * u, 2.0 * u, rect.size.y - 6.0 * u), pal.accent)
 		# A band has no label (it would cover the keys at its start; UE shows none either).
 		var label := tr.section_label(s) if not band else ""
+		if tr is CineCameraCutTrack:
+			label = camera_name(label)
 		if cond != "":
 			label = "? %s  %s" % [cond, label]
 		if label != "" and rect.size.x > 20.0 * u:
@@ -1691,6 +1727,15 @@ func _draw_sections(ri: int, r: Dictionary, font: Font, fs: int) -> void:
 			else:
 				draw_string(font, Vector2(lx, rect.position.y + rect.size.y * 0.5 + fs * 0.35), label,
 						HORIZONTAL_ALIGNMENT_LEFT, max_w, fs, Color(C_BAR_TEXT, 0.85))
+
+
+## Name of the camera a cut shows: its node's, else its binding's.
+func camera_name(id: StringName) -> String:
+	var b: CineBinding = host.sequence.find_binding(id)
+	if b == null:
+		return String(id)
+	var n: Node = host.node_of_binding(b, false) if host.has_method("node_of_binding") else null
+	return String(n.name) if n != null else (b.name if b.name != "" else String(id))
 
 
 ## The section's own condition and its row's as text ("" without), for its label.

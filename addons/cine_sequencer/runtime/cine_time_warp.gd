@@ -28,7 +28,7 @@ var _scale_start := 1.0
 var _scale_end := 1.0
 
 
-## The Time tracks (scope "sequence", enabled) of seq's master tracks.
+## The Time tracks (scope "sequence", enabled, in no disabled folder) of seq's master tracks.
 static func time_tracks(seq: CineSequence) -> Array:
 	var out: Array = []
 	if seq == null:
@@ -36,6 +36,9 @@ static func time_tracks(seq: CineSequence) -> Array:
 	for t in seq.master_tracks:
 		if t is CineTimeTrack and t.enabled and t.scope == "sequence":
 			out.append(t)
+	if not out.is_empty() and not seq.folders.is_empty():
+		var chains := seq.folder_chains()
+		out = out.filter(func(t): return chains.get(t, []).all(func(f): return f.enabled))
 	return out
 
 

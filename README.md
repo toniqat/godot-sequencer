@@ -21,6 +21,7 @@ Requires Godot 4.5 or later (developed on 4.7). MIT license.
 
 | Path | Role |
 |---|---|
+| `CLAUDE.md` | Work guide (Korean): map of folders and files, rules, commands |
 | `docs/` | Development plan (Korean). Start at `docs/README.md`, then `docs/CHECKLIST.md` (checks left) and `docs/TODO.md` (planned work) |
 | `addons/cine_sequencer/` | The plugin: `runtime/` ships with the game, `editor/` is editor only. Usage: its `README.md` |
 | `addons/cine_tools/` | Development only add-on: take recorder and golden tests (the live link is in `cine_sequencer` itself). Usage: its `README.md` |

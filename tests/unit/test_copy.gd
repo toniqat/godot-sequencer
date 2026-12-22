@@ -27,7 +27,9 @@ func _seq() -> CineSequence:
 	var seq := b.build()
 	seq.ensure_ids()
 	seq.labels = {&"box": Color.RED, box.tracks[0].id: Color.BLUE}
-	seq.folders = [{"name": "Actors", "color": Color(0, 0, 0, 0), "items": [&"box"]}]
+	var fo := CineFolder.make("Actors")
+	fo.items.append(box)
+	seq.folders = [fo]
 	return seq
 
 
@@ -94,7 +96,7 @@ func test_duplicate_binding() -> void:
 	ok(n.tracks[0].id != box.tracks[0].id, "track ids are new")
 	eq(seq.labels.get(&"box_2"), Color.RED, "binding label copied")
 	eq(seq.labels.get(n.tracks[0].id), Color.BLUE, "track label copied")
-	eq(cmd.folder_of(n), "Actors", "same folder")
+	eq(cmd.folder_of(n), seq.folders[0], "same folder")
 	eq(n.lookup, box.lookup, "same node lookup")
 	n.lookup["path"] = "Other"
 	eq(str(box.lookup.path), "Box", "own lookup")

@@ -102,6 +102,17 @@ static func track_groups(info: Array, tracks: Array) -> Dictionary:
 	return {"order": order, "of": of}
 
 
+## The class of the node itself, as entries() names its category: its script's class_name (the file
+## name without one), else its built-in class.
+static func own_class(obj: Object) -> String:
+	if obj == null:
+		return ""
+	var script := obj.get_script() as Script
+	if script == null:
+		return obj.get_class()
+	return category_name(script.resource_path.get_file(), script.resource_path)
+
+
 ## The last part of label(): the property's own name, under its class rows.
 static func short_label(obj: Object, property: String) -> String:
 	return label(obj, property).get_slice(SEP, label(obj, property).get_slice_count(SEP) - 1)

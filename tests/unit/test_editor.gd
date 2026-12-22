@@ -297,31 +297,30 @@ func test_rows_layout() -> void:
 	var seq := _seq()
 	var rows := Rows.new()
 	rows.build(seq)
-	eq(rows.rows[0].kind, "master", "master header first")
-	eq(rows.rows[1].track, seq.master_tracks[0], "master track")
-	eq(rows.rows[2].kind, "binding", "binding row")
-	eq(rows.rows.size(), 5, "header, event, binding, 2 tracks")
+	eq(rows.rows[0].track, seq.master_tracks[0], "master track")
+	eq(rows.rows[1].kind, "binding", "binding row")
+	eq(rows.rows.size(), 4, "event, binding, 2 tracks")
 	var tt := seq.bindings[0].find_track("Transform")
 	rows.expanded[tt] = true
 	rows.build(seq)
-	eq(rows.rows.size(), 8, "transform groups shown (3)")
-	eq(rows.rows[4].kind, "group", "group row")
-	eq(rows.rows[4].label, "Position", "loc is shown as Position")
-	eq(rows.rows[5].label, "Rotation", "second group")
-	eq(rows.rows[4].channels, [&"loc.x", &"loc.y", &"loc.z"], "channels of the group")
+	eq(rows.rows.size(), 7, "transform groups shown (3)")
+	eq(rows.rows[3].kind, "group", "group row")
+	eq(rows.rows[3].label, "Position", "loc is shown as Position")
+	eq(rows.rows[4].label, "Rotation", "second group")
+	eq(rows.rows[3].channels, [&"loc.x", &"loc.y", &"loc.z"], "channels of the group")
 	rows.expanded[Rows.group_key(tt, "Position")] = true
 	rows.build(seq)
-	eq(rows.rows.size(), 11, "X, Y, Z under Position")
-	eq(rows.rows[5].channel, &"loc.x", "first channel row, stored name kept")
-	eq(rows.rows[5].label, "X", "channel label")
-	eq(rows.rows[5].depth, rows.rows[4].depth + 1, "channel under its group")
-	eq(rows.index_of_track(tt), 3, "track row")
-	eq(rows.index_of_track(tt, &"loc.y"), 6, "channel row")
+	eq(rows.rows.size(), 10, "X, Y, Z under Position")
+	eq(rows.rows[4].channel, &"loc.x", "first channel row, stored name kept")
+	eq(rows.rows[4].label, "X", "channel label")
+	eq(rows.rows[4].depth, rows.rows[3].depth + 1, "channel under its group")
+	eq(rows.index_of_track(tt), 2, "track row")
+	eq(rows.index_of_track(tt, &"loc.y"), 5, "channel row")
 	rows.collapsed[seq.bindings[0]] = true
 	rows.build(seq)
-	eq(rows.rows.size(), 3, "binding collapsed")
-	var i := rows.row_at(rows.rows[2].y + 1.0)
-	eq(i, 2, "row_at")
+	eq(rows.rows.size(), 2, "binding collapsed")
+	var i := rows.row_at(rows.rows[1].y + 1.0)
+	eq(i, 1, "row_at")
 	seq.bindings[0].find_track("Property").sections[0].row = 2
 	rows.collapsed.clear()
 	rows.build(seq)
@@ -801,11 +800,11 @@ func test_expand_collapse() -> void:
 	ok(not rows.expanded.has(tt), "its tracks closed")
 	rows.set_all_open(seq, true)
 	rows.build(seq)
-	ok(not rows.collapsed.has(b) and not rows.collapsed.has(&"__master"), "all open")
+	ok(not rows.collapsed.has(b), "all open")
 	ok(rows.index_of_track(tt, &"loc.z") >= 0, "every channel shown")
 	rows.set_all_open(seq, false)
 	rows.build(seq)
-	eq(rows.rows.map(func(r): return r.kind), ["master", "binding"], "all closed")
+	eq(rows.rows.map(func(r): return r.kind), ["track", "binding"], "all closed")
 
 
 func test_key_times() -> void:
@@ -1048,10 +1047,10 @@ func test_camera_cut_is_one_row() -> void:
 	var r: Dictionary = host.rows.rows[0]
 	eq(r.track, cuts, "the Camera Cut row comes first")
 	ok(r.single, "one row")
-	eq(r.depth, 0, "not under the master header")
+	eq(r.depth, 0, "a top level row")
 	near(r.h, Rows.THUMB_H, 1e-6, "thumbnail height")
-	eq(host.rows.rows[1].kind, "master", "the other master tracks keep their header")
-	ok(host.rows.rows.slice(2).all(func(x): return x.track != cuts), "no other row of the cut track")
+	eq([host.rows.rows[1].track, host.rows.rows[1].depth], [seq.master_tracks[0], 0], "the other master tracks are top level rows too")
+	ok(host.rows.rows.slice(1).all(func(x): return x.track != cuts), "no other row of the cut track")
 	eq(Rows.lane_count(cuts), 1, "one lane")
 	# A cut fills the row, and dragging it up or down keeps it on the row.
 	var c2: CineSection = cuts.sections[1]
@@ -1140,8 +1139,8 @@ func test_class_rows() -> void:
 	host.rebuild_rows()
 	var shape := func() -> String:
 		return "|".join(PackedStringArray(host.rows.rows.map(func(r): return "%d%s" % [r.depth, ol.label_of(r)])))
-	eq(shape.call(), "0Lamp|1Event|1OmniLight3D|2Omni|3Range|1Light3D|2Light|3Energy|3Color|1Node3D|2Transform|2Visibility",
-			"own class first, only classes with a track, a track without a place first")
+	eq(shape.call(), "0Lamp|1Event|1Omni|2Range|1Light3D|2Light|3Energy|3Color|1Node3D|2Transform|2Visibility",
+			"no row for the node's own class, its groups first, only classes with a track, a track without a place first")
 	var row := func(text: String) -> int:
 		for i in host.rows.rows.size():
 			if ol.label_of(host.rows.rows[i]) == text:
@@ -1205,6 +1204,63 @@ func test_class_rows() -> void:
 	ok(NodeInfo.track_groups(NodeInfo.entries(box), [glow]).of.is_empty(), "not on a node without that class")
 	box.free()
 	CineRegistry.unregister_track("Glow")
+
+
+## The node's own class has no row; a class it inherits has, also when its own class shows nothing.
+func test_own_class_has_no_row() -> void:
+	var b := CineBuilder.new(4.0, 30)
+	var cam := b.possess("cam", {path = "Cam"})
+	b.transform(cam).pos_key(0.0, Vector3.ZERO)
+	b.property(cam, "fov", TYPE_FLOAT).key(0.0, 50.0)
+	var seq := b.build()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	host.rows.groups_fn = ol.groups_of
+	var shape := func(node: Node) -> String:
+		host.add_child(node)
+		host.nodes[cam.id] = node
+		host.rebuild_rows()
+		return "|".join(PackedStringArray(host.rows.rows.map(func(r): return "%d%s" % [r.depth, ol.label_of(r)])))
+	var cc := CineCamera.new()
+	cc.name = "Cam"
+	eq(shape.call(cc), "0Cam|1Fov|1Node3D|2Transform", "a script class")
+	eq(host.rows.path_of(cam, cam.tracks[1]), ["CineCamera"], "the track keeps its place")
+	# A collapsed state of the hidden row hides nothing.
+	host.rows.set_open(cam, false)
+	host.rows.collapsed.erase(cam)
+	host.rebuild_rows()
+	ok(host.rows.index_of_track(cam.tracks[1]) >= 0, "always shown")
+	host.rows.expanded.clear()
+	host.rows.collapsed.clear()
+	cam.tracks.remove_at(1)
+	var plain := Node3D.new()
+	plain.name = "Plain"
+	eq(shape.call(plain), "0Plain|1Transform", "a plain Node3D: no class row at all")
+	eq(NodeInfo.own_class(plain), "Node3D", "built-in class")
+	var mesh := MeshInstance3D.new()
+	mesh.name = "Mesh"
+	eq(shape.call(mesh), "0Mesh|1Node3D|2Transform", "an inherited class keeps its row")
+
+
+## The "+" is dim, brighter on the hovered and on the selected row.
+func test_add_button_dim() -> void:
+	var seq := _seq()
+	var host := _widgets(seq)
+	var ol: Control = host.outliner
+	var i: int = host.rows.index_of_binding(seq.bindings[0])
+	var add := func() -> Dictionary:
+		return ol.row_buttons(i).filter(func(x): return x.name == "add")[0]
+	near(ol.add_alpha(i, add.call()), 0.2, 1e-6, "dim")
+	_move(ol, Vector2(120, ol.row_rect(i).get_center().y))
+	near(ol.add_alpha(i, add.call()), 0.55, 1e-6, "mouse on the row")
+	_move(ol, add.call().rect.get_center())
+	near(ol.add_alpha(i, add.call()), 0.95, 1e-6, "mouse on the button")
+	ol.notification(Control.NOTIFICATION_MOUSE_EXIT)
+	near(ol.add_alpha(i, add.call()), 0.2, 1e-6, "dim again")
+	host.row_clicked(i)
+	near(ol.add_alpha(i, add.call()), 0.55, 1e-6, "selected")
+	host.row_clicked(i + 1)
+	near(ol.add_alpha(i, add.call()), 0.2, 1e-6, "another row selected")
 
 
 ## Which inspector lines get the key icon.
@@ -2106,7 +2162,7 @@ func test_row_toggles() -> void:
 	ok(rows.index_of_binding(lamp) < 0, "binding without keys left out")
 	ok(rows.index_of_binding(box) >= 0, "keyed binding kept")
 	ok(labels.call().has("Position") and not labels.call().has("Rotation"), "only keyed groups")
-	ok(labels.call().has("Master"), "master header above the keyed event track")
+	ok(labels.call().has("Event") and not labels.call().has("Master"), "the keyed event track, no master header")
 	# Combined with the text filter.
 	rows.filter = "pos"
 	rows.build(seq)

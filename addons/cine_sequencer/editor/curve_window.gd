@@ -175,6 +175,7 @@ func build(p: Object) -> void:
 	transport = Transport.new()
 	transport.panel = panel
 	transport.build()
+	head.add_child(transport.picked_label)
 	head.add_child(transport.time_edit)
 	var tree := HBoxContainer.new()
 	tree.add_theme_constant_override("separation", 0)
@@ -303,6 +304,7 @@ func _row_clicked(i: int) -> void:
 	focus.track = r.track if r.kind != "binding" else null
 	focus.sub = Rows.sub_key(r) if r.kind != "binding" else ""
 	focus.tracks = r.tracks
+	focus.folder = r.folder
 	panel.curves_changed()
 	refresh()
 

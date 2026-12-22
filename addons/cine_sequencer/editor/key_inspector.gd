@@ -104,6 +104,8 @@ func _get_property_list() -> Array[Dictionary]:
 			out.append(_p("marker/time", TYPE_FLOAT, PROPERTY_HINT_NONE, "suffix:s"))
 			out.append(_p("marker/kind", TYPE_INT, PROPERTY_HINT_ENUM, "Label,Gate,Loop Gate"))
 			out.append(_p("marker/color", TYPE_COLOR))
+			out.append(_p("marker/group", TYPE_STRING_NAME, PROPERTY_HINT_ENUM_SUGGESTION,
+					",".join(PackedStringArray(cmd.sequence.marker_group_names().filter(func(n): return n != &"")))))
 			out.append(_p("marker/comment", TYPE_STRING, PROPERTY_HINT_MULTILINE_TEXT))
 			if marker.kind == CineMarker.Kind.LOOP_GATE:
 				out.append(_p("marker/loop_from", TYPE_FLOAT, PROPERTY_HINT_NONE, "suffix:s"))

@@ -77,8 +77,9 @@ addons/cine_sequencer/
 | `bindings` | Array[CineBinding] | |
 | `master_tracks` | Array[CineTrack] | 카메라 컷, 서브시퀀스, 샷, 마스터 이벤트, 시간, 페이드 |
 | `markers` | Array[CineMarker] | 4.6 |
+| `marker_groups` | Array | 에디터 마커 그룹 `{name, visible}`. 런타임은 읽지 않는다 |
 | `play_range` | Vector2 | 에디터 재생 범위 (저장은 하지만 런타임은 무시) |
-| `folders` | Array | 에디터 트랙 폴더 (이름, 색, 포함 항목 id). 런타임 무시 |
+| `folders` | Array | 아웃라이너 폴더 (`CineFolder`, 중첩 가능). 런타임은 `enabled` 만 읽는다 (끄면 안의 트랙 전부 꺼짐) |
 
 ### 3.3 CineBinding
 
@@ -88,7 +89,9 @@ addons/cine_sequencer/
 | `name` | String | 표시 이름 |
 | `kind` | possess / spawn | |
 | `lookup` | 사전 | possess: `path`(NodePath, 씬 루트 기준), `unique`(`%Name`), `group` 중 하나. 없으면 런타임 오버라이드 전용 |
+| `runtime_bound` | bool | possess: 게임에서는 `lookup` 을 쓰지 않고 `bind()` 만 기다린다. 에디터 미리보기는 `lookup` 을 쓴다 |
 | `template` | PackedScene | spawn: 재생 중 인스턴스할 씬 |
+| `spawn_class` | StringName | spawn: 씬 대신 만들 내장 클래스. `EMPTY_CLASSES` 면 Empty |
 | `preview_template` | PackedScene | possess 인데 에디터에는 없는 노드(런타임에 만드는 캐릭터)의 **미리보기 대역**. 에디터에서만 스폰 |
 | `preview_transform` | Transform3D | 대역의 초기 위치 (origin 상대) |
 | `required` | bool | true 인데 재생 시 해석 실패면 `play()`가 오류를 내고 재생하지 않음 |
@@ -99,6 +102,9 @@ addons/cine_sequencer/
 **미리보기 대역이 필요한 이유**: 캐릭터를 맵 씬에 두지 않고 게임 코드가 런타임에 만드는 프로젝트가 많다 (플레이어,
 파티원, 스폰되는 적). 이런 대상은 UE의 Possessable처럼 "씬에 있는 노드"로 잡을 수 없으므로, 에디터에서는
 `preview_template`을 띄워 그 자리에 세운다. 런타임에서는 `bind()`로 실제 노드를 끼운다.
+
+**Empty**: 자식 중 스폰 바인딩은 Empty 의 노드 아래에 만든다. 그 노드의 Transform 트랙은 `use_origin` 과 관계없이 부모
+기준이다 (`CineContext.nested`). KEEP 으로 남는 자식은 Empty 가 없어지기 전에 밖으로 옮긴다.
 
 ### 3.4 CineTrack / CineSection
 
@@ -338,7 +344,7 @@ Transform 의 "현재 위치에서 시작해 상대 이동"은 `from_current` �
 
 ### 4.6 마커와 Gate
 
-`CineMarker`: `time`, `name`, `color`, `kind`.
+`CineMarker`: `time`, `name`, `color`, `kind`. `group` / `hidden` 은 에디터 표시용.
 
 | kind | 의미 |
 |---|---|

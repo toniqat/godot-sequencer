@@ -14,13 +14,16 @@ const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 var keys: Array = []
 var sections: Array = []          # CineSection
 var markers: Array = []           # CineMarker
-## Last clicked row target: a CineTrack, a CineBinding or null. Setting track clears sub.
+## Last clicked row target: a CineTrack, a CineBinding or null. Setting track clears sub and folder.
 var track: CineTrack:
 	set(v):
 		track = v
 		sub = ""
 		tracks = []
+		folder = null
 var binding: CineBinding
+## The clicked folder row (no track and no binding then).
+var folder: CineFolder
 ## The sub row of `track` that was clicked (Rows.sub_key: a channel group, a channel, a sub track),
 ## "" for the track row itself. Without a track: the class / inspector group row of `binding`.
 var sub := ""
@@ -103,6 +106,8 @@ func clear(emit := true) -> void:
 ## sub), or a binding row while no track is focused.
 func row_selected(r: Dictionary) -> bool:
 	match r.kind:
+		"folder":
+			return r.folder == folder and track == null and binding == null
 		"binding":
 			return r.binding == binding and track == null and sub == ""
 		"category":
@@ -138,3 +143,5 @@ func prune(seq: CineSequence) -> void:
 		track = null
 	if binding != null and not seq.all_bindings().has(binding):
 		binding = null
+	if folder != null and not seq.all_folders().has(folder):
+		folder = null

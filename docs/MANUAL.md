@@ -16,8 +16,8 @@
 
 - 시퀀스 = 리소스 파일(`.tres`): 바인딩(움직일 대상), 트랙, 구간, 키.
 - `CinePlayer` 노드가 시퀀스를 **시간의 순수 함수**로 평가한다: 어느 시간으로 seek 해도 거기까지 재생한 것과 같다.
-- 바인딩 종류: possess(씬에 있는 노드를 경로로 찾음), spawn(재생 시작 때 만들고 끝에 해제), 빈 바인딩(코드에서
-  `player.bind(id, node)`).
+- 바인딩 종류: possess(씬에 있는 노드를 경로로 찾음), spawn(재생 시작 때 만들고 끝에 해제), Empty(스폰한 노드를 묶는 빈 노드).
+  게임에서 코드로 노드를 넣으려면 행 메뉴 > Bind at Runtime 을 켜고 `player.bind(id, node)`.
 - 게이트 마커: 게임 코드가 `open_gate(name)` 할 때까지 시간을 멈춘다. 이벤트: 시간이 지날 때 게임 코드를 이름으로 부른다.
 - 트랙 completion RESTORE 는 재생이 끝나면 원래 값으로 되돌린다.
 
@@ -25,7 +25,7 @@
 
 1. 플러그인 켜기 (Project Settings > Plugins > Cine Sequencer), 컷씬이 재생될 씬 열기.
 2. 하단 "Sequencer" 패널 > `New Sequence...` 로 파일 만들기 (예: `res://cutscenes/intro.tres`).
-3. 대상 추가: Scene 독에서 노드 선택 후 "+" > 선택 노드, 또는 "+" > 씬 파일(spawn), 또는 빈 바인딩.
+3. 대상 추가: Scene 독에서 노드 선택 후 "+" > `Bind <노드>`, 또는 "+" > 씬 파일(spawn), 또는 "+" > Empty.
 4. 움직임: 노드를 3D 뷰에서 옮기고 S (트랜스폼 키). Auto key 를 켜면 옮기기만 해도 키가 생긴다. 바인딩 행의 "+" 로
    다른 트랙 (인스펙터 속성, Visibility, Attach, Event, Audio, Animation Player, 프로젝트 트랙).
 5. 카메라: "+" > `Camera (at the editor view)` (컷 포함). Pilot (Shift+P) 로 비행, Lock (Shift+C) 으로 컷 결과 보기.
@@ -51,7 +51,12 @@ player.queue_free()
 | 기능 | 위치 |
 |---|---|
 | 구간 분할 / 트림 / 정렬, 시간 삽입 / 삭제, 키 시간 스케일, 리플 | 구간 / 룰러 메뉴, Ctrl+/ , Ctrl+`,` / `.`, 툴바 Ripple |
-| 폴더, 색 라벨 | 바인딩 / 트랙 / 폴더 행 메뉴 |
+| 폴더 | Add > Folder, 행 메뉴 > Folder, 행을 끌어 넣기 / 빼기. 아이콘 더블 클릭: 색 |
+| Empty (함께 움직이고 숨기는 묶음) | Add > Empty, 스폰한 노드나 카메라를 끌어 넣기. 안의 Transform 키는 Empty 기준 |
+| 프레임 선택 | 타임라인 우클릭 (흰 선). 메뉴가 그 프레임에 작용: `Add <트랙> at Frame N`, 붙여넣기, 분할, 마커 |
+| 컷의 카메라 바꾸기 | 컷 우클릭 > Camera (씬의 `CineCamera` 를 고르면 바인딩까지) |
+| 마커 그룹, 숨기기 | 툴바 Markers (눈 아이콘, 우클릭 메뉴), 마커 우클릭 > Group |
+| 색 라벨 | 바인딩 / 트랙 행 메뉴 |
 | 트랙 / 바인딩 복제, 트랙 복사 / 붙여넣기, 시퀀스 사본 저장 | 행 메뉴, View > `Save a Copy of the Sequence...` |
 | 서브시퀀스 / 샷 / 테이크 | Sub / Shot 구간 더블클릭, 구간 메뉴 (자식 안 Time 트랙은 자식 속도만 바꿈: 구간의 흰 선이 자식 끝, "Fit to the Child"로 끝을 맞춤) |
 | 바인딩 위 서브시퀀스 (짧은 동작 재사용), 값 배율 | 바인딩 행 > Add track > Subsequence (자식의 첫 바인딩이 그 바인딩 위에서 돎, 자식 구간은 additive / relative 로), 구간 인스펙터 `scale_loc` / `scale_rot` / `scale_scale` / `prop_scales` |

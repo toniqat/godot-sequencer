@@ -153,10 +153,11 @@ static func drag_point(cam: Camera3D, p: Vector3, screen_pos: Vector2, scale := 
 
 
 ## The change of a Transform track's location values that moves its node by world_delta: through
-## the sequence origin (use_origin) or the node's parent.
-static func local_delta(tr: CineTransformTrack, node: Node3D, origin: Transform3D, world_delta: Vector3) -> Vector3:
+## the sequence origin (use_origin) or the node's parent (nested: in an Empty, always the parent).
+static func local_delta(tr: CineTransformTrack, node: Node3D, origin: Transform3D, world_delta: Vector3,
+		nested := false) -> Vector3:
 	var basis := Basis.IDENTITY
-	if tr.use_origin:
+	if tr.use_origin and not nested:
 		basis = origin.basis
 	elif node != null and node.get_parent() is Node3D:
 		basis = (node.get_parent() as Node3D).global_transform.basis

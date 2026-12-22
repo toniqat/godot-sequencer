@@ -422,6 +422,8 @@ func _mark_owned() -> void:
 	var ctx := player.context()
 	if ctx == null:
 		return
+	for f in ctx.folder_nodes:
+		_own(ctx.folder_nodes[f])
 	for id in ctx.spawned:
 		_own(ctx.spawned[id])
 
@@ -448,15 +450,21 @@ static func signature(seq: CineSequence, depth := 0) -> String:
 		return ""
 	var parts: PackedStringArray = []
 	for b in seq.all_bindings():
-		parts.append("%s|%d|%s|%s|%s|%s|%s|%d|%s" % [b.id, b.kind, var_to_str(b.lookup),
+		parts.append("%s|%d|%s|%s|%s|%s|%s|%s|%s" % [b.id, b.kind, var_to_str(b.lookup),
 				b.template.resource_path if b.template else "", b.spawn_class, b.adapter,
-				b.preview_template.resource_path if b.preview_template else "", b.children.size(), b.enabled])
+				b.preview_template.resource_path if b.preview_template else "",
+				b.children.map(func(c): return c.id if c != null else &""), b.enabled])
 		for t in b.tracks:
 			if t != null:
 				parts.append(_track_sig(t))
 	for t in seq.master_tracks:
 		if t != null:
 			parts.append(_track_sig(t))
+	# Folders: what is in them, which are off, the names of their nodes.
+	for f in seq.all_folders():
+		parts.append("fold %d|%s|%s|%s|%s" % [f.get_instance_id(), f.name, f.enabled,
+				f.items.map(func(x): return x.get_instance_id() if x != null else 0),
+				f.folders.map(func(x): return x.get_instance_id() if x != null else 0)])
 	if depth < 8:
 		# A child's structure, which take plays, its binding map: the session resolved them (Sub
 		# tracks on bindings too).

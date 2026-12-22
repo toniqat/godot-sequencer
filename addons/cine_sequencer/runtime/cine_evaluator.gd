@@ -90,13 +90,15 @@ func build(seq: CineSequence) -> void:
 
 
 func _add_seq(seq: CineSequence, scope: Scope, stack: Array, idx: Array) -> void:
+	var folders := seq.folder_chains()
 	for b in seq.bindings:
-		_add_binding(b, [], [], idx, scope, stack)
+		_add_binding(b, [], [], idx, scope, stack, folders.get(b, []))
 	for t in seq.master_tracks:
 		if t == null:
 			continue
 		var e := {"track": t, "binding": &"", "chain": [], "chain_ids": [], "order": t.get_order(),
-				"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope}
+				"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope,
+				"folders": folders.get(t, [])}
 		entries.append(e)
 		idx[0] += 1
 		if t is CineSubTrack:
@@ -183,7 +185,8 @@ func _sync_warps() -> void:
 				_holds.append([s, end_t, e])
 
 
-func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope, stack: Array) -> void:
+func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope, stack: Array,
+		folders: Array = []) -> void:
 	if b == null:
 		return
 	var id := scoped_id(scope, b.id)
@@ -194,7 +197,8 @@ func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array,
 	for t in b.tracks:
 		if t != null:
 			var e := {"track": t, "binding": id, "chain": chain, "chain_ids": ids, "order": t.get_order(),
-					"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope}
+					"depth": scope.depth if scope != null else 0, "idx": idx[0], "scope": scope,
+					"folders": folders}
 			entries.append(e)
 			idx[0] += 1
 			if t is CineSubTrack:
@@ -202,7 +206,7 @@ func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array,
 				for i in t.sections.size():
 					_add_scope(e, t, i, scope, stack, idx, id)
 	for c in b.children:
-		_add_binding(c, chain, ids, idx, scope, stack)
+		_add_binding(c, chain, ids, idx, scope, stack, folders)
 
 
 ## The id a binding of a scope plays under (the id itself at the root).
@@ -212,7 +216,7 @@ static func scoped_id(scope: Scope, id: StringName) -> StringName:
 	return scope.id_map.get(id, id)
 
 
-## True when the entry's track and every binding above it are enabled (and, in a subsequence, the
+## True when the entry's track and every binding and folder above it are enabled (and, in a subsequence, the
 ## Sub / Shot track that plays it). Read at evaluation time, so a toggle in the editor shows without
 ## rebuilding.
 static func is_on(e: Dictionary) -> bool:
@@ -220,6 +224,9 @@ static func is_on(e: Dictionary) -> bool:
 		return false
 	for b in e.chain:
 		if not b.enabled:
+			return false
+	for f in e.get("folders", []):
+		if not f.enabled:
 			return false
 	var sc: Scope = e.get("scope")
 	if sc != null and not is_on(sc.owner_entry):
@@ -436,12 +443,20 @@ func read_binding_at(binding_id: StringName, t_other: float, ctx: CineContext, r
 	var want := ctx.bid(binding_id)
 	var ids := {}
 	var picked: Array = []
+	# The Empties it is in move it too.
+	var above := {}
+	var up: StringName = ctx.nest_of.get(want, &"")
+	while up != &"":
+		above[up] = true
+		up = ctx.nest_of.get(up, &"")
 	for e in entries:
 		var at: int = e.chain_ids.find(want)
 		if at >= 0:
 			picked.append(e)
 			for c in e.chain_ids.slice(at):
 				ids[c] = true
+		elif above.has(e.binding):
+			picked.append(e)
 	var saved_time := ctx.time
 	var saved_binding := ctx.current_binding
 	var saved_mode := ctx.mode

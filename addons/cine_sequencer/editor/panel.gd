@@ -135,6 +135,9 @@ var _copy_seq_dlg: EditorFileDialog
 var _track_clip: Array = []   # copy_tracks: track copies for "Paste tracks"
 var _time_dlg: ConfirmationDialog       # "Set key time..."
 var _time_dlg_edit: LineEdit
+var _color_popup: PopupPanel            # the folder colour picker, made on first use
+var _color_picker: ColorPicker
+var _color_folder: CineFolder
 var _num_dlg: ConfirmationDialog        # insert time / scale key times
 var _num_dlg_edit: LineEdit
 var _num_dlg_ok: Callable
@@ -209,7 +212,7 @@ func _ready() -> void:
 	_add_btn.flat = true
 	_add_btn.focus_mode = Control.FOCUS_NONE
 	_add_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_add_btn.tooltip_text = "Add: bindings, a spawnable, an empty binding, a camera, master tracks, a marker"
+	_add_btn.tooltip_text = "Add: the node selected in the scene, a spawnable, an Empty, a camera, master tracks, a folder"
 	_add_btn.set_disable_shortcuts(true)   # its accelerators are only shown, the panel keys them
 	_add_btn.about_to_popup.connect(_fill_add_menu)
 	_add_btn.get_popup().id_pressed.connect(_on_menu_id)
@@ -239,6 +242,7 @@ func _ready() -> void:
 	_transport = Transport.new()
 	_transport.panel = self
 	_transport.build()
+	head.add_child(_transport.picked_label)
 	head.add_child(_transport.time_edit)
 	outliner = Outliner.new()
 	outliner.host = self
@@ -431,6 +435,7 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 		checks = []
 		_toolbar.show_checks(0, 0)
 	cmd.sequence = seq
+	pick_time(-1.0)
 	sel.clear(false)
 	rows.collapsed.clear()
 	rows.expanded.clear()
@@ -816,6 +821,8 @@ func isolate_targets() -> Array:
 		out.append(sel.track)
 	elif sel.binding != null:
 		out.append(sel.binding)
+	elif sel.folder != null:
+		out.append(sel.folder)
 	for k in sel.keys:
 		if not out.has(k.track):
 			out.append(k.track)
@@ -1284,7 +1291,8 @@ func _trail_input(camera: Camera3D, event: InputEvent) -> bool:
 		var p: Variant = MotionTrail.drag_point(camera, _trail_drag.start, event.position, scale)
 		if p == null:
 			return true
-		var d := MotionTrail.local_delta(k.track, _trail_drag.node, preview.context().origin, p - _trail_drag.start)
+		var d := MotionTrail.local_delta(k.track, _trail_drag.node, preview.context().origin, p - _trail_drag.start,
+				preview.context().nested.has(_trail_drag.node))
 		var vals := {}
 		for i in 3:
 			var n: StringName = MotionTrail.LOC[i]
@@ -1377,8 +1385,6 @@ func class_icon(node: Object) -> Texture2D:
 ## track type's icon.
 func row_icon(r: Dictionary) -> Texture2D:
 	match r.kind:
-		"folder":
-			return _theme_icon("Folder")
 		"category":
 			if r.path.size() > 1:
 				return null   # an inspector group
@@ -1461,6 +1467,16 @@ func _sync_preview_names() -> bool:
 				n.name = want
 				changed = true
 		seen[key] = [want, String(n.name)]
+	for f: CineFolder in ctx.folder_nodes:
+		var n: Node = ctx.folder_nodes[f]
+		if not is_instance_valid(n):
+			continue
+		var had: Array = _preview_names.get(n.get_instance_id(), [])
+		seen[n.get_instance_id()] = [f.name, String(n.name)]
+		if had.size() == 2 and had[0] == f.name and String(n.name) != had[1] and not String(n.name).begins_with("@"):
+			cmd.rename(f, String(n.name))
+			_preview_names = seen
+			return true   # a new session made new nodes
 	_preview_names = seen
 	return changed
 
@@ -1528,6 +1544,7 @@ func row_clicked(i: int) -> void:
 	sel.sub = Rows.sub_key(r)
 	sel.tracks = r.tracks
 	sel.binding = r.binding
+	sel.folder = r.folder
 	if r.kind == "binding":
 		sel.track = null
 		var n := preview.node_of(r.binding.id)
@@ -1598,6 +1615,7 @@ func _show_sub(seq: CineSequence) -> void:
 		cmd.cancel()
 	sequence = seq
 	cmd.sequence = seq
+	pick_time(-1.0)
 	seq.migrate()
 	seq.ensure_ids()
 	sel.clear(false)
@@ -1652,7 +1670,7 @@ func time_text(t: float) -> String:
 	return Transport.format_time(t, sequence.fps if sequence != null else 30, show_frames)
 
 
-## The toolbar's markers menu: the marker at index i is selected and the playhead goes to it.
+## The toolbar's Markers list: the marker at index i is selected and the playhead goes to it.
 func go_marker(i: int) -> void:
 	if sequence == null or i < 0 or i >= sequence.markers.size():
 		return
@@ -2004,6 +2022,8 @@ func open_curve_menu(pos: Vector2) -> void:
 
 func set_show_frames(on: bool) -> void:
 	show_frames = on
+	_transport.update_picked(picked_time, sequence, show_frames)
+	_curve_win.transport.update_picked(picked_time, sequence, show_frames)
 	_transport.update_time(time, sequence, show_frames, preview.is_playing())
 	timeline.queue_redraw()
 	_range_bar.refresh()
@@ -2174,6 +2194,8 @@ func delete_selected() -> void:
 			cmd.set_channels_removed(r.track, [r.channel] if r.kind == "channel" else r.channels, true)
 		elif r.kind == "binding":
 			cmd.remove_binding(r.binding)
+		elif r.kind == "folder":
+			cmd.remove_folder(r.folder)
 		return
 	if ripple and sel.keys.is_empty() and sel.markers.is_empty() and not sel.sections.is_empty():
 		cmd.ripple_delete_sections(sel.sections)
@@ -2408,7 +2430,7 @@ func _target_of(b: CineBinding) -> Object:
 
 func _local_xf(node: Node3D, tr: CineTransformTrack) -> Transform3D:
 	var ctx := preview.context()
-	if tr != null and not tr.use_origin:
+	if (tr != null and not tr.use_origin) or (ctx != null and ctx.nested.has(node)):
 		return node.transform
 	var origin := ctx.origin if ctx != null else Transform3D.IDENTITY
 	return origin.affine_inverse() * node.global_transform
@@ -2420,7 +2442,7 @@ func key_node_transform(node: Object, parts := ["loc", "rot", "scale"], merge :=
 		return
 	var tr := b.find_track("Transform") as CineTransformTrack
 	cmd.key_transform(b, _local_xf(node, tr), time, parts, merge)
-	_eval_xf[node] = node.global_transform
+	_eval_xf[node] = _seen_xf(node)
 
 
 func key_node_property(node: Object, prop: String, merge := 0) -> void:
@@ -2466,7 +2488,9 @@ func key_track(tr: CineTrack, row := 0) -> void:
 		cmd.key_values(tr, time, {&"spawned": true})
 	elif tr is CineEventTrack:
 		cmd.add_item(tr, time, {"name": &"event"})
-	elif tr is CineCameraCutTrack or tr is CineShakeTrack:
+	elif tr is CineCameraCutTrack:
+		add_cut_at(tr, time)
+	elif tr is CineShakeTrack:
 		add_section_at(tr, time, row)
 	elif tr is CineHapticTrack:
 		cmd.add_item(tr, time, {"kind": &"medium", "weak": 0.4, "strong": 0.6, "ms": 100})
@@ -2488,6 +2512,44 @@ func key_track(tr: CineTrack, row := 0) -> void:
 			for p in props:
 				item[p.name] = _default_for(p)
 			cmd.add_item(tr, time, item)
+
+
+## The camera bindings (children too): spawned cameras and scene cameras.
+func camera_list() -> Array:
+	return sequence.all_bindings().filter(func(b): return is_camera_binding(b))
+
+
+## A new cut at t. cam: the camera (null: the first one of the sequence).
+func add_cut_at(tr: CineTrack, t: float, cam: CineBinding = null) -> void:
+	if cam == null and not camera_list().is_empty():
+		cam = camera_list()[0]
+	if cmd.add_cut(tr, t, cam) == null:
+		warn("A cut starts at this frame already")
+
+
+## The cameras a cut can show: the sequence's camera bindings, then the CineCamera nodes of the scene
+## without one (picking one binds it). s: the cut to change, null: a new cut at t.
+func _fill_cut_camera_menu(m: PopupMenu, tr: CineTrack, s: CineSection, t: float) -> void:
+	var pick := func(cam: CineBinding):
+		if s != null:
+			cmd.set_cut_camera(s, cam)
+		else:
+			add_cut_at(tr, t, cam)
+	var cur := StringName(str(s.params.get("camera", ""))) if s != null else &""
+	for b: CineBinding in camera_list():
+		_menu_check(m, timeline.camera_name(b.id), s != null and b.id == cur, pick.bind(b), "Camera3D")
+	var root := preview.root()
+	var free: Array = []
+	if root != null:
+		free = root.find_children("*", "Node3D", true, false).filter(func(n):
+			return n is CineCamera and can_bind(n) and binding_for_node(n) == null)
+	if not free.is_empty() and m.item_count > 0:
+		m.add_separator("In the scene")
+	for n: Node in free:
+		var path := root.get_path_to(n)
+		_menu_check(m, String(n.name), false, func(): pick.call(cmd.make_possess(n.name, path)), "Camera3D")
+	if m.item_count == 0:
+		_menu_add(m, "No CineCamera in the scene", Callable(), true)
 
 
 ## A new section of a track at t: the track type's section_defaults (register_track info) and the
@@ -2594,7 +2656,7 @@ func _on_evaluated(_t: float, ctx: CineContext) -> void:
 			continue
 		var n := ctx.target(b.id) as Node3D
 		if n != null and is_instance_valid(n) and n.is_inside_tree():
-			_eval_xf[n] = n.global_transform
+			_eval_xf[n] = _seen_xf(n)
 
 
 ## Auto key of gizmo moves and Pilot: a bound node whose transform differs from what the preview
@@ -2609,10 +2671,17 @@ func _check_gizmo_edits() -> void:
 		if not n is Node3D or not _eval_xf.has(n) or not is_instance_valid(n):
 			continue
 		var xf: Transform3D = _eval_xf[n]
-		var cur: Transform3D = n.global_transform
+		var cur := _seen_xf(n)
 		if cur.origin.distance_to(xf.origin) > 1e-5 or not cur.basis.is_equal_approx(xf.basis):
 			key_node_transform(n, ["loc", "rot", "scale"], UndoRedo.MERGE_ENDS)
-			_eval_xf[n] = n.global_transform
+			_eval_xf[n] = _seen_xf(n)
+
+
+## The transform that tells a user's move from the preview's: in an Empty the node's own one (moving
+## the Empty is no edit of what is in it), else the global one.
+func _seen_xf(n: Node3D) -> Transform3D:
+	var ctx := preview.context()
+	return n.transform if ctx != null and ctx.nested.has(n) else n.global_transform
 
 
 # --- menus -------------------------------------------------------------------------------------------
@@ -2694,31 +2763,82 @@ func open_add_menu(pos: Vector2) -> void:
 func _fill_add_items(m: PopupMenu) -> void:
 	_menu_reset(m)
 	var none := sequence == null
-	_menu_add(m, "Bindings from the scene selection", _add_selected_nodes, none, "Node")
+	_add_bind_item(m)
 	_menu_add(m, "Spawnable from a scene file...", _ask_spawn_scene, none, "PackedScene")
-	_menu_add(m, "Empty binding (bound at runtime)", func(): cmd.add_empty(), none, "NodeDisabled")
+	if not none:
+		_fill_empty_menu(_menu_sub(m, "Empty", "Node3D"), null)
 	_menu_add(m, "Camera (at the editor view)", _add_camera, none, "Camera3D")
 	m.add_separator()
 	if not none:
 		_fill_track_menu(_menu_sub(m, "Master track", "Add"), null)
-	_menu_add(m, "Marker at the playhead", func(): cmd.add_marker(time), none, "Bookmark", KEY_M)
+		if not _track_clip.is_empty():
+			_menu_add(m, "Paste Master Tracks", func(): _paste_tracks(null), false, "ActionPaste")
+	_menu_add(m, "Folder", func(): new_folder(sel.folder), none, "FolderCreate")
 
 
+## The nodes an Empty can be. parent: the Empty the new one goes in, null for the top level.
+func _fill_empty_menu(m: PopupMenu, parent: CineBinding) -> void:
+	for c in CineBinding.EMPTY_CLASSES:
+		_menu_add(m, String(c), func():
+			var b := cmd.add_empty(c, parent)
+			rows.collapsed.erase(parent)
+			select_binding(b), false, String(c))
+
+
+## A node of the edited scene that a binding can be made for: not the root, not a node of the preview.
+func can_bind(n: Node) -> bool:
+	return n != null and n != preview.root() and n.owner != null and not preview.is_preview_node(n)
+
+
+## The first entry of the Add menu: "Bind <node>" for the nodes selected in the Scene dock. Disabled
+## without a selection, and for nodes that cannot be bound.
+func _add_bind_item(m: PopupMenu) -> void:
+	var nodes := EditorInterface.get_selection().get_selected_nodes()
+	if nodes.is_empty():
+		_menu_add(m, "Bind the Node Selected in the Scene", _add_selected_nodes, true, "Node")
+		return
+	var able: Array = nodes.filter(func(n): return binding_for_node(n) != null or can_bind(n))
+	var first: Node = nodes[0] if able.is_empty() else able[0]
+	var label := "Bind %s" % first.name
+	if able.size() > 1:
+		label += " and %d more" % (able.size() - 1)
+	_menu_add(m, label, _add_selected_nodes, sequence == null or preview.root() == null or able.is_empty(), class_icon(first))
+
+
+## Binds the nodes selected in the scene. The ones that have a binding are not bound again: when none
+## is new, the binding is selected in the outliner.
 func _add_selected_nodes() -> void:
 	var root := preview.root()
 	if root == null:
 		warn("Open a scene first")
 		return
-	var added := 0
+	var added: CineBinding = null
+	var there: CineBinding = null
 	for n in EditorInterface.get_selection().get_selected_nodes():
-		if n == root or n.owner == null or preview.is_preview_node(n):
-			continue   # preview nodes (stand-ins, spawnables) are not possessable
-		if binding_for_node(n) != null:
-			continue
-		cmd.add_possess(n.name, root.get_path_to(n))
-		added += 1
-	if added == 0:
+		var b := binding_for_node(n)
+		if b != null:
+			there = b if there == null else there
+		elif can_bind(n):
+			added = cmd.add_possess(n.name, root.get_path_to(n))
+	if added != null or there != null:
+		select_binding(added if added != null else there)
+	else:
 		warn("Select nodes of the scene in the Scene dock first")
+
+
+## Selects a binding's row, the rows above it opened, and scrolls to it.
+func select_binding(b: CineBinding) -> void:
+	var parents := Rows.parent_map(sequence)
+	for up in Rows.chain_of(b, parents):
+		if up != b:
+			rows.collapsed.erase(up)
+	rebuild_rows()
+	var i := rows.index_of_binding(b)
+	if i < 0:
+		warn("%s is left out by the outliner's filter" % b.name)
+		return
+	row_clicked(i)
+	timeline.show_row(i)
 
 
 func _ask_spawn_scene() -> void:
@@ -2924,21 +3044,70 @@ func _fill_label_menu(m: PopupMenu, current: Color, apply: Callable) -> void:
 			m.set_item_icon(m.get_item_index(id), ImageTexture.create_from_image(img))
 
 
-## Folder submenu of a top level binding: the folders (checked: its own), New Folder, No Folder.
-func _fill_folder_menu(m: PopupMenu, b: CineBinding) -> void:
-	var cur := cmd.folder_of(b)
-	var bs: Array = [b]
-	for f in sequence.folders:
-		var fname := str(f.get("name", ""))
-		_menu_check(m, fname, fname == cur, func(): cmd.set_folder(bs, fname))
-	if not sequence.folders.is_empty():
+## Folder submenu of a top level binding, a master track or a folder: the folders it can go in
+## (checked: its own), New Folder, No Folder.
+func _fill_folder_menu(m: PopupMenu, obj: Resource) -> void:
+	var cur := cmd.folder_of(obj)
+	var chains := Rows.parent_map(sequence)
+	var any := false
+	for f in sequence.all_folders():
+		if not cmd.can_move_to_folder(obj, f):
+			continue
+		any = true
+		var names: Array = Rows.chain_of(f, chains).map(func(x): return x.name)
+		_menu_check(m, " / ".join(names + [f.name]), f == cur, func(): cmd.move_to_folder([obj], f))
+	if any:
 		m.add_separator()
-	_menu_add(m, "New Folder...", func():
-		_ask_number("New Folder", cmd.unique_folder_name(), func(txt):
-			var n: String = txt.strip_edges()
-			if n != "":
-				cmd.set_folder(bs, n)), false, "FolderCreate")
-	_menu_add(m, "No Folder", func(): cmd.set_folder(bs, ""), cur == "", "Clear")
+	_menu_add(m, "New Folder", func(): new_folder(cur, [obj]), false, "FolderCreate")
+	_menu_add(m, "No Folder", func(): cmd.move_to_folder([obj], null),
+			cur == null and cmd.empty_of(obj) == null, "Clear")
+
+
+## Makes a folder in parent (null: at the top level) holding objs, and edits its name in place.
+func new_folder(parent: CineFolder = null, objs: Array = []) -> void:
+	if sequence == null:
+		return
+	var f := cmd.add_folder(cmd.unique_folder_name(), parent, objs)
+	var up := parent
+	while up != null:
+		rows.collapsed.erase(up)
+		up = cmd.folder_of(up)
+	rebuild_rows()
+	var i := rows.index_of_folder(f)
+	if i >= 0:   # -1: left out by the outliner's filter
+		row_clicked(i)
+		outliner.edit_name(i)
+
+
+## The colour picker of a folder at a screen position. The colour shows while it is picked; closing
+## the picker makes it one undo step.
+func edit_folder_color(folder: CineFolder, pos: Vector2) -> void:
+	if _color_popup == null:
+		_color_popup = PopupPanel.new()
+		_color_picker = ColorPicker.new()
+		_color_picker.edit_alpha = false
+		_color_picker.can_add_swatches = false
+		for e in LABEL_COLORS:
+			if e[1].a > 0.0:
+				_color_picker.add_preset(e[1])
+		_color_popup.add_child(_color_picker)
+		_color_picker.color_changed.connect(func(c: Color):
+			if _color_folder == null or not cmd.is_open():
+				return
+			cmd.set_props_live(_color_folder, {"color": Color(c, 1.0)})
+			outliner.queue_redraw()
+			timeline.queue_redraw())
+		_color_popup.popup_hide.connect(func():
+			if _color_folder != null and cmd.is_open():
+				cmd.commit()
+			_color_folder = null)
+		add_child(_color_popup)
+	_color_folder = folder
+	_color_picker.color = Outliner.folder_color(folder)
+	cmd.begin("Folder colour")
+	_color_popup.position = Vector2i(pos)
+	_color_popup.reset_size()
+	_color_popup.popup()
 
 
 ## The row menu (outliner right click): a PopupMenu like the editor's own, an icon on every entry,
@@ -2948,20 +3117,22 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 	var m := _row_menu
 	_menu_reset(m)
 	match r.kind:
-		"master":
-			_fill_track_menu(_menu_sub(m, "Add master track", "Add"), null)
-			_menu_add(m, "Paste tracks", func(): _paste_tracks(null), _track_clip.is_empty(), "ActionPaste")
 		"folder":
-			var fname: String = r.label
-			_menu_add(m, "Rename Folder...", func():
-				_ask_number("Rename Folder", fname, func(txt):
-					if not cmd.edit_folder(fname, {"name": txt.strip_edges()}):
-						warn("Folder name in use or empty"))
-				, false, "Rename")
-			_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), r.folder.get("color", Color(0, 0, 0, 0)),
-					func(c): cmd.edit_folder(fname, {"color": c}))
+			var fo: CineFolder = r.folder
+			_menu_add(m, "New Folder Inside", func(): new_folder(fo), false, "FolderCreate")
+			_menu_add(m, "Rename", func(): rename_row(i), false, "Rename")
+			_menu_add(m, "Set Color...", func(): edit_folder_color(fo, pos), false, "ColorPick")
+			_fill_label_menu(_menu_sub(m, "Color Presets", "ColorPick"), fo.color,
+					func(c): cmd.set_props(fo, {"color": c}, "Folder colour"))
+			var fup := cmd.sibling_step(fo, -1)
+			var fdown := cmd.sibling_step(fo, 1)
+			_menu_add(m, "Move up", func(): cmd.move_folder(fo, fup), fup == 0, "MoveUp")
+			_menu_add(m, "Move down", func(): cmd.move_folder(fo, fdown), fdown == 0, "MoveDown")
+			_fill_folder_menu(_menu_sub(m, "Move to Folder", "Folder"), fo)
 			m.add_separator()
-			_menu_add(m, "Remove Folder (keep its bindings)", func(): cmd.remove_folder(fname), false, "Remove")
+			_add_flag_toggles(m, fo)
+			m.add_separator()
+			_menu_add(m, "Remove Folder (keep its contents)", func(): cmd.remove_folder(fo), false, "Remove", KEY_DELETE)
 		"binding":
 			var b: CineBinding = r.binding
 			_fill_track_menu(_menu_sub(m, "Add track", "Add"), b)
@@ -2978,11 +3149,22 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 				if n != null:
 					EditorInterface.edit_node(n)
 			_menu_add(m, "Select in the scene", select, false, "ToolSelect")
-			_menu_add(m, "Child binding from the scene selection", func(): _add_child_bindings(b), false, "Node")
+			if b.is_empty_node():
+				_fill_empty_menu(_menu_sub(m, "New Empty Inside", "Node3D"), b)
+			else:
+				_menu_add(m, "Child binding from the scene selection", func(): _add_child_bindings(b), false, "Node")
+			if b.kind == CineBinding.Kind.POSSESS:
+				# The game gives the node: CinePlayer.bind(id, node). Without a lookup there is no other way.
+				_menu_check(m, "Bind at Runtime", b.waits_for_bind(), func():
+					cmd.set_props(b, {"runtime_bound": not b.runtime_bound}, "Bind at runtime"), "NodeDisabled")
+				m.set_item_disabled(m.item_count - 1, b.lookup.is_empty())
+				m.set_item_tooltip(m.item_count - 1, "In the game the node comes from CinePlayer.bind(\"%s\", node). The scene node is only used here, for the preview" % b.id)
 			_fill_bake_menu(m, b)
-			_menu_add(m, "Move up", func(): cmd.move_binding(b, -1), false, "MoveUp")
-			_menu_add(m, "Move down", func(): cmd.move_binding(b, 1), false, "MoveDown")
-			if sequence.bindings.has(b):
+			var bup := cmd.sibling_step(b, -1)
+			var bdown := cmd.sibling_step(b, 1)
+			_menu_add(m, "Move up", func(): cmd.move_binding(b, bup), bup == 0, "MoveUp")
+			_menu_add(m, "Move down", func(): cmd.move_binding(b, bdown), bdown == 0, "MoveDown")
+			if cmd.can_move_to_folder(b):
 				_fill_folder_menu(_menu_sub(m, "Folder", "Folder"), b)
 			_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(b.id, Color(0, 0, 0, 0)),
 					func(c): cmd.set_label(b, c))
@@ -3001,6 +3183,13 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			var sub_row: bool = r.kind == "channel" or r.kind == "group"
 			# The same as the row's key button (a channel row keys its channel only).
 			_menu_add(m, "Add key at the playhead", func(): row_key_action(i, "key"), frozen, "Key")
+			if tr is CineCameraCutTrack:
+				var cut: CineSection = null
+				for s in tr.sections:
+					if s != null and s.start <= time + 1e-6 and time < s.end and (cut == null or s.start > cut.start):
+						cut = s
+				_fill_cut_camera_menu(_menu_sub(m, "Camera at the Playhead", "Camera3D"), tr, cut, time)
+				m.set_item_disabled(m.item_count - 1, frozen)
 			if Rows.is_laned(tr):
 				_menu_add(m, "Add sub track", func(): cmd.add_lane(tr), frozen, "Add")
 			if tr is CineReferenceTrack and r.kind == "track":
@@ -3023,12 +3212,14 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_add_flag_toggles(m, tr, r.kind == "track" and Rows.can_pin(r))
 			m.add_separator()
 			if not sub_row:
-				_menu_add(m, "Rename", func(): _rename_track(tr), false, "Rename")
+				_menu_add(m, "Rename", func(): rename_row(i), false, "Rename")
 				# Past the tracks shown in other classes / groups.
-				var up := rows.sibling_delta(r.binding, tr, -1) if r.binding != null else -1
-				var down := rows.sibling_delta(r.binding, tr, 1) if r.binding != null else 1
+				var up := rows.sibling_delta(r.binding, tr, -1) if r.binding != null else cmd.sibling_step(tr, -1)
+				var down := rows.sibling_delta(r.binding, tr, 1) if r.binding != null else cmd.sibling_step(tr, 1)
 				_menu_add(m, "Move up", func(): cmd.move_track(tr, up), up == 0, "MoveUp")
 				_menu_add(m, "Move down", func(): cmd.move_track(tr, down), down == 0, "MoveDown")
+				if r.kind == "track" and cmd.can_move_to_folder(tr):
+					_fill_folder_menu(_menu_sub(m, "Folder", "Folder"), tr)
 				_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(tr.id, Color(0, 0, 0, 0)),
 						func(c): cmd.set_label(tr, c))
 				_menu_add(m, "Duplicate track", func(): cmd.duplicate_track(tr), false, "Duplicate")
@@ -3040,7 +3231,9 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 				var names: Array = [r.channel] if r.kind == "channel" else r.channels
 				_menu_add(m, "Delete", func(): cmd.set_channels_removed(tr, names, true), frozen, "Remove", KEY_DELETE)
 	# Expand / collapse with everything under the row (Shift + V toggles it; V toggles the row alone).
-	var obj: Resource = r.binding if r.kind == "binding" else r.track
+	var obj: Resource = Outliner.row_object(r) if r.kind != "category" else null
+	if obj == null:
+		obj = r.track
 	var open := rows.row_open(r)
 	m.add_separator()
 	if r.kind == "category":
@@ -3056,7 +3249,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 	m.popup()
 
 
-## Track clipboard (stage 8): copies of tracks, pasted with the binding / master row menu.
+## Track clipboard (stage 8): copies of tracks, pasted with the binding row menu / the Add menu.
 func copy_tracks(trs: Array) -> void:
 	_track_clip = []
 	for tr in trs:
@@ -3120,7 +3313,7 @@ func open_channel_menu(r: Dictionary, pos: Vector2) -> void:
 	_popup(pos)
 
 
-## Pin / Lock / Enable of a binding or track (the outliner's left toggles): check items that toggle
+## Pin / Lock / Enable of a binding, track or folder (the outliner's left toggles): check items that toggle
 ## and keep the menu open. pin false: no Pin item (rows under a binding, Rows.can_pin).
 func _add_flag_toggles(m: PopupMenu, obj: Resource, pin := true) -> void:
 	var flags := [
@@ -3155,19 +3348,24 @@ func toggle_selected_row(deep: bool) -> void:
 	if deep and r.kind == "category":
 		_open_category(r, not rows.row_open(r))
 	elif deep:
-		_open_subtree(r.binding if r.kind == "binding" else r.track, not rows.row_open(r))
+		var obj := Outliner.row_object(r)
+		_open_subtree(obj if obj != null else r.track, not rows.row_open(r))
 	else:
 		rows.toggle_row(r)
 		rebuild_rows()
 
 
-## F2: renames the selected row in place (a channel / group / sub track row: its track).
+## F2: renames the selected row in place (a channel / group row: its track).
 func rename_selected() -> void:
 	var r := _selected_row()
 	if r.is_empty():
 		return
 	if r.kind == "binding":
 		outliner.edit_name(rows.index_of_binding(r.binding))
+	elif r.kind == "folder":
+		outliner.edit_name(rows.index_of_folder(r.folder))
+	elif r.kind == "subtrack":
+		outliner.edit_name(rows.rows.find(r))
 	elif r.track != null:
 		_rename_track(r.track)
 
@@ -3377,7 +3575,8 @@ func _apply_camera_lock() -> void:
 
 func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 	_menu_reset(_menu)
-	var t: float = timeline.snap_time(h.t)
+	var t := picked_time if picked_time >= 0.0 else timeline.snap_time(h.t)
+	var at := _at_text(t)
 	match h.kind:
 		"key":
 			var ks := sel.keys.duplicate()
@@ -3402,7 +3601,7 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			_menu.add_separator()
 			_menu_add(_menu, "Cut", _cut, false, "ActionCut", KEY_MASK_CTRL | KEY_X)
 			_menu_add(_menu, "Copy", _copy, false, "ActionCopy", KEY_MASK_CTRL | KEY_C)
-			_menu_add(_menu, "Paste at the playhead", func(): _paste(time), sel.clipboard.is_empty(), "ActionPaste", KEY_MASK_CTRL | KEY_V)
+			_menu_add(_menu, "Paste at %s" % at, func(): _paste(t), sel.clipboard.is_empty(), "ActionPaste")
 			_menu_add(_menu, "Duplicate", func():
 				# A copy one frame after the earliest selected key.
 				_copy()
@@ -3421,9 +3620,12 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 		"section", "edge", "ease":
 			var s: CineSection = h.section
 			var tr: CineTrack = rows.rows[h.row].track
-			_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, s.row), cmd.frozen(tr), "Key")
+			_add_track_item(tr, t, s.row)
+			if tr is CineCameraCutTrack:
+				_fill_cut_camera_menu(_menu_sub(_menu, "Camera", "Camera3D"), tr, s, t)
+				_menu.set_item_disabled(_menu.item_count - 1, cmd.frozen(tr))
 			if not tr is CineCameraCutTrack:
-				_menu_add(_menu, "Add section here (new row)", func(): add_section_at(tr, t, s.row + 1), cmd.frozen(tr), "Add")
+				_menu_add(_menu, "Add Section at %s (new row)" % at, func(): add_section_at(tr, t, s.row + 1), cmd.frozen(tr), "Add")
 			_menu_add(_menu, "Condition...", func():
 				ask_condition("Section Condition", s.condition, func(c): cmd.set_condition(s, c)), cmd.frozen(tr), "Script")
 			if tr is CineSubTrack:
@@ -3458,13 +3660,13 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 				_menu_add(_menu, "Convert keys to clips", func():
 					cmd.convert_to_clips(tr, s)
 					sel.clear(), cmd.frozen(tr), "Animation")
-			var under := time > s.start + 1e-4 and time < s.end - 1e-4
-			_menu_add(_menu, "Split at the Playhead", func(): cmd.split_section(s, time), cmd.frozen(tr) or not under, "Split", KEY_MASK_CTRL | KEY_SLASH)
-			_menu_add(_menu, "Trim Start to the Playhead", func(): cmd.trim_section(s, -1, time, ripple), cmd.frozen(tr) or not under, "PageFirst", KEY_MASK_CTRL | KEY_COMMA)
-			_menu_add(_menu, "Trim End to the Playhead", func(): cmd.trim_section(s, 1, time, ripple), cmd.frozen(tr) or not under, "PageLast", KEY_MASK_CTRL | KEY_PERIOD)
+			var under := t > s.start + 1e-4 and t < s.end - 1e-4
+			_menu_add(_menu, "Split at %s" % at, func(): cmd.split_section(s, t), cmd.frozen(tr) or not under, "Split")
+			_menu_add(_menu, "Trim Start to %s" % at, func(): cmd.trim_section(s, -1, t, ripple), cmd.frozen(tr) or not under, "PageFirst")
+			_menu_add(_menu, "Trim End to %s" % at, func(): cmd.trim_section(s, 1, t, ripple), cmd.frozen(tr) or not under, "PageLast")
 			var secs: Array = sel.sections.duplicate() if sel.sections.has(s) else [s]
-			_menu_add(_menu, "Align Start to the Playhead", func(): cmd.align_sections(secs, time, -1), false, "ArrowLeft")
-			_menu_add(_menu, "Align End to the Playhead", func(): cmd.align_sections(secs, time, 1), false, "ArrowRight")
+			_menu_add(_menu, "Align Start to %s" % at, func(): cmd.align_sections(secs, t, -1), false, "ArrowLeft")
+			_menu_add(_menu, "Align End to %s" % at, func(): cmd.align_sections(secs, t, 1), false, "ArrowRight")
 			_menu_check(_menu, "Hold until done", s.hold_until_done, func():
 				cmd.set_props(s, {"hold_until_done": not s.hold_until_done}, "Hold until done"), "Pause")
 			_menu_add(_menu, "Edit in the inspector", func():
@@ -3477,22 +3679,28 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 		"marker":
 			var mk: CineMarker = h.marker
 			_menu_add(_menu, "Rename", func(): _ask_rename(mk, String(mk.name)), false, "Rename")
-			var km := _menu_sub(_menu, "Kind", "Bookmark")
+			var km := _menu_sub(_menu, "Kind", _marker_icon())
 			_menu_add(km, "Label", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.LABEL}, "Marker kind"), false, "Label")
 			_menu_add(km, "Gate", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.GATE}, "Marker kind"), false, "Breakpoint")
 			_menu_add(km, "Loop gate", func(): cmd.set_props(mk, {"kind": CineMarker.Kind.LOOP_GATE}, "Marker kind"), false, "Loop")
 			var cm := _menu_sub(_menu, "Color", "ColorPick")
 			for c in MARKER_COLORS:
 				_menu_add(cm, c[0], func(): cmd.set_props(mk, {"color": c[1]}, "Marker color"), false, _swatch(c[1]))
+			var gm := _menu_sub(_menu, "Group", "Folder")
+			for g in sequence.marker_group_names():
+				_menu_check(gm, "(Default)" if g == &"" else String(g), mk.group == g, func(): cmd.set_marker_group([mk], g))
+			gm.add_separator()
+			_menu_add(gm, "New Group", func(): _toolbar.open_markers(cmd.add_marker_group("Group", [mk])), false, "FolderCreate")
 			_menu_add(_menu, "Edit in the inspector", func(): edit_marker(mk), false, "Edit")
 			_menu.add_separator()
 			_menu_add(_menu, "Delete marker", func():
 				sel.select_marker(mk)
 				delete_selected(), false, "Remove")
 		"markers":
-			_menu_add(_menu, "Add marker here", func(): cmd.add_marker(t), false, "Bookmark")
-			_menu_add(_menu, "Add gate here", func(): cmd.add_marker(t, CineMarker.Kind.GATE, cmd.unique_marker_name("gate")), false, "Breakpoint")
+			_add_marker_items(t)
 		"ruler":
+			_add_marker_items(t)
+			_menu.add_separator()
 			_menu_add(_menu, "Set playback range start here", func(): set_range_start(t), false, "PageFirst")
 			_menu_add(_menu, "Set playback range end here", func(): set_range_end(t), false, "PageLast")
 			_menu_add(_menu, "Clear playback range", func(): set_play_range(-1.0, -1.0), false, "Clear")
@@ -3513,12 +3721,58 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 			var tr: CineTrack = r.get("track")
 			if tr != null:
 				var lane: int = maxi(r.lane, 0)
-				_menu_add(_menu, "Key here", _key_track_at.bind(tr, t, lane), cmd.frozen(tr), "Key")
-				_menu_add(_menu, "Add section here", func(): add_section_at(tr, t, lane), cmd.frozen(tr), "Add")
-			_menu_add(_menu, "Paste at the playhead", func(): _paste(time), sel.clipboard.is_empty(), "ActionPaste", KEY_MASK_CTRL | KEY_V)
+				_add_track_item(tr, t, lane)
+				if tr is CineCameraCutTrack:
+					_fill_cut_camera_menu(_menu_sub(_menu, "Add Cut to Camera", "Camera3D"), tr, null, t)
+					_menu.set_item_disabled(_menu.item_count - 1, cmd.frozen(tr))
+				else:
+					_menu_add(_menu, "Add Section at %s" % at, func(): add_section_at(tr, t, lane), cmd.frozen(tr), "Add")
+			_menu_add(_menu, "Paste at %s" % at, func(): _paste(t), sel.clipboard.is_empty(), "ActionPaste")
 		_:
 			return
 	_popup(pos)
+
+
+## The frame a right click in the timeline picked, apart from the playhead: a white line, and its
+## number in the outliner's header. The context menu acts on it. < 0: none.
+var picked_time := -1.0
+
+
+func pick_time(t: float) -> void:
+	var to := -1.0
+	if sequence != null and t >= 0.0:
+		var fps := float(sequence.fps)
+		to = clampf(roundf(t * fps) / fps, 0.0, sequence.length)
+	if to == picked_time:
+		return
+	picked_time = to
+	_transport.update_picked(to, sequence, show_frames)
+	_curve_win.transport.update_picked(to, sequence, show_frames)
+	timeline.queue_redraw()
+	_curve_win.timeline.queue_redraw()
+
+
+func _marker_icon() -> Texture2D:
+	return Toolbar.marker_icon(get_theme_color(&"font_color", &"Label"), EditorInterface.get_editor_scale())
+
+
+func _add_marker_items(t: float) -> void:
+	_menu_add(_menu, "Add Marker at %s" % _at_text(t), func(): cmd.add_marker(t), false, _marker_icon())
+	_menu_add(_menu, "Add Gate at %s" % _at_text(t), func():
+		cmd.add_marker(t, CineMarker.Kind.GATE, cmd.unique_marker_name("gate")), false, "Breakpoint")
+
+
+## "Frame 255" ("8.50 s" while seconds are shown).
+func _at_text(t: float) -> String:
+	return "Frame %s" % time_text(t) if show_frames else "%s s" % time_text(t)
+
+
+## "Add <track> at Frame N", with the icon of the track's node (a master track: its own).
+func _add_track_item(tr: CineTrack, t: float, row: int) -> void:
+	var b := cmd.binding_of_track(tr)
+	var icon: Texture2D = class_icon(node_of_binding(b)) if b != null else row_icon({"kind": "track", "track": tr})
+	_menu_add(_menu, "Add %s at %s" % [track_title(tr), _at_text(t)], _key_track_at.bind(tr, t, row), cmd.frozen(tr),
+			icon if icon != null else _theme_icon("Key"))
 
 
 ## Sequence time of the earliest selected key (INF with none).
@@ -3554,11 +3808,15 @@ func key_here(h: Dictionary) -> void:
 
 
 ## Keys a track at t (t < 0: at the playhead). row: the section row for a new section.
+## The playhead comes back to where it was.
 func _key_track_at(tr: CineTrack, t: float, row := 0) -> void:
+	var back := time
 	if t >= 0.0:
 		scrub(t)
 	sel.track = tr
 	key_selected_track(row)
+	if t >= 0.0:
+		scrub(back)
 
 
 ## I / O: the selection range (UX review E1) starts / ends at t, the other end as for the playback
@@ -3818,14 +4076,14 @@ func _build_dialogs() -> void:
 	add_child(_reload_dlg)
 
 
-## Renames a binding / track row in place, in the outliner (double click, the row menu).
+## Renames a binding / track / folder row in place, in the outliner (double click, the row menu).
 func rename_row(i: int) -> void:
 	var r: Dictionary = rows.rows[i]
-	if r.kind == "binding" or r.kind == "track":
+	if Outliner.can_rename(r):
 		outliner.edit_name(i)
 
 
-## The row menu of a channel / group / sub track row: renames its track's row.
+## Renames the row of a track (from a channel / group row).
 func _rename_track(tr: CineTrack) -> void:
 	var i := rows.index_of_track(tr)
 	if i >= 0:

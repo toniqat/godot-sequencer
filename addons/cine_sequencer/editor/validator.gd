@@ -33,7 +33,7 @@ static func check(seq: CineSequence, resolve: Callable = Callable()) -> Array:
 		if b == null:
 			continue
 		var bx := {"binding": b}
-		if b.kind == CineBinding.Kind.POSSESS and resolve.is_valid():
+		if b.kind == CineBinding.Kind.POSSESS and not b.runtime_bound and resolve.is_valid():
 			var r := int(resolve.call(b))
 			if r == 0:
 				if b.required and b.preview_template == null:

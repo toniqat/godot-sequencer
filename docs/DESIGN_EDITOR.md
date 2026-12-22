@@ -100,9 +100,9 @@ Layout as UE5 Sequencer (UX review stage U2):
   on; kept per project in the editor's project metadata (`cine_sequencer` / `snap`), not in the
   sequence. The fps menu ("30 fps") switches frames / seconds (Ctrl + Shift + T) and sets
   `CineSequence.fps` (an undo step; key times are seconds and stay). Stop at gates stays a toggle
-  until Playback Options has a second entry. The Markers menu (UX review E12) lists every marker in
-  time order (its colour as the icon, the kind, the time, the comment as the item tooltip); picking
-  one selects it and moves the playhead to it.
+  until Playback Options has a second entry. The Markers list (UX review E12, `markers_popup.gd`) is
+  a tree: marker groups, "(Default)" first, with their markers in time order (an eye, the colour as the
+  icon, the kind, the comment as the tooltip, the time right aligned and dim); picking one selects it and moves the playhead to it.
 - Transport footer under the outliner (`transport.gd`): to start, previous key, previous frame,
   play / pause, next frame, next key, to end, loop. No Stop button (UE has none: Space pauses, Up
   goes to the start). The theme has no previous / next key icons: they are drawn at runtime (a key
@@ -135,16 +135,31 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 
 ## 4. 아웃라이너
 
-- 바인딩 추가: 씬 트리에서 선택한 노드를 Possessable 로 / 파일 시스템의 씬을 Spawnable 로 / "빈 바인딩"(런타임
-  오버라이드 전용, 미리보기 대역 지정) / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
+- 바인딩 추가: 씬 트리에서 선택한 노드를 Possessable 로 / 파일 시스템의 씬을 Spawnable 로 / Empty / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
+  - Add 메뉴 첫 항목은 씬 선택을 따른다: 선택이 없으면 "Bind the Node Selected in the Scene" (비활성), 있으면 노드
+    아이콘과 "Bind <이름>". 바인딩할 수 없는 노드 (루트, 미리보기 노드) 면 비활성, 이미 바인딩된 노드면 그 행을 선택한다.
+  - 런타임 바인딩은 바인딩 행 메뉴 "Bind at Runtime" (`CineBinding.runtime_bound`): 게임에서는 lookup 을 쓰지 않고
+    `bind()` 만 기다린다. 미리보기는 계속 씬 노드를 쓴다.
+- **Empty**: `spawn_class` 가 `CineBinding.EMPTY_CLASSES` 인 스폰 바인딩. Transform / Visible 이 있는 폴더 역할이다.
+  스폰 바인딩만 안에 들어가고 (`Commands.can_move_to_empty`), 런타임에서도 그 노드의 자식으로 만든다 (RUNTIME 3.3).
+  씬에 원래 있던 노드는 옮기지 않는다 (사용자 결정, NodePath 가 깨지지 않게).
+- 마스터 트랙은 Master 묶음 없이 각각 최상위 행이다. Camera Cut 행은 자기가 있는 층 (최상위나 폴더) 의 맨 위.
 - 트랙 추가 메뉴는 `CineRegistry` 기반이라 프로젝트 트랙이 자동으로 뜬다. `binding_filter`로 대상에 맞는 것만.
-- Folders and colour labels (implemented, stage 8): a top level binding's row menu "Folder" puts it in a folder
-  (New Folder..., an existing one, No Folder); folder rows come after the master tracks, their bindings one level
-  deeper (still pinnable), collapsible, matched by the search text; the folder row menu renames, colours or
-  removes it (its bindings go back to the top level). `sequence.folders` (`[{name, color, items: [binding id]}]`).
-  "Colour Label" on binding, track and folder rows (a preset list): a strip at the row's left edge and a light
-  tint on its timeline lane (`sequence.labels`, id -> Color). Not done: dragging rows into a folder, master
-  tracks in folders.
+- **폴더** (구현됨): `sequence.folders` 의 `CineFolder` 리소스 (`name`, `color`, `enabled`, `locked`, `items`, `folders`).
+  최상위 바인딩, 마스터 트랙, 다른 폴더를 담는다 (중첩). Camera Cut 도 담는다.
+  - Scene 독: 미리보기 동안 `_CinePreview` 아래에 폴더마다 `Node` 를 같은 구조로 만들고 (`CineContext.folder_nodes`)
+    시퀀스가 만든 노드를 그 안에 둔다. 씬 노드는 제자리에 둔다 (사용자 결정). 게임에서는 만들지 않는다.
+  - 순서: 마스터 트랙 다음에 폴더, 폴더 안은 하위 폴더 / 마스터 트랙 / 바인딩 순. 바인딩과 마스터 트랙은 시퀀스 배열에
+    그대로 있고 표시 순서도 그 배열을 따른다.
+  - 핀, 잠금, enable 은 폴더 자체 상태이고 아래로 상속된다 (`Rows.parent_map` 이 폴더를 포함). 항목의 자기 상태는 바뀌지
+    않는다. 끈 폴더는 런타임에서도 평가하지 않는다 (`CineEvaluator.is_on`).
+  - 드래그 (`outliner.gd` `drop_target`): 폴더 행에 놓으면 그 안으로, 폴더 안의 행에 놓으면 그 자리로, 최상위 행이나 행 아래
+    빈 곳에 놓으면 밖으로. 폴더를 폴더 행의 위쪽 30% 에 놓으면 그 앞으로.
+  - 아이콘은 접힘 / 펼침 두 가지이고 폴더 색으로 칠한다. 더블 클릭이나 행 메뉴 Set Color 로 색상 선택기를 연다.
+  - 폴더를 지우면 내용은 상위 폴더 (없으면 최상위) 로 간다. 예전 사전 형식은 `CineSequence.migrate()` 가 바꾼다.
+- **Colour labels** (implemented, stage 8): "Colour Label" on binding and track rows (a preset list): a strip at the
+  row's left edge and a light tint on its timeline lane (`sequence.labels`, id -> Color). Folder rows show their colour
+  the same way.
 - Copies (implemented, stage 8): track row menu "Duplicate track" (next to it, own sections and keys, label
   copied) and "Copy track"; binding row menu "Duplicate binding" (its tracks and child bindings, new ids `<id>_2`,
   name "<name> copy", same folder and labels; ids other tracks hold, such as an Attach parent, are not remapped),
@@ -190,11 +205,12 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   stops key / section edits (timeline drags, keying, inspector, paste, delete). Enable off (a ban
   sign) skips the track in the game and the preview, hides its sections and keys and freezes it
   (replaces the former mute; Solo was removed). Lock and Enable on a binding reach every track below it.
-  Right block: previous key / key at the playhead / next key on every row but Master (a group row:
-  its channels, a channel row: that channel only, a sub track: its section row), dim except on the
-  row under the mouse and on the selected row and the rows below it; on a camera binding and the Camera Cut
+  Right block: previous key / key at the playhead / next key on every row but folders (a group row:
+  its channels, a channel row: that channel only, a sub track: its section row); on a camera binding and the Camera Cut
   row a camera lock button instead (the 3D view looks through that camera, or the cut result; one
-  at a time).
+  at a time). Visibility (`Outliner.family_rows`, `button_alpha`): normal on the selected row, dim on the
+  other rows of its node and the rows above it, hidden elsewhere. A toggle that is on always shows in its
+  colour. The row under the mouse shows all of its buttons, the one under the mouse bright.
 - Home / End: expand / collapse the selected row and everything under it; Ctrl+Home / Ctrl+End every
   row. Also at the end of the row context menu.
 - **Row menu** (right click): a native PopupMenu (looks like the editor's own menus), an editor icon
@@ -220,8 +236,10 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   (더블 클릭 / 행 메뉴 Rename, Enter 또는 바깥 클릭 = 적용, Escape = 취소).
 - **인스펙터와 같은 이름**: Property 트랙은 인스펙터에 보이는 이름으로 표시한다 (`light_energy` -> "Light > Energy",
   `node_info.gd`). 사용자가 이름을 바꾼 트랙은 그 이름을 유지한다. 트랙 행에는 값 타입 / 트랙 종류 아이콘.
-- **클래스 행**: 바인딩 아래 트랙은 인스펙터에서 그 값이 있는 자리에 놓인다: 노드의 클래스마다 한 행 (자기 클래스
-  먼저), 그 안에 인스펙터 그룹마다 한 행 (`Hero > Humanoid > Gaze > Turn`, `Hero > Node3D > Transform`). 트랙이 있는
+- **"+" 버튼**: 평소에는 흐리고, 마우스가 올라간 행과 선택한 행에서 밝다 (`outliner.gd` `add_alpha`).
+- **클래스 행**: 바인딩 아래 트랙은 인스펙터에서 그 값이 있는 자리에 놓인다: 상속한 클래스마다 한 행,
+  그 안에 인스펙터 그룹마다 한 행 (`Hero > Node3D > Transform`). 노드 자신의 클래스는 바인딩 행과 같은 뜻이라 행을 두지
+  않고, 그 그룹과 트랙을 바인딩 바로 아래에 상속 클래스보다 먼저 놓는다 (`Humanoid` 노드: `Hero > Gaze > Turn`). 트랙이 있는
   클래스만 보이고, 인스펙터에 자리가 없는 트랙 (Event, Attach 등)은 바인딩 바로 아래 먼저 온다. 프로젝트 트랙은 등록 정보
   `inspector` ("Class/Group")로 자리를 정한다. 보기만 바꾼다: 저장되는 데이터는 `binding.tracks` 그대로다
   (`rows.gd`의 `groups_fn`, `node_info.gd`의 `track_groups`). 노드를 아직 못 찾은 바인딩은 예전처럼 평평하다.
@@ -254,7 +272,7 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   distance over the outliner and the timeline, `TimelineView.WHEEL_PX`), Shift + wheel pans in time, Ctrl + wheel
   zooms (eased, around the playhead when it is in view). A right or middle drag pans both axes. A right click
   without a drag (the mouse stayed inside `DRAG_PX`) opens the context menu on release; a middle click without a
-  drag on a lane keys that track at the mouse ("Key here"). Frame the selection: F, frame all: A, Home.
+  drag on a lane keys that track at the mouse (it moves the playhead there). Frame the selection: F, frame all: A, Home.
   The ruler has labels and ticks at the bottom with minor ticks between them (10, 5 or 2 per label step, at
   least 6 px apart, whole frames when showing frames; ticks on whole seconds are longer), and the playhead's
   head on top (2026-12-21, UE5 style: a tall pentagon pointing down at the playhead line, the current frame
@@ -313,6 +331,13 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   Copy / Paste at the playhead / Duplicate (one frame after the earliest key), "Set Key Time..." (the earliest
   selected key goes to the typed time, the others keep their distance: `Commands.set_keys_time`), "Snap to
   Frame" (each key to its nearest frame: `Commands.snap_keys_to_frames`), Delete. Each is one undo step.
+- **선택한 프레임**: 우클릭하면 그 프레임이 선택된다 (`panel.gd` `picked_time`, 플레이헤드는 그대로). 흰 세로선으로 그리고
+  번호는 아웃라이너 위 시간 필드 왼쪽에만 보인다. 메뉴 항목은 모두 그 프레임에 작용하고 이름에 프레임이 들어간다
+  ("Add Camera Cut at Frame 255", Split / Trim / Align / Paste / 마커). 왼쪽 클릭으로 지운다.
+- **컷의 카메라**: 컷 우클릭 > Camera (행 메뉴는 플레이헤드의 컷): 카메라 바인딩과 씬의 `CineCamera`. 바인딩이 없는 것을
+  고르면 바인딩까지 한 번에 만든다 (`Commands.set_cut_camera`, `add_cut`). 썸네일 왼쪽 위에는 카메라 노드 이름.
+- 마커: 룰러 우클릭으로 추가(M 도 유지), 깃발은 룰러 맨 위, 이름은 그 아래 줄. 그룹은 `CineMarker.group` 과
+  `CineSequence.marker_groups`, 숨김은 에디터 표시만 끈다 (그리기, 히트, 스냅, 이동에서 빠짐. 게이트는 동작, 사용자 결정).
 - 마커 줄: 추가(M), 이름 / 색 / 종류(label, gate, loop_gate) / 메모 편집, 드래그. 게이트는 자물쇠 모양.
   UX review E12: `CineMarker.comment` (편집용 메모, 런타임은 안 씀)는 인스펙터에서 쓰고, 마커에 마우스를 올리면
   툴팁(종류, 이름, 시간, loop gate 의 되돌아갈 시간, 메모)으로 보인다. 우클릭 메뉴 "Color"에 색 프리셋

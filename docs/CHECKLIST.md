@@ -289,7 +289,7 @@
 
 1. 마커 인스펙터에 comment 를 적고 마커 위에 마우스를 올린다: 툴팁에 comment.
 2. 마커 오른쪽 클릭 > Color 하위 메뉴로 색 바꾸기.
-3. 툴바 Markers 메뉴에서 마커를 고르면 선택되고 플레이헤드가 그리로 간다.
+3. 툴바 Markers 목록에서 마커를 고르면 선택되고 플레이헤드가 그리로 간다.
 
 결과:
 
@@ -473,15 +473,17 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
 1. 플레이헤드에서 분할 (Ctrl+/), 앞 자르기 (Ctrl+,), 뒤 자르기 (Ctrl+.).
 2. 툴바 Ripple 을 켜고 자르기 / 구간 삭제: 같은 트랙의 뒤 구간이 따라온다.
 3. 룰러 오른쪽 클릭 > Insert Time, 선택 범위를 잡고 Delete the Selection Range's Time.
-4. 키 선택 > Scale Key Times..., 구간 메뉴 > Align Start / End to the Playhead.
+4. 키 선택 > Scale Key Times..., 구간 메뉴 > Align Start / End to Frame N.
 
 결과:
 
 ### 8-2. 폴더와 색 라벨 (EDITOR 4)
 
-1. 최상위 바인딩 행 메뉴 > Folder 로 폴더 만들기, 접기 / 펴기.
-2. Colour Label 로 바인딩 / 트랙 / 폴더 행 색 지정: 왼쪽 띠와 레인 색.
-3. 밝은 테마와 어두운 테마 둘 다에서 보기 좋은지.
+1. Add > Folder 와 행 메뉴 > Folder 로 폴더 만들기, 접기 / 펴기 (아이콘이 바뀐다).
+2. 바인딩, 마스터 트랙 (Camera Cut 포함), 폴더를 끌어서 폴더에 넣고 빼기.
+3. 폴더 아이콘 더블 클릭으로 색 바꾸기 (Ctrl+Z 한 번에 되돌려진다), 핀 / 잠금 / enable.
+4. Colour Label 로 바인딩 / 트랙 행 색 지정: 왼쪽 띠와 레인 색.
+5. 밝은 테마와 어두운 테마 둘 다에서 보기 좋은지.
 
 결과:
 
@@ -537,7 +539,7 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
 ### 8-9. 복사 (EDITOR 4)
 
 1. 트랙 행 메뉴 > Duplicate track / Copy track, 바인딩 행 메뉴 > Duplicate binding / Copy its tracks / Paste tracks,
-   마스터 행 > Paste tracks.
+   Add > Paste Master Tracks.
 2. View > "Save a Copy of the Sequence...": 다른 파일로 저장되고 그 파일이 열린다. 확인 후 사본을 지운다.
 
 결과:
@@ -610,9 +612,30 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
 
 ### F-6. 클래스 행과 인스펙터 키 아이콘 (EDITOR 4, 6)
 
-1. 카메라 바인딩의 행을 연다. 기대: CineCamera > Fov, Node3D > Transform.
+1. 카메라 바인딩의 행을 연다. 기대: Fov 가 바인딩 바로 아래, 그다음 Node3D > Transform (CineCamera 행은 없다).
+   행의 "+"는 평소 흐리고 마우스를 올린 행과 선택한 행에서 밝다.
 2. 그 카메라를 선택한다. 기대: 인스펙터에 FOV 가 한 줄이고, 줄 끝 키 아이콘을 누르면 재생 헤드에 키가 생긴다.
 3. 클래스 행을 접었다 펴고, 클래스 행의 키 표시를 끌어 본다. Ctrl+Z 로 되돌린다.
 4. 애니메이션 패널을 연 상태로 같은 노드를 선택한다. 기대: 키 아이콘은 애니메이션 패널의 것으로 동작한다.
+
+결과:
+
+### F-7. 행 아이콘, Empty, 폴더 노드 (EDITOR 4)
+
+1. 노드 행을 선택한다. 기대: 그 노드와 하위 / 상위 행에만 양쪽 아이콘이 보이고 (하위 / 상위는 어둡게), 다른 행은 숨는다. 켜진
+   잠금 / 핀 / 끔은 어디서나 색으로 보인다. 다른 행에 마우스를 올리면 아이콘이 나오고 가리킨 것만 밝다.
+2. Add 메뉴 첫 항목을 씬 선택 없음 / `_CinePreview` / 일반 노드 / 이미 바인딩된 노드로 각각 확인한다.
+3. Add > Empty > Node3D 를 만들고 카메라를 끌어 넣는다. 기대: Scene 독에서도 Empty 의 자식이 되고, Empty 를 옮기면 따라온다.
+4. 폴더를 만들고 스폰한 노드를 넣는다. 기대: `_CinePreview` 아래에 같은 구조. 씬을 저장해도 씬 파일에 남지 않는다.
+5. Audio 하위 트랙을 F2 와 Rename 으로 이름을 바꾼다.
+
+결과:
+
+### F-8. 마커 그룹, 프레임 선택, 컷의 카메라 (EDITOR 3, 5)
+
+1. 룰러 우클릭 > Add Marker. 깃발과 시작 (초록) / 끝 (빨강) 선이 룰러 맨 위까지 온다.
+2. 툴바 Markers: 그룹 트리, 눈 아이콘으로 그룹과 마커 끄기, 새 그룹, 이름 바꾸기, 오른쪽 프레임 번호.
+3. 타임라인 우클릭: 흰 선이 생기고 시간 필드 왼쪽에 프레임 번호. 플레이헤드는 그대로다. 왼쪽 클릭으로 사라진다.
+4. Camera Cut 레인 우클릭 > "Add Camera Cut at Frame N", 컷 우클릭 > Camera 로 씬의 CineCamera 고르기. 썸네일 이름 확인.
 
 결과:

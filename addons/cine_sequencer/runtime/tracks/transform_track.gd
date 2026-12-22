@@ -15,7 +15,8 @@ const LOC := [&"loc.x", &"loc.y", &"loc.z"]
 const ROT := [&"rot.x", &"rot.y", &"rot.z"]
 const SCL := [&"scale.x", &"scale.y", &"scale.z"]
 
-## Apply CinePlayer.origin. Off: values are in the parent's space as is.
+## Apply CinePlayer.origin. Off: values are in the parent's space as is (always so for a node
+## spawned under an Empty).
 @export var use_origin := true
 
 
@@ -107,13 +108,17 @@ static func _val(c: CineChannel, i: int, fallback: float) -> float:
 
 
 func _read_local(n: Node3D, ctx: CineContext) -> Transform3D:
+	if ctx.nested.has(n):
+		return n.transform   # in an Empty: relative to it
 	if use_origin and n.is_inside_tree():
 		return ctx.origin.affine_inverse() * n.global_transform
 	return n.transform
 
 
 func _write_local(n: Node3D, xf: Transform3D, ctx: CineContext) -> void:
-	if use_origin and n.is_inside_tree():
+	if ctx.nested.has(n):
+		n.transform = xf
+	elif use_origin and n.is_inside_tree():
 		n.global_transform = ctx.origin * xf
 	elif use_origin:
 		n.transform = ctx.origin * xf

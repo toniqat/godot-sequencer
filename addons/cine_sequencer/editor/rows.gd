@@ -8,10 +8,11 @@ extends RefCounted
 ##
 ## Under a binding whose node is known the tracks sit where the inspector shows what they key: a row
 ## per class (Node3D) and per inspector group in it (Humanoid > Gaze), in the inspector's order
-## (groups_fn). Tracks with no place in the inspector (Event, Attach ...) come first, right under the
+## (groups_fn). The node's own class has no row: its groups and tracks are right under the binding,
+## before the rows of the classes it inherits. Tracks with no place in the inspector (Event, Attach ...) come first, right under the
 ## binding. Only a view: the tracks stay in binding.tracks, and only groups with a track have a row.
 ##
-## A row: {kind: "master" | "folder" | "binding" | "category" | "track" | "subtrack" | "group" | "channel",
+## A row: {kind: "folder" | "binding" | "category" | "track" | "subtrack" | "group" | "channel",
 ## binding: CineBinding or null, track: CineTrack or null, channel: StringName, depth: int,
 ## y: float, h: float, lanes: int, laned: bool, lane: int, group: String, label: String,
 ## channels: Array, path: Array, tracks: Array}
@@ -21,8 +22,8 @@ extends RefCounted
 ## header of a laned track (its sections are in the subtrack rows). lane: the section row of a
 ## subtrack row. merged: a collapsed laned track, one row that draws merged_spans() of its sub
 ## tracks (no section of its own to click or drag, its keys on the middle line). group / channels: name and channel names of a group row. label: row text of a
-## group or channel row. single: the Camera Cut track, one row of thumb_h at the very top (outside
-## the master header) with no sub rows: every cut on it, drawn as camera thumbnails.
+## group or channel row. single: the Camera Cut track, one row of thumb_h at the very top (or of
+## its folder) with no sub rows: every cut on it, drawn as camera thumbnails.
 ## off: the row's track or binding is disabled, itself or through a binding above it (nothing is
 ## drawn or edited on it). frozen: off or locked, itself or above (keys and sections stay as they
 ## are). pinned: the row is in the pinned block at the top (sequence.pins: a pinned binding brings
@@ -32,8 +33,9 @@ extends RefCounted
 ## pinned_h and scroll under them. screen_y() / row_at_screen() convert with the scroll offset.
 ##
 ## Folders (stage 8, sequence.folders): after the master tracks, one "folder" row per folder (label:
-## its name, folder: its dictionary) with its top level bindings one level deeper (top: true, they
-## can still be pinned); the bindings in no folder follow. Collapsed folders: collapsed["folder:<name>"].
+## its name, folder: the CineFolder) with, one level deeper, its folders, its master tracks and its
+## top level bindings (top: true, they can still be pinned); the bindings in no folder follow. A
+## folder can be pinned, locked and disabled like a binding (off / frozen reach every row in it).
 ##
 ## filter: the outliner's search text. When set, only rows whose text (label_fn(row), the stored
 ## binding name) holds it are kept, with the rows above them (opened for the time of the filter,
@@ -45,29 +47,25 @@ extends RefCounted
 ## with content: keys, item keys or bounded sections; a binding with such a row below it). A row
 ## that fails them is left out, the rows above a kept row stay (opened when they fail themselves).
 
-## Row heights (unscaled pixels): bindings, tracks and sub tracks, channel groups and channels,
-## the Master header.
+## Row heights (unscaled pixels): bindings, tracks and sub tracks, channel groups and channels.
 const BINDING_H := 28.0
 const LANE_H := 26.0
 const CHANNEL_H := 22.0
-const HEADER_H := 26.0
 ## Height of the Camera Cut row (its thumbnails).
 const THUMB_H := 77.0
 
 ## Editor scale (EditorInterface.get_editor_scale(); 1 in tests): the rows are the height
-## constants above times it (binding_h, lane_h, channel_h, header_h, thumb_h).
+## constants above times it (binding_h, lane_h, channel_h, thumb_h).
 var scale := 1.0:
 	set(v):
 		scale = maxf(v, 0.1)
 		binding_h = BINDING_H * scale
 		lane_h = LANE_H * scale
 		channel_h = CHANNEL_H * scale
-		header_h = HEADER_H * scale
 		thumb_h = THUMB_H * scale
 var binding_h := BINDING_H
 var lane_h := LANE_H
 var channel_h := CHANNEL_H
-var header_h := HEADER_H
 var thumb_h := THUMB_H
 
 var rows: Array = []
@@ -83,7 +81,7 @@ var filter := ""
 ## Text of a row for the filter: (row) -> String. Unset: row_text().
 var label_fn: Callable
 ## Where the tracks of a binding sit in the inspector: (binding) -> {order: [class names, the
-## inspector's order], of: {track: [class, group, ...]}}. Unset, or a track left out: no class rows.
+## inspector's order], of: {track: [class, group, ...]}, own: the node's own class}. Unset, or a track left out: no class rows.
 var groups_fn: Callable
 ## While filtering: rows (row_key) opened because a match is below them.
 var _force_open: Dictionary = {}
@@ -176,13 +174,9 @@ func _passes(r: Dictionary) -> bool:
 	return true
 
 
-## True when the row's track, its binding or a binding above it is in set.
+## True when the row's track, binding or folder, or a binding / folder above it, is in set.
 func _in_set(r: Dictionary, set: Array) -> bool:
-	if r.kind == "master" or r.kind == "folder":
-		return false
-	if r.track != null and set.has(r.track):
-		return true
-	var b: Variant = r.binding
+	var b: Variant = r.track if r.track != null else (r.binding if r.binding != null else r.folder)
 	while b != null:
 		if set.has(b):
 			return true
@@ -191,11 +185,10 @@ func _in_set(r: Dictionary, set: Array) -> bool:
 
 
 ## True when a row has something on it: keys, item keys or bounded sections (clips, cuts, events:
-## not a section that only covers the whole sequence); a binding when a track below it has. The
-## Master header has none of its own (it stays above a master track that has).
+## not a section that only covers the whole sequence); a binding when a track below it has.
 static func has_content(r: Dictionary, seq_len: float) -> bool:
 	match r.kind:
-		"master", "folder":
+		"folder":
 			return false
 		"binding":
 			return _binding_content(r.binding, seq_len)
@@ -241,8 +234,6 @@ func _matches(r: Dictionary, f: String) -> bool:
 ## Text of a row from the sequence alone (the outliner shows scene node names instead).
 static func row_text(r: Dictionary) -> String:
 	match r.kind:
-		"master":
-			return "Master"
 		"binding":
 			return r.binding.name if r.binding.name != "" else String(r.binding.id)
 		"track":
@@ -261,10 +252,8 @@ static func row_key(r: Dictionary) -> Variant:
 			return r.binding
 		"track":
 			return r.track
-		"master":
-			return &"__master"
 		"folder":
-			return folder_key(r.label)
+			return r.folder
 		"category":
 			return category_key(r.binding, r.path)
 	return "%d|%s" % [r.track.get_instance_id(), sub_key(r)]
@@ -293,10 +282,8 @@ func row_open(r: Dictionary) -> bool:
 	match r.kind:
 		"binding":
 			return not collapsed.has(r.binding)
-		"master":
-			return not collapsed.has(&"__master")
 		"folder":
-			return not collapsed.has(folder_key(r.label))
+			return not collapsed.has(r.folder)
 		"category":
 			return not collapsed.has(category_key(r.binding, r.path))
 		"track":
@@ -320,10 +307,8 @@ func toggle_row(r: Dictionary) -> void:
 	match r.kind:
 		"binding":
 			_set_flag(collapsed, r.binding, not open)
-		"master":
-			_set_flag(collapsed, &"__master", not open)
 		"folder":
-			_set_flag(collapsed, folder_key(r.label), not open)
+			_set_flag(collapsed, r.folder, not open)
 		"category":
 			_set_flag(collapsed, category_key(r.binding, r.path), not open)
 		"track":
@@ -352,45 +337,56 @@ func _build(seq: CineSequence) -> void:
 			off = off or not b.enabled
 			frozen = frozen or off or b.locked
 		var first := rows.size()
-		if p is CineBinding:
+		if p is CineFolder:
+			_add_folder(seq, p, 0, off, frozen, pins)
+		elif p is CineBinding:
 			_add_binding(p, 0, off, frozen, pins)
 		elif is_single(p):
-			_add_single(p, off, frozen)
+			_add_single(p, 0, off, frozen)
 		else:
-			_add_track(chain.back() if not chain.is_empty() else null, p, 0, off, frozen)
+			_add_track(parents.get(p) as CineBinding, p, 0, off, frozen)
 		if rows.size() > first:
 			rows[first]["pin_root"] = true
 	_pinned = false
 	pinned_h = height
-	var others: Array = []
-	for t in seq.master_tracks:
-		if t == null or pins.has(t):
-			continue
-		if is_single(t):
-			_add_single(t, false, false)
-		else:
-			others.append(t)
-	if not others.is_empty():
-		_add({"kind": "master", "depth": 0, "h": header_h, "lanes": 0})
-		if _open(&"__master", not collapsed.has(&"__master")):
-			for t in others:
-				_add_track(null, t, 1, false, false)
-	var in_folder := {}
+	_add_masters(seq.master_tracks.filter(func(t): return t != null and not pins.has(t) and not parents.has(t)),
+			0, false, false)
 	for f in seq.folders:
-		for id in f.get("items", []):
-			in_folder[String(id)] = true
-	for f in seq.folders:
-		var key := folder_key(str(f.get("name", "")))
-		_add({"kind": "folder", "folder": f, "depth": 0, "h": binding_h, "lanes": 0, "label": str(f.get("name", ""))})
-		if not _open(key, not collapsed.has(key)):
-			continue
-		var ids: Array = (f.get("items", []) as Array).map(func(x): return String(x))
-		for b in seq.bindings:
-			if b != null and ids.has(String(b.id)):
-				_add_binding(b, 1, false, false, pins, true)
+		_add_folder(seq, f, 0, false, false, pins)
 	for b in seq.bindings:
-		if b != null and not in_folder.has(String(b.id)):
+		if b != null and not parents.has(b):
 			_add_binding(b, 0, false, false, pins, true)
+
+
+## Master tracks, each a row of its own: the Camera Cut track first, the others in the order of the
+## sequence.
+func _add_masters(tracks: Array, depth: int, off: bool, frozen: bool) -> void:
+	for t in tracks:
+		if is_single(t):
+			_add_single(t, depth, off, frozen)
+	for t in tracks:
+		if not is_single(t):
+			_add_track(null, t, depth, off, frozen)
+
+
+## A folder row, then what is in it: folders, master tracks, bindings (the last two in the order of
+## the sequence).
+func _add_folder(seq: CineSequence, f: CineFolder, depth: int, off: bool, frozen: bool, pins: Array) -> void:
+	if f == null or (not _pinned and pins.has(f)):
+		return
+	off = off or not f.enabled
+	frozen = frozen or off or f.locked
+	_add({"kind": "folder", "folder": f, "depth": depth, "h": binding_h, "lanes": 0, "label": f.name,
+			"off": off, "frozen": frozen, "top": true})
+	if not _open(f, not collapsed.has(f)):
+		return
+	for c in f.folders:
+		_add_folder(seq, c, depth + 1, off, frozen, pins)
+	_add_masters(seq.master_tracks.filter(func(t): return t != null and f.items.has(t) and (_pinned or not pins.has(t))),
+			depth + 1, off, frozen)
+	for b in seq.bindings:
+		if f.items.has(b):
+			_add_binding(b, depth + 1, off, frozen, pins, true)
 
 
 var _pinned := false
@@ -402,21 +398,16 @@ static func label_color(seq: CineSequence, r: Dictionary) -> Color:
 	if seq == null:
 		return Color(0, 0, 0, 0)
 	if r.kind == "folder" and r.folder != null:
-		return r.folder.get("color", Color(0, 0, 0, 0))
+		return r.folder.color
 	var obj: Resource = r.binding if r.kind == "binding" else (r.track if r.kind == "track" else null)
 	if obj != null:
 		return seq.labels.get(obj.id, Color(0, 0, 0, 0))
 	return Color(0, 0, 0, 0)
 
 
-## The collapsed key of a folder row.
-static func folder_key(folder_name: String) -> String:
-	return "folder:" + folder_name
-
-
-func _add_single(t: CineTrack, off: bool, frozen: bool) -> void:
+func _add_single(t: CineTrack, depth: int, off: bool, frozen: bool) -> void:
 	off = off or not t.enabled
-	_add({"kind": "track", "track": t, "depth": 0, "h": thumb_h, "lanes": 1, "single": true,
+	_add({"kind": "track", "track": t, "depth": depth, "h": thumb_h, "lanes": 1, "single": true,
 			"off": off, "frozen": frozen or off or t.locked})
 
 
@@ -431,7 +422,7 @@ func _add_binding(b: CineBinding, depth: int, off: bool, frozen: bool, pins: Arr
 	if not _open(b, not collapsed.has(b)):
 		return
 	_add_node(b, _track_tree(b, b.tracks.filter(func(t): return t != null and (_pinned or not pins.has(t)))),
-			depth + 1, off, frozen)
+			depth + 1, off, frozen, str(_groups_of(b).get("own", "")))
 	for c in b.children:
 		_add_binding(c, depth + 1, off, frozen, pins)
 
@@ -490,10 +481,14 @@ func _track_tree(b: CineBinding, tracks: Array) -> Dictionary:
 	return top
 
 
-func _add_node(b: CineBinding, node: Dictionary, depth: int, off: bool, frozen: bool) -> void:
+## own: the node's own class, whose row is left out (what is in it takes its place).
+func _add_node(b: CineBinding, node: Dictionary, depth: int, off: bool, frozen: bool, own := "") -> void:
 	for x in node.items:
 		if x is CineTrack:
 			_add_track(b, x, depth, off, frozen, node.path)
+			continue
+		if own != "" and x.path == [own]:
+			_add_node(b, x, depth, off, frozen)
 			continue
 		_add({"kind": "category", "binding": b, "depth": depth, "h": lane_h, "lanes": 0, "off": off,
 				"frozen": frozen, "label": x.path.back(), "path": x.path, "tracks": x.tracks})
@@ -515,7 +510,7 @@ func _add_track(b: CineBinding, t: CineTrack, depth: int, off: bool, frozen: boo
 		_add(_with(f, {"kind": "track", "binding": b, "track": t, "depth": depth, "h": lane_h, "lanes": 0, "laned": true}))
 		for i in lanes:
 			_add(_with(f, {"kind": "subtrack", "binding": b, "track": t, "depth": depth + 1, "h": lane_h, "lanes": 1,
-					"lane": i, "label": "Track %d" % (i + 1)}))
+					"lane": i, "label": lane_name(t, i)}))
 		return
 	if is_laned(t):
 		# Collapsed: one row, the sub tracks' clips merged into spans (merged_spans).
@@ -576,8 +571,8 @@ const ROW_DEFAULTS := {"binding": null, "track": null, "channel": &"", "laned": 
 
 # --- structure helpers ----------------------------------------------------------------------------
 
-## Object -> the binding that holds it: a track -> its binding, a binding -> its parent binding.
-## Master tracks and top level bindings are not in the map.
+## Object -> what holds it: a track -> its binding, a binding -> its parent binding, a master track /
+## top level binding / folder -> its folder. What is at the top level is not in the map.
 static func parent_map(seq: CineSequence) -> Dictionary:
 	var out := {}
 	for b in seq.all_bindings():
@@ -587,10 +582,14 @@ static func parent_map(seq: CineSequence) -> Dictionary:
 		for c in b.children:
 			if c != null:
 				out[c] = b
+	for f in seq.all_folders():
+		for x in f.items + f.folders:
+			if x != null:
+				out[x] = f
 	return out
 
 
-## Bindings above obj, outermost first (a track's own binding last).
+## Bindings and folders above obj, outermost first (a track's own binding last).
 static func chain_of(obj: Object, parents: Dictionary) -> Array:
 	var out: Array = []
 	var p: Variant = parents.get(obj)
@@ -600,14 +599,14 @@ static func chain_of(obj: Object, parents: Dictionary) -> Array:
 	return out
 
 
-## The pins of the sequence that are still in it and not inside another pinned binding, in order.
+## The pins of the sequence that are still in it and not inside another pinned binding or folder, in order.
 static func pin_roots(seq: CineSequence, parents: Dictionary) -> Array:
 	var out: Array = []
 	for p in seq.pins:
 		if p == null or out.has(p):
 			continue
 		if not (parents.has(p) or (p is CineTrack and seq.master_tracks.has(p))
-				or (p is CineBinding and seq.bindings.has(p))):
+				or (p is CineBinding and seq.bindings.has(p)) or (p is CineFolder and seq.folders.has(p))):
 			continue
 		var inside := false
 		for b in chain_of(p, parents):
@@ -619,7 +618,7 @@ static func pin_roots(seq: CineSequence, parents: Dictionary) -> Array:
 	return out
 
 
-## True when the track cannot be edited: locked or disabled, itself or a binding above it.
+## True when the track cannot be edited: locked or disabled, itself or a binding / folder above it.
 static func is_frozen(seq: CineSequence, t: CineTrack) -> bool:
 	if t == null:
 		return false
@@ -633,10 +632,14 @@ static func is_frozen(seq: CineSequence, t: CineTrack) -> bool:
 
 # --- expand / collapse ----------------------------------------------------------------------------
 
-## Opens (open = true) or closes a binding or track and everything under it: child bindings,
+## Opens (open = true) or closes a folder, binding or track and everything under it: child bindings,
 ## tracks, laned tracks, channel groups.
 func set_open(obj: Object, open: bool) -> void:
-	if obj is CineBinding:
+	if obj is CineFolder:
+		_set_flag(collapsed, obj, not open)
+		for x in obj.folders + obj.items:
+			set_open(x, open)
+	elif obj is CineBinding:
 		_set_flag(collapsed, obj, not open)
 		var of: Dictionary = _groups_of(obj).of
 		for t in of:
@@ -664,11 +667,10 @@ func set_open(obj: Object, open: bool) -> void:
 			_set_flag(expanded, group_key(obj, g), open)
 
 
-## Opens or closes every row of the sequence (the Master header included).
+## Opens or closes every row of the sequence.
 func set_all_open(seq: CineSequence, open: bool) -> void:
-	_set_flag(collapsed, &"__master", not open)
 	for f in seq.folders:
-		_set_flag(collapsed, folder_key(str(f.get("name", ""))), not open)
+		set_open(f, open)
 	for t in seq.master_tracks:
 		if t != null:
 			set_open(t, open)
@@ -755,6 +757,12 @@ static func lane_count(t: CineTrack) -> int:
 		if s != null:
 			lanes = maxi(lanes, s.row + 1)
 	return lanes
+
+
+## Name of a sub track: the user's (track.settings.lane_names, by lane), else "Track 1"...
+static func lane_name(t: CineTrack, lane: int) -> String:
+	var names: Dictionary = t.settings.get("lane_names", {})
+	return str(names.get(lane, "Track %d" % (lane + 1)))
 
 
 ## Channels of a track in row order: [{name: StringName, label: String, group: String}]. The
@@ -861,16 +869,18 @@ static func row_sections(r: Dictionary) -> Array:
 	return out
 
 
-## Background tier of a row: 0 for a top level row (depth 0: bindings, the Master header, pinned
-## roots, the Camera Cut row), 1 for the rows right below one (depth 1), 2 for everything deeper.
+## Background tier of a row: 0 for a top level row (depth 0: bindings, master tracks, folders,
+## pinned roots), 1 for the rows right below one (depth 1), 2 for everything deeper.
 ## The outliner and the timeline shade them bright, less bright, dark.
 static func tier(r: Dictionary) -> int:
 	return mini(int(r.depth), 2)
 
 
-## True when the row can be pinned: a top level row (depth 0) or a master track. Rows under a
+## True when the row can be pinned: a top level row (depth 0), a folder or a master track. Rows under a
 ## binding (its tracks, child bindings) have no pin.
 static func can_pin(r: Dictionary) -> bool:
+	if r.kind == "folder":
+		return true
 	if r.kind != "binding" and r.kind != "track":
 		return false
 	return int(r.depth) == 0 or r.get("top", false) or (r.kind == "track" and r.binding == null)
@@ -898,5 +908,12 @@ func index_of_track(t: CineTrack, channel := &"") -> int:
 func index_of_binding(b: CineBinding) -> int:
 	for i in rows.size():
 		if rows[i].kind == "binding" and rows[i].binding == b:
+			return i
+	return -1
+
+
+func index_of_folder(f: CineFolder) -> int:
+	for i in rows.size():
+		if rows[i].kind == "folder" and rows[i].folder == f:
 			return i
 	return -1

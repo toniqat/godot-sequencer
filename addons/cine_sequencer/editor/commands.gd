@@ -190,10 +190,15 @@ func unique_marker_name(base := "marker") -> StringName:
 
 ## Possess binding for an existing node (path from the lookup root).
 func add_possess(node_name: String, path: NodePath) -> CineBinding:
+	return add_binding(make_possess(node_name, path))
+
+
+## The binding of add_possess(), not in the sequence yet.
+func make_possess(node_name: String, path: NodePath) -> CineBinding:
 	var b := CineBinding.make(unique_binding_id(node_name), CineBinding.Kind.POSSESS)
 	b.name = node_name
 	b.lookup = {"path": String(path)}
-	return add_binding(b)
+	return b
 
 
 func add_spawn(scene: PackedScene, base_name: String) -> CineBinding:
@@ -203,10 +208,68 @@ func add_spawn(scene: PackedScene, base_name: String) -> CineBinding:
 	return add_binding(b)
 
 
-## A binding with no lookup: filled at runtime with CinePlayer.bind(), previewed with a stand-in.
-func add_empty(base_name := "actor") -> CineBinding:
-	var b := CineBinding.make(unique_binding_id(base_name), CineBinding.Kind.POSSESS)
-	return add_binding(b)
+## An Empty: a spawned bare node of one of CineBinding.EMPTY_CLASSES that groups what is dragged into
+## it. A Node3D one gets a Transform track with a key at the start. parent: the Empty it goes in.
+func add_empty(node_class := &"Node3D", parent: CineBinding = null) -> CineBinding:
+	var b := CineBinding.make(unique_binding_id("empty"), CineBinding.Kind.SPAWN)
+	b.name = String(b.id).capitalize().replace(" ", "")
+	b.spawn_class = node_class
+	if node_class == &"Node3D":
+		var tr := CineRegistry.create_track("Transform")
+		var sec := CineSection.make(0.0, sequence.length)
+		_key_transform_in(sec, 0.0, Transform3D.IDENTITY, ["loc", "rot", "scale"], CineChannel.Interp.CUBIC)
+		tr.sections.append(sec)
+		b.tracks.append(tr)
+	begin("Add Empty")
+	touch(parent if parent != null else sequence)
+	if parent != null:
+		parent.children.append(b)
+	else:
+		sequence.bindings.append(b)
+	sequence.ensure_ids()
+	commit()
+	return b
+
+
+## The Empty a binding is in, null for none.
+func empty_of(b: Resource) -> CineBinding:
+	if not b is CineBinding:
+		return null
+	var p: Resource = _binding_list_of(b).get("owner")
+	return p if p is CineBinding and p.is_empty_node() else null
+
+
+## True when b can go in an Empty: a node the sequence spawns (a scene, a camera, another Empty), not
+## one that has the Empty in it. Nodes of the scene stay where they are (Attach track instead).
+func can_move_to_empty(b: Resource, empty: CineBinding) -> bool:
+	if not b is CineBinding or b.kind != CineBinding.Kind.SPAWN or empty == null or not empty.is_empty_node():
+		return false
+	var up: Resource = empty
+	while up is CineBinding:
+		if up == b:
+			return false
+		up = _binding_list_of(up).get("owner")
+	return sequence.bindings.has(b) or empty_of(b) != null
+
+
+## Moves a spawned binding into an Empty, one undo step. Its Transform keys are then relative to it.
+## at: the binding there whose place it takes (null: the end).
+func move_to_empty(b: CineBinding, empty: CineBinding, at: CineBinding = null) -> void:
+	if not can_move_to_empty(b, empty):
+		return
+	begin("Move into Empty")
+	var from := _binding_list_of(b)
+	touch(from.owner)
+	touch(empty)
+	var to := empty.children.find(at)
+	(from.array as Array).erase(b)
+	_leave_folder(b)
+	sequence.pins.erase(b)
+	if to < 0:
+		empty.children.append(b)
+	else:
+		empty.children.insert(mini(to, empty.children.size()), b)
+	commit()
 
 
 func add_binding(b: CineBinding, parent: CineBinding = null) -> CineBinding:
@@ -266,6 +329,7 @@ func remove_binding(b: CineBinding) -> void:
 	if list != null:
 		touch(list.owner)
 		list.array.erase(b)
+		_leave_folder(b)
 	commit()
 
 
@@ -296,11 +360,11 @@ func _binding_list_of(b: CineBinding) -> Dictionary:
 	return {}
 
 
-## Renames a binding (name), a track (display_name) or a marker (name).
+## Renames a binding or folder (name), a track (display_name) or a marker (name).
 func rename(obj: Resource, new_name: String) -> void:
 	begin("Rename")
 	touch(obj)
-	if obj is CineBinding:
+	if obj is CineBinding or obj is CineFolder:
 		obj.name = new_name
 	elif obj is CineTrack:
 		obj.display_name = new_name
@@ -334,7 +398,7 @@ func frozen(tr: CineTrack) -> bool:
 	return Rows.is_frozen(sequence, tr)
 
 
-## True when a binding (or one above it) is locked or disabled: no track is added to it by keying.
+## True when a binding (or a binding / folder above it) is locked or disabled: no track is added to it by keying.
 func binding_frozen(b: CineBinding) -> bool:
 	if b == null:
 		return false
@@ -354,7 +418,7 @@ func _free_sections(secs: Array) -> Array:
 	return secs.filter(func(x): return not frozen(track_of_section(x)))
 
 
-## Pins a binding or track to the top of the outliner, or unpins it.
+## Pins a binding, track or folder to the top of the outliner, or unpins it.
 func set_pinned(obj: Resource, on: bool) -> void:
 	if sequence.pins.has(obj) == on:
 		return
@@ -429,6 +493,7 @@ func remove_track(tr: CineTrack) -> void:
 		owner.tracks.erase(tr)
 	else:
 		sequence.master_tracks.erase(tr)
+		_leave_folder(tr)
 	commit()
 
 
@@ -484,6 +549,27 @@ func remove_lane(tr: CineTrack, lane: int) -> void:
 				continue
 			rc[row - 1 if count > 1 and row > lane else row] = tr.row_conditions[k]
 		tr.row_conditions = rc
+	if tr.settings.has("lane_names") and count > 1:
+		var names := {}
+		for k in tr.settings.lane_names:
+			if int(k) != lane:
+				names[int(k) - 1 if int(k) > lane else int(k)] = tr.settings.lane_names[k]
+		tr.settings["lane_names"] = names
+	commit()
+
+
+## Names a sub track ("" or its default name: the default again).
+func rename_lane(tr: CineTrack, lane: int, new_name: String) -> void:
+	begin("Rename")
+	touch(tr)
+	var names: Dictionary = tr.settings.get("lane_names", {}).duplicate()
+	names.erase(lane)
+	if new_name != "" and new_name != "Track %d" % (lane + 1):
+		names[lane] = new_name
+	if names.is_empty():
+		tr.settings.erase("lane_names")
+	else:
+		tr.settings["lane_names"] = names
 	commit()
 
 
@@ -559,6 +645,7 @@ func duplicate_track(tr: CineTrack) -> CineTrack:
 	touch(owner)
 	touch(sequence)
 	arr.insert(arr.find(tr) + 1, n)
+	_join_folder(n, folder_of(tr))
 	sequence.ensure_ids()
 	_copy_label(tr.id, n.id)
 	commit()
@@ -640,16 +727,7 @@ func duplicate_binding(b: CineBinding) -> CineBinding:
 		_copy_label(old, ids[old])
 	for i in old_tracks.size():
 		_copy_label(old_tracks[i].id, new_tracks[i].id)
-	if where.owner == sequence:
-		var f := folder_of(b)
-		if f != "":
-			var out: Array = []
-			for fo in sequence.folders:
-				var nf: Dictionary = fo.duplicate(true)
-				if str(nf.get("name", "")) == f:
-					nf.items.append(n.id)
-				out.append(nf)
-			sequence.folders = out
+	_join_folder(n, folder_of(b))
 	commit()
 	return n
 
@@ -719,6 +797,54 @@ func add_section(tr: CineTrack, t: float, row := 0, length := 2.0, opts := {}) -
 	tr.sections.append(sec)
 	commit()
 	return sec
+
+
+## A cut at t to a camera binding (null: none yet), one undo step: the cut playing there ends at t, the
+## new one takes the rest of it, else it runs to the next cut or the end. A binding that is not in the
+## sequence yet is added. Null when a cut starts at t already or the track is locked.
+func add_cut(tr: CineTrack, t: float, cam: CineBinding = null) -> CineSection:
+	if frozen(tr):
+		return null
+	var end := maxf(sequence.length, t + 1.0 / maxi(sequence.fps, 1))
+	var under: CineSection = null
+	for s in tr.sections:
+		if s == null:
+			continue
+		if absf(s.start - t) < 1e-4:
+			return null
+		if s.start > t:
+			end = minf(end, s.start)
+		elif s.end > t + 1e-4:
+			under = s if under == null or s.start > under.start else under
+	begin("Add camera cut")
+	touch(tr)
+	_add_missing(cam)
+	if under != null:
+		touch(under)
+		end = minf(end, under.end)
+		under.end = t
+	var cut := CineSection.make(t, end)
+	cut.params = {"camera": cam.id if cam != null else &""}
+	tr.sections.append(cut)
+	commit()
+	return cut
+
+
+## Points a cut at a camera binding (added to the sequence when it is not in it), one undo step.
+func set_cut_camera(s: CineSection, cam: CineBinding) -> void:
+	if frozen(track_of_section(s)):
+		return
+	begin("Cut camera")
+	touch(s)
+	_add_missing(cam)
+	s.params["camera"] = cam.id
+	commit()
+
+
+func _add_missing(b: CineBinding) -> void:
+	if b != null and not sequence.all_bindings().has(b):
+		touch(sequence)
+		sequence.bindings.append(b)
 
 
 func camera_bindings() -> Array:
@@ -1952,44 +2078,103 @@ func set_label(obj: Resource, color: Color) -> void:
 	commit()
 
 
-## The folder a top level binding is in ("" for none).
-func folder_of(b: CineBinding) -> String:
-	for f in sequence.folders:
-		if (f.get("items", []) as Array).any(func(x): return String(x) == String(b.id)):
-			return str(f.get("name", ""))
-	return ""
+## The folder that holds a top level binding, a master track or a folder, null for none.
+func folder_of(obj: Resource) -> CineFolder:
+	return sequence.folder_of(obj)
 
 
-## Puts top level bindings in a folder (made when missing; "" takes them out of their folder),
-## one undo step. Child bindings stay with their parent.
-func set_folder(bs: Array, folder_name: String) -> void:
-	var ids: Array = []
-	for b in bs:
-		if b is CineBinding and sequence.bindings.has(b):
-			ids.append(String(b.id))
-	if ids.is_empty():
+## True when obj can go in a folder (null: out of its folder): a top level binding or one in an Empty,
+## a master track, a folder (not into itself or below it).
+func can_move_to_folder(obj: Resource, folder: CineFolder = null) -> bool:
+	if obj is CineFolder:
+		return folder == null or not obj.with_below().has(folder)
+	if obj is CineTrack:
+		return sequence.master_tracks.has(obj)
+	return obj is CineBinding and (sequence.bindings.has(obj) or empty_of(obj) != null)
+
+
+## Moves top level bindings, master tracks and folders into a folder (null: to the top level), one
+## undo step. at: an object of the same kind in that place, whose position the moved one takes.
+func move_to_folder(objs: Array, folder: CineFolder, at: Resource = null) -> void:
+	objs = objs.filter(func(o): return can_move_to_folder(o, folder))
+	if objs.is_empty():
 		return
-	begin("Move to folder")
+	begin("Move to folder" if folder != null else "Move out of folder")
 	touch(sequence)
-	var out: Array = []
-	var found := false
-	for f in sequence.folders:
-		var nf: Dictionary = f.duplicate(true)
-		nf["items"] = (nf.get("items", []) as Array).filter(func(x): return not ids.has(String(x)))
-		if str(nf.get("name", "")) == folder_name:
-			found = true
-			for id in ids:
-				nf.items.append(StringName(id))
-		out.append(nf)
-	if not found and folder_name != "":
-		out.append({"name": folder_name, "color": Color(0, 0, 0, 0), "items": ids.map(func(x): return StringName(x))})
-	sequence.folders = out
+	for obj in objs:
+		_leave_empty(obj)
+		var same := folder_of(obj) == folder
+		var list: Array = _order_list(obj)
+		var to := list.find(at)   # in the same place: takes its index, as move_binding()
+		if not same:
+			_leave_folder(obj)
+			_join_folder(obj, folder)
+			list = _order_list(obj)
+		if at == null or at == obj or not list.has(at):
+			continue
+		list.erase(obj)
+		list.insert(to if same else list.find(at), obj)
 	commit()
+
+
+## The array that gives obj its order among its siblings.
+func _order_list(obj: Resource) -> Array:
+	if obj is CineFolder:
+		var f := folder_of(obj)
+		return f.folders if f != null else sequence.folders
+	return sequence.bindings if obj is CineBinding else sequence.master_tracks
+
+
+## Takes a binding out of the Empty it is in, to the top level. Inside an open transaction.
+func _leave_empty(obj: Resource) -> void:
+	var e := empty_of(obj)
+	if e != null:
+		touch(e)
+		touch(sequence)
+		e.children.erase(obj)
+		sequence.bindings.append(obj)
+
+
+## Takes obj out of its folder (a folder: out of the tree), inside an open transaction.
+func _leave_folder(obj: Resource) -> void:
+	var f := folder_of(obj)
+	if f != null:
+		touch(f)
+		f.items.erase(obj)
+		f.folders.erase(obj)
+	elif obj is CineFolder:
+		touch(sequence)
+		sequence.folders.erase(obj)
+
+
+## Puts obj (in no folder) in a folder, null: the top level. Inside an open transaction.
+func _join_folder(obj: Resource, folder: CineFolder) -> void:
+	if folder != null:
+		touch(folder)
+		(folder.folders if obj is CineFolder else folder.items).append(obj)
+	elif obj is CineFolder:
+		touch(sequence)
+		sequence.folders.append(obj)
+
+
+## A new folder in parent (null: at the top level) holding objs, one undo step.
+func add_folder(folder_name: String, parent: CineFolder = null, objs: Array = []) -> CineFolder:
+	var f := CineFolder.make(folder_name)
+	begin("New folder")
+	touch(sequence)
+	_join_folder(f, parent)
+	for obj in objs:
+		if can_move_to_folder(obj, f):
+			_leave_empty(obj)
+			_leave_folder(obj)
+			_join_folder(obj, f)
+	commit()
+	return f
 
 
 ## A folder name not in use: base, base 2, base 3...
 func unique_folder_name(base := "Folder") -> String:
-	var names: Array = sequence.folders.map(func(f): return str(f.get("name", "")))
+	var names: Array = sequence.all_folders().map(func(f): return f.name)
 	var n := base
 	var i := 2
 	while names.has(n):
@@ -1998,30 +2183,51 @@ func unique_folder_name(base := "Folder") -> String:
 	return n
 
 
-## Changes a folder's name or colour (props: name, color), one undo step. A name in use is refused.
-func edit_folder(folder_name: String, props: Dictionary) -> bool:
-	if props.has("name") and str(props.name) != folder_name:
-		if str(props.name).strip_edges() == "" or sequence.folders.any(func(f): return str(f.get("name", "")) == str(props.name)):
-			return false
-	begin("Edit folder")
-	touch(sequence)
-	var out: Array = []
-	for f in sequence.folders:
-		var nf: Dictionary = f.duplicate(true)
-		if str(nf.get("name", "")) == folder_name:
-			nf.merge(props, true)
-		out.append(nf)
-	sequence.folders = out
-	commit()
-	return true
-
-
-## Removes a folder; its bindings go back to the top level.
-func remove_folder(folder_name: String) -> void:
+## Removes a folder; what is in it goes to the folder above it (or the top level).
+func remove_folder(folder: CineFolder) -> void:
 	begin("Remove folder")
 	touch(sequence)
-	sequence.folders = sequence.folders.filter(func(f): return str(f.get("name", "")) != folder_name)
+	var parent := folder_of(folder)
+	var list := _order_list(folder)
+	var i := list.find(folder)
+	if parent != null:
+		touch(parent)
+		parent.items.append_array(folder.items)
+	list.remove_at(i)
+	for c in folder.folders:
+		list.insert(i, c)
+		i += 1
+	sequence.pins.erase(folder)
 	commit()
+
+
+## Index delta that moves a binding, track or folder one place up (dir -1) / down (1) among the ones
+## in the same folder, 0 when it is the first / last of them.
+func sibling_step(obj: Resource, dir: int) -> int:
+	var list: Array = []
+	if obj is CineBinding:
+		list = _binding_list_of(obj).get("array", [])
+	elif obj is CineFolder:
+		list = _order_list(obj)
+	else:
+		var owner := owner_of_track(obj)
+		list = owner.tracks if owner is CineBinding else sequence.master_tracks
+	var i := list.find(obj)
+	var j := i + dir
+	while i >= 0 and j >= 0 and j < list.size():
+		if list[j] != null and folder_of(list[j]) == folder_of(obj) \
+				and not (list[j] is CineTrack and Rows.is_single(list[j])):
+			return j - i
+		j += dir
+	return 0
+
+
+## Moves a folder up / down among its siblings.
+func move_folder(folder: CineFolder, delta: int) -> void:
+	var list := _order_list(folder)
+	var j := list.find(folder) + delta
+	if delta != 0 and j >= 0 and j < list.size():
+		move_to_folder([folder], folder_of(folder), list[j])
 
 
 # --- time editing (stage 8, DESIGN_EDITOR 5.1) -----------------------------------------------------
@@ -2564,8 +2770,93 @@ func add_marker(t: float, kind := CineMarker.Kind.LABEL, marker_name := &"") -> 
 	begin("Add marker")
 	touch(sequence)
 	sequence.add_marker(m)
+	if not sequence.marker_group_visible(&""):
+		_set_group(&"", true)   # a new marker is seen
 	commit()
 	return m
+
+
+func remove_marker(m: CineMarker) -> void:
+	begin("Delete marker")
+	touch(sequence)
+	sequence.markers.erase(m)
+	commit()
+
+
+## Entry of a marker group in sequence.marker_groups, added when missing. Inside an open transaction.
+func _set_group(group: StringName, on: bool) -> void:
+	for g in sequence.marker_groups:
+		if StringName(str(g.get("name", ""))) == group:
+			g["visible"] = on
+			return
+	sequence.marker_groups.append({"name": String(group), "visible": on})
+
+
+## A new marker group holding ms, one undo step. Returns its name (made unique).
+func add_marker_group(base := "Group", ms: Array = []) -> StringName:
+	var used := sequence.marker_group_names()
+	var n := 1
+	while used.has(StringName("%s %d" % [base, n])):
+		n += 1
+	var group := StringName("%s %d" % [base, n])
+	begin("New marker group")
+	touch(sequence)
+	_set_group(group, true)
+	for m in ms:
+		touch(m)
+		m.group = group
+	commit()
+	return group
+
+
+## Moves markers to a group (&"": the default one).
+func set_marker_group(ms: Array, group: StringName) -> void:
+	begin("Marker group")
+	for m in ms:
+		touch(m)
+		m.group = group
+	commit()
+
+
+## Shows / hides the markers of a group in the editor (its gates still work).
+func set_marker_group_visible(group: StringName, on: bool) -> void:
+	begin("Show markers" if on else "Hide markers")
+	touch(sequence)
+	_set_group(group, on)
+	commit()
+
+
+## Renames a group (not the default one). False when the name is empty or in use.
+func rename_marker_group(group: StringName, new_name: String) -> bool:
+	var to := StringName(new_name.strip_edges())
+	if group == &"" or to == &"" or sequence.marker_group_names().has(to):
+		return false
+	begin("Rename marker group")
+	touch(sequence)
+	_set_group(group, sequence.marker_group_visible(group))
+	for g in sequence.marker_groups:
+		if StringName(str(g.get("name", ""))) == group:
+			g["name"] = String(to)
+	for m in sequence.markers:
+		if m.group == group:
+			touch(m)
+			m.group = to
+	commit()
+	return true
+
+
+## Removes a group; its markers go to the default one.
+func remove_marker_group(group: StringName) -> void:
+	if group == &"":
+		return
+	begin("Remove marker group")
+	touch(sequence)
+	sequence.marker_groups = sequence.marker_groups.filter(func(g): return StringName(str(g.get("name", ""))) != group)
+	for m in sequence.markers:
+		if m.group == group:
+			touch(m)
+			m.group = &""
+	commit()
 
 
 ## Moves the selection by dt seconds in one action (Ctrl + Left / Right): the selected keys, or

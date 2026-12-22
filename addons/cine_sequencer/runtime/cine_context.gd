@@ -43,6 +43,12 @@ var adapters: Dictionary = {}
 var spawned: Dictionary = {}
 ## binding id -> Node the spawned instance is added under while it exists
 var spawn_parents: Dictionary = {}
+## Spawned nodes under an Empty's node (node -> true): their Transform is relative to that node.
+var nested: Dictionary = {}
+## binding id -> id of the Empty it is spawned under.
+var nest_of: Dictionary = {}
+## Editor preview: CineFolder -> the Node that stands for it in the scene tree.
+var folder_nodes: Dictionary = {}
 ## track id -> captured pre-animated state
 var pre: Dictionary = {}
 ## Gates opened during this playback.

@@ -46,6 +46,7 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 ```
 godot-sequencer/
   README.md                      영어. 저장소 소개
+  CLAUDE.md                      작업 안내: 폴더와 파일 지도, 지킬 것, 실행 명령
   docs/                          계획 문서 (한국어)
   LICENSE                        MIT
   project.godot                  플러그인 개발 / 시험용 Godot 프로젝트
@@ -62,7 +63,7 @@ godot-sequencer/
 ## 작업 규칙 (다른 세션용)
 
 - 시작 전에 이 파일, `CHECKLIST.md`, `TODO.md`를 읽는다. 그다음 작업이 가리키는 설계 문서를 읽는다.
-- 코드, 주석, 폴더 `README.md`, 저장소 루트 `README.md`는 영어. 이 `docs/` 폴더만 한국어.
+- 코드, 주석, 폴더 `README.md`, 저장소 루트 `README.md`는 영어. 이 `docs/` 폴더와 루트 `CLAUDE.md`만 한국어.
 - 글에 em dash를 쓰지 않는다.
 - 파일을 추가 / 수정하면 그 폴더의 `README.md`를 갱신한다.
 - 스크립트 문법 검사: `<godot console exe> --headless --path . --check-only -s res://<file>.gd` (`class_name` 추가
@@ -493,3 +494,26 @@ godot-sequencer/
     오디오 / 애니메이션 트랙과 바인딩 노드 바깥은 건너뛰고 보고. 원래 AnimationPlayer 는 건드리지 않는다.
   - Checked: 4.7 / 4.5 모두 257 시험 3273 검사 0 실패 (새 파일 `test_bake_anim.gd` 4개), 골든 통과. 헤드리스 에디터
     프로브 (두 버전): 메뉴 항목, 굽기, 자식 바인딩, 키 줄이기, undo. Not checked: 실제 FBX / glTF 화면 (`CHECKLIST.md` F-5).
+- 2026-12-22: 아웃라이너 폴더 확장 (EDITOR 4).
+  - `folders` 의 사전을 `CineFolder` 리소스로 (새 파일 `runtime/cine_folder.gd`): 핀 / 잠금 / 이름 / undo 를 바인딩과 같은
+    경로로 처리하려고. 예전 형식은 `migrate()` 가 변환한다. 이전 버전 플러그인은 폴더가 든 새 파일을 못 연다.
+  - 사용자 결정: 중첩 지원, 마스터 트랙도 담음 (Camera Cut 제외), 잠금 / enable 은 폴더 자체 상태로 상속. enable 은 런타임에도
+    적용. 드래그 앤 드롭, 열림 / 닫힘 아이콘, 색상 선택기.
+  - Checked: 4.7 / 4.5 모두 266 시험 3351 검사 0 실패, 골든 PASS, headless 에디터 프로브 (메뉴, 색상 선택기, undo).
+    Not checked: 실제 화면 (`CHECKLIST.md` 8-2).
+- 2026-12-22: 노드 자신의 클래스 행을 없애고 그 그룹을 바인딩 바로 아래로, "+" 버튼은 평소 흐리게 (EDITOR 4, 사용자 요청).
+  루트 `CLAUDE.md` 추가. Checked: 4.7 / 4.5 모두 268 시험 3363 검사 0 실패, 골든 PASS. Not checked: 실제 화면
+  (`CHECKLIST.md` F-6).
+- 2026-12-22: 아웃라이너 / 마커 / 컷 메뉴 개선 (사용자 요청, EDITOR 3 ~ 5, RUNTIME 3.3).
+  - 아웃라이너: 버튼은 선택한 노드 계열에만, Master 묶음 행 제거 (Camera Cut 포함 마스터 트랙도 폴더에. 앞 결정 "Camera Cut
+    제외" 를 뒤집음), 하위 트랙 이름 (`settings.lane_names`), Add 메뉴 "Bind <노드>".
+  - 런타임: Empty (스폰한 자식을 그 노드 아래에), `CineBinding.runtime_bound`, 미리보기 폴더 노드.
+  - 마커: 룰러 맨 위 깃발, 그룹과 숨김 (새 파일 `editor/markers_popup.gd`), 룰러 우클릭 추가. Add 메뉴의 마커 항목 제거.
+  - 타임라인: 우클릭이 프레임을 선택 (흰 선), "Key here" 는 "Add <트랙> at Frame N" 으로. 컷 추가는 앞 컷을 잘라 잇는다. 컷의
+    카메라를 메뉴에서 고름 (씬의 `CineCamera` 는 바인딩까지).
+  - 사용자 결정: 폴더 노드와 Empty 에는 시퀀스가 만든 노드만 넣는다. 마커 그룹 숨김은 에디터 표시만 (게이트는 동작).
+  - 정한 것: UI 문구는 다른 메뉴와 같이 영어. 이전 버전 플러그인은 `runtime_bound` 를 몰라 lookup 으로 찾는다.
+  - 발견 -> 고침: Spawn 트랙이 부모가 트리 밖일 때 자식을 다시 붙이려 했다. Empty 를 움직이면 안의 노드가 auto key 되던 것을 막음.
+  - Checked: 4.7 / 4.5 모두 282 시험 3444 검사 0 실패 (새 파일 `test_markers.gd`), 골든 PASS, headless 에디터 프로브 (메뉴, 바인딩, 폴더 노드,
+    컷과 카메라, 마커 그룹, undo), 화면 캡처.
+    Not checked: 실제 마우스 조작 (`CHECKLIST.md` F-7, F-8).

@@ -7,6 +7,10 @@ extends Resource
 
 enum Kind { POSSESS, SPAWN }
 
+## Classes an Empty can be: a bare node that groups what is below it (its Transform / Visible reach
+## the spawned nodes in it).
+const EMPTY_CLASSES: Array[StringName] = [&"Node3D", &"Node2D", &"Control", &"Node"]
+
 ## Fixed at creation, survives renames. The key for CinePlayer.bind().
 @export var id: StringName = &""
 @export var name: String = ""
@@ -14,9 +18,12 @@ enum Kind { POSSESS, SPAWN }
 ## possess: one of {path: NodePath (from the lookup root, or from the parent binding's node)},
 ## {unique: "Name"} (scene unique name), {group: "name"}. Empty: runtime override only.
 @export var lookup: Dictionary = {}
+## possess: the game gives the node with CinePlayer.bind(). The lookup is not used in the game, only
+## by the editor preview.
+@export var runtime_bound: bool = false
 ## spawn: scene instanced while the sequence plays.
 @export var template: PackedScene
-## spawn without a scene: a built-in class to instance ("CineCamera").
+## spawn without a scene: a built-in class to instance ("CineCamera", an Empty's EMPTY_CLASSES).
 @export var spawn_class: StringName = &""
 ## possess of a node that only exists at runtime: a stand-in spawned in the editor preview only.
 @export var preview_template: PackedScene
@@ -44,6 +51,17 @@ static func make(binding_id: StringName, binding_kind: Kind = Kind.POSSESS) -> C
 	b.name = String(binding_id)
 	b.kind = binding_kind
 	return b
+
+
+## True for an Empty: a spawned bare node. The spawn bindings among its children are spawned under
+## its node.
+func is_empty_node() -> bool:
+	return kind == Kind.SPAWN and template == null and EMPTY_CLASSES.has(spawn_class)
+
+
+## True when only the game can give this binding its node (CinePlayer.bind()).
+func waits_for_bind() -> bool:
+	return kind == Kind.POSSESS and (runtime_bound or lookup.is_empty())
 
 
 func add_track(t: CineTrack) -> CineTrack:
