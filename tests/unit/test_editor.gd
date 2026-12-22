@@ -498,10 +498,12 @@ func test_timeline_drag_keys() -> void:
 	tl._gui_input(esc)
 	_mouse(tl, Vector2(k2.x + 100, k2.y), false)
 	near(c.times[1], 2.0, 1e-6, "cancelled drag reverted")
-	# Ruler scrub.
+	# The ruler picks a frame, the playhead stays.
+	host.time = 0.0
 	_mouse(tl, Vector2(150, 5), true)
 	_mouse(tl, Vector2(150, 5), false)
-	near(host.time, 1.5, 1e-6, "scrubbed")
+	near(host.time, 0.0, 1e-6, "no scrub by a click")
+	near(host.picked_time, 1.5, 1e-6, "picked")
 
 
 func test_timeline_sections_and_markers() -> void:
@@ -1789,6 +1791,7 @@ func test_snap_options_and_follow_key() -> void:
 	near(host.time, 0.5, 1e-6, "follow off: the playhead stays")
 	# Scrub snapping off: the ruler drag gives the raw time.
 	host.snap_opts = {"scrub": false}
+	host.time = 1.5
 	_mouse(tl, Vector2(150, 5), true)
 	_move(tl, Vector2(151.7, 5))
 	_mouse(tl, Vector2(151.7, 5), false)

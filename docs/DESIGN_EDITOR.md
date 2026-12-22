@@ -135,12 +135,15 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 
 ## 4. 아웃라이너
 
-- 바인딩 추가: 씬 트리에서 선택한 노드를 Possessable 로 / 파일 시스템의 씬을 Spawnable 로 / Empty / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가).
+- 바인딩 추가: 씬 트리에서 선택한 노드를 Possessable 로 / 파일 시스템의 씬을 Spawnable 로 / Empty Node / 카메라 추가(스포너블 `CineCamera` + 컷 트랙에 구간 자동 추가) / 프로젝트가 등록한 노드 타입 (RUNTIME 6.4, `Commands.add_node`).
+  - 추가한 노드와 트랙은 선택된다 (붙여넣기, 복제 포함): `panel.gd` `select_binding` / `select_track` 이 위의 접힌 행을 열고 그 행으로 스크롤한다.
   - Add 메뉴 첫 항목은 씬 선택을 따른다: 선택이 없으면 "Bind the Node Selected in the Scene" (비활성), 있으면 노드
     아이콘과 "Bind <이름>". 바인딩할 수 없는 노드 (루트, 미리보기 노드) 면 비활성, 이미 바인딩된 노드면 그 행을 선택한다.
   - 런타임 바인딩은 바인딩 행 메뉴 "Bind at Runtime" (`CineBinding.runtime_bound`): 게임에서는 lookup 을 쓰지 않고
     `bind()` 만 기다린다. 미리보기는 계속 씬 노드를 쓴다.
-- **Empty**: `spawn_class` 가 `CineBinding.EMPTY_CLASSES` 인 스폰 바인딩. Transform / Visible 이 있는 폴더 역할이다.
+- **Empty Node**: `spawn_class` 가 `CineBinding.EMPTY_CLASSES` 인 스폰 바인딩. Transform / Visible 이 있는 폴더 역할이다.
+  메뉴는 한 항목 + 하위 메뉴 4종 (Node3D / Node2D / Control / Node), 행 아이콘은 종류와 관계없이 흰 원 (사용자 결정). 4종을
+  남기는 이유: 부모의 Transform / Visible 이 자식에 전해지려면 같은 계열이어야 한다. 최상위에서 나누지 않는 이유: 하는 일이 같다.
   스폰 바인딩만 안에 들어가고 (`Commands.can_move_to_empty`), 런타임에서도 그 노드의 자식으로 만든다 (RUNTIME 3.3).
   씬에 원래 있던 노드는 옮기지 않는다 (사용자 결정, NodePath 가 깨지지 않게).
 - 마스터 트랙은 Master 묶음 없이 각각 최상위 행이다. Camera Cut 행은 자기가 있는 층 (최상위나 폴더) 의 맨 위.
@@ -268,7 +271,9 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 
 ## 5. 타임라인
 
-- Ruler (frames / seconds), drag the playhead = scrub. Mouse as UE5 Sequencer: the wheel scrolls the rows (the same
+- Ruler (frames / seconds). A left click anywhere picks the frame (white line, a drag on the ruler moves it); only a
+  drag of the playhead's head or line scrubs (user decision 2026-12-22, `TimelineView.on_playhead`; keys, edges,
+  markers and range handles on the line come first; the grab keeps its distance, a press alone does not move it). Mouse as UE5 Sequencer: the wheel scrolls the rows (the same
   distance over the outliner and the timeline, `TimelineView.WHEEL_PX`), Shift + wheel pans in time, Ctrl + wheel
   zooms (eased, around the playhead when it is in view). A right or middle drag pans both axes. A right click
   without a drag (the mouse stayed inside `DRAG_PX`) opens the context menu on release; a middle click without a
@@ -333,10 +338,10 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
   Frame" (each key to its nearest frame: `Commands.snap_keys_to_frames`), Delete. Each is one undo step.
 - **선택한 프레임**: 우클릭하면 그 프레임이 선택된다 (`panel.gd` `picked_time`, 플레이헤드는 그대로). 흰 세로선으로 그리고
   번호는 아웃라이너 위 시간 필드 왼쪽에만 보인다. 메뉴 항목은 모두 그 프레임에 작용하고 이름에 프레임이 들어간다
-  ("Add Camera Cut at Frame 255", Split / Trim / Align / Paste / 마커). 왼쪽 클릭으로 지운다.
+  ("Add Camera Cut at Frame 255", Split / Trim / Align / Paste / 마커). 왼쪽 클릭도 프레임을 고르고, 키나 구간을 끌면 지워진다. 단축키는 플레이헤드 기준 그대로다.
 - **컷의 카메라**: 컷 우클릭 > Camera (행 메뉴는 플레이헤드의 컷): 카메라 바인딩과 씬의 `CineCamera`. 바인딩이 없는 것을
   고르면 바인딩까지 한 번에 만든다 (`Commands.set_cut_camera`, `add_cut`). 썸네일 왼쪽 위에는 카메라 노드 이름.
-- 마커: 룰러 우클릭으로 추가(M 도 유지), 깃발은 룰러 맨 위, 이름은 그 아래 줄. 그룹은 `CineMarker.group` 과
+- 마커: 룰러 우클릭으로 추가(M 도 유지), 깃발은 룰러 맨 위, 이름은 깃발 오른쪽 (다음 마커 앞에서 잘림). 그룹은 `CineMarker.group` 과
   `CineSequence.marker_groups`, 숨김은 에디터 표시만 끈다 (그리기, 히트, 스냅, 이동에서 빠짐. 게이트는 동작, 사용자 결정).
 - 마커 줄: 추가(M), 이름 / 색 / 종류(label, gate, loop_gate) / 메모 편집, 드래그. 게이트는 자물쇠 모양.
   UX review E12: `CineMarker.comment` (편집용 메모, 런타임은 안 씀)는 인스펙터에서 쓰고, 마커에 마우스를 올리면

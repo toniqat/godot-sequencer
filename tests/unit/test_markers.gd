@@ -101,16 +101,22 @@ func test_flags_in_the_ruler() -> void:
 	var m: CineMarker = host.cmd.add_marker(2.0)
 	host.time = 5.0
 	eq(tl.hit(Vector2(tl.x_of(2.0) + 3, 5)).kind, "marker", "the flag at the top of the ruler")
-	eq(tl.hit(Vector2(tl.x_of(2.0) + 3, 24)).kind, "ruler", "below it the ruler scrubs")
+	eq(tl.hit(Vector2(tl.x_of(2.0) + 3, 24)).kind, "ruler", "below it the ruler")
 	eq(tl.hit(Vector2(tl.x_of(2.0), 40)).get("marker"), m, "the strip as before")
 	host.time = 2.0
 	eq(tl.hit(Vector2(tl.x_of(2.0) + 3, 5)).kind, "ruler", "the playhead's head comes first")
+	host.time = 5.0
+	var name_rect: Rect2 = tl.marker_name_rect(m)
+	ok(name_rect.position.x > tl.x_of(2.0) + 8.0 and name_rect.size.x > 10.0, "the name right of the flag")
+	eq(tl.hit(Vector2(name_rect.get_center().x, 5)).get("marker"), m, "clickable too")
+	host.cmd.add_marker(2.2)
+	ok(tl.marker_name_rect(m).end.x < tl.x_of(2.2), "cut off at the next marker")
 	host.picked_time = 3.0
 	tl.queue_redraw()
 	await tree.process_frame
 
 
-func test_right_click_picks_the_frame() -> void:
+func test_click_picks_the_frame() -> void:
 	var host := _host()
 	var tl: Control = host.timeline
 	var click := func(button: int, x: float) -> void:
@@ -124,7 +130,53 @@ func test_right_click_picks_the_frame() -> void:
 	near(host.picked_time, 4.0, 1e-3, "picked")
 	near(host.time, 0.0, 1e-6, "the playhead stays")
 	click.call(MOUSE_BUTTON_LEFT, tl.x_of(2.0))
-	ok(host.picked_time < 0.0, "a left click clears it")
+	near(host.picked_time, 2.0, 1e-3, "a left click picks too")
+	near(host.time, 0.0, 1e-6, "the playhead stays")
+
+
+func test_only_the_playhead_scrubs() -> void:
+	var host := _host()
+	var tl: Control = host.timeline
+	var press := func(p: Vector2, on: bool) -> void:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = p
+		e.pressed = on
+		tl._gui_input(e)
+	var move := func(p: Vector2) -> void:
+		var e := InputEventMouseMotion.new()
+		e.position = p
+		tl._gui_input(e)
+	var x: float = tl.x_of(1.0)
+	host.time = 1.0
+	# The ruler: the picked frame follows the mouse.
+	press.call(Vector2(tl.x_of(3.0), 5), true)
+	move.call(Vector2(tl.x_of(4.0), 5))
+	press.call(Vector2(tl.x_of(4.0), 5), false)
+	near(host.time, 1.0, 1e-6, "a ruler drag leaves the playhead")
+	near(host.picked_time, 4.0, 1e-3, "and moves the picked frame")
+	# The head, then the line over the rows, grabbed 2 px off: no jump on the press.
+	for y in [5.0, 300.0]:
+		host.time = 1.0
+		press.call(Vector2(x + 2, y), true)
+		near(host.time, 1.0, 1e-6, "a press does not move it")
+		move.call(Vector2(x + 102, y))
+		press.call(Vector2(x + 102, y), false)
+		near(host.time, 2.0, 1e-6, "dragged (y %d)" % y)
+	near(host.picked_time, 4.0, 1e-3, "the picked frame stays")
+	# Frame by frame: the playhead does not snap to itself.
+	host.time = 1.0
+	press.call(Vector2(x, 5), true)
+	move.call(Vector2(tl.x_of(1.0 + 1.0 / 30.0), 5))
+	press.call(Vector2(x, 5), false)
+	near(host.time, 1.0 + 1.0 / 30.0, 1e-4, "one frame")
+	# A key on the playhead is dragged, not the playhead.
+	var cam: CineBinding = host.cmd.add_camera(0.0, Transform3D.IDENTITY)
+	host.time = 0.0
+	var ri: int = host.rows.index_of_track(cam.find_track("Transform"))
+	var k: Dictionary = tl.row_keys(ri)[0]
+	var h: Dictionary = tl.hit(Vector2(k.x, k.y))
+	ok(h.kind == "key" and not tl.on_playhead(Vector2(k.x, k.y), h), "the key comes first")
 
 
 func test_cuts() -> void:
@@ -151,3 +203,25 @@ func test_cuts() -> void:
 	host.add_child(n)
 	host.nodes[scene_cam.id] = n
 	eq(host.timeline.camera_name(scene_cam.id), "Renamed", "the node's name when it is there")
+
+
+func test_playhead_line_in_the_curve_view() -> void:
+	var host := _host()
+	var cv: Control = load("res://addons/cine_sequencer/editor/curve_view.gd").new()
+	cv.host = host
+	cv.tl = host.timeline
+	cv.size = Vector2(1000, 300)
+	host.add_child(cv)
+	host.time = 1.0
+	var x: float = host.timeline.x_of(1.0)
+	for on in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = Vector2(x + (0.0 if on else 100.0), 100)
+		e.pressed = on
+		if not on:
+			var m := InputEventMouseMotion.new()
+			m.position = e.position
+			cv._gui_input(m)
+		cv._gui_input(e)
+	near(host.time, 2.0, 1e-6, "scrubbed")

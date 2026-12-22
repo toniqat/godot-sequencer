@@ -24,7 +24,7 @@ runtime/camera/
   보통 자기 메인 카메라를 넘긴다. 컷 카메라(`CineCamera`)는 값의 출처일 뿐이고 `Camera3D`가 아니다 (에디터에서는 기즈모용으로
   프러스텀을 그린다).
 - 매 프레임 흐름: 각 `CineCamera`의 키 값 -> 그 카메라의 리그가 덮어씀 -> 컷 트랙이 현재 카메라(와 블렌드 상대)를
-  고름 -> 블렌드 -> 노이즈 / 쉐이크 / 임펄스를 더함 -> `output_camera`에 쓴다.
+  고르고 각각의 노이즈 / 쉐이크를 더함 -> 블렌드 -> 임펄스를 더함 -> `output_camera`에 쓴다.
 
 ## 2. CineCamera
 
@@ -172,12 +172,13 @@ As built. Where this differs from 4.1 to 4.4 above, this section wins.
 
 ## 5. 노이즈와 쉐이크
 
-셋 다 컷 / 블렌드 결과 **위에 더하는 오프셋**(위치, 회전, fov)이다. 출처가 다르다.
+셋 다 **더하는 오프셋**(위치, 회전, fov)이다. Noise 와 Shake 는 블렌드 전에 그 카메라의 값에, Impulse 는 컷 결과에
+더한다. 출처가 다르다.
 
 | 종류 | 출처 | 쓰임 |
 |---|---|---|
 | Noise | 카메라별 구간 트랙, 지속적 | 핸드헬드 |
-| Shake | 마스터 구간 트랙, 구간 동안 | 연출된 흔들림 (보스 착지) |
+| Shake | 카메라별 구간 트랙, 구간 동안 (그 카메라가 컷일 때만) | 연출된 흔들림 (보스 착지) |
 | Impulse | 런타임 API 호출, 일회성 | 게임 이벤트 / VFX 가 터뜨리는 충격 |
 
 ### 5.1 CineNoiseProfile (Cinemachine Noise Profile)
@@ -218,9 +219,11 @@ As built. Where this differs from 5.1 to 5.3 above, this section wins.
   `handheld_normal`, `handheld_run`, `breathing`, `vehicle`) and
   `CineShakePattern.shake_preset(name)` (`impact_light`, `impact_heavy`, `explosion`, `rumble`,
   `earthquake`). A section names a preset (`preset`) or holds a resource (`profile` / `pattern`).
-- Order: Noise (camera binding, order 300) writes `ctx.camera_noise[binding]`; Camera Cut (400)
-  adds it to that camera's value before blending (thumbnails skip it); Shake (master, 450) adds
-  its offset to `ctx.camera_out`; the player adds impulses after evaluation. The editor's
+- Order: Noise (camera binding, order 300) writes `ctx.camera_noise[binding]`, Shake (camera binding,
+  310) `ctx.camera_shake[binding]` (offset and motor levels); Camera Cut (400) adds both to that
+  camera's value before blending (thumbnails skip them); the player adds impulses after evaluation.
+  Changed 2026-12-22 (user decision): Shake was a master track (450) on the cut result. A master one
+  in an older sequence does not play, there is no conversion, Check reports it. The editor's
   Camera Cut lock shows Noise and Shake.
 - Noise time is section local time + `ctx.held_time` (seconds held at gates, reset by a seek), so
   a handheld camera keeps moving during a wait. Shake is a pure function of section local time.
@@ -237,7 +240,8 @@ Separate output, optional link to shakes (decision 2026-12-19):
   item keys for one-shot pulses (`{kind}` such as `heavy`, or `{weak, strong, ms}`). For
   vibration without a shake (heartbeat, footsteps).
 - **Shake link**: a Shake section's `haptic` (0..1, default 0) drives the motors with
-  `pattern.haptic_weak / haptic_strong * envelope * haptic`. Impulses always do (falloff applied).
+  `pattern.haptic_weak / haptic_strong * envelope * haptic`. The level is part of the camera state
+  (`CineCameraState.haptic`), so it fades with cut blends and is zero while another camera shows. Impulses always do (falloff applied).
 - Settings are separate: `CinePlayer.shake_scale` scales the picture, `haptic_scale` /
   `haptics_enabled` the vibration.
 - Output (`CineHaptics`): `CinePlayer.haptic_sink(request)` when set, else the autoload named

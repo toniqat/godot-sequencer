@@ -91,7 +91,8 @@ addons/cine_sequencer/
 | `lookup` | 사전 | possess: `path`(NodePath, 씬 루트 기준), `unique`(`%Name`), `group` 중 하나. 없으면 런타임 오버라이드 전용 |
 | `runtime_bound` | bool | possess: 게임에서는 `lookup` 을 쓰지 않고 `bind()` 만 기다린다. 에디터 미리보기는 `lookup` 을 쓴다 |
 | `template` | PackedScene | spawn: 재생 중 인스턴스할 씬 |
-| `spawn_class` | StringName | spawn: 씬 대신 만들 내장 클래스. `EMPTY_CLASSES` 면 Empty |
+| `spawn_class` | StringName | spawn: 씬 대신 만들 내장 클래스. `EMPTY_CLASSES` 면 Empty Node |
+| `spawn_type` | String | spawn: 프로젝트가 등록한 노드 타입 이름 (6.4). 미등록이면 데이터만 유지하고 스폰하지 않는다 |
 | `preview_template` | PackedScene | possess 인데 에디터에는 없는 노드(런타임에 만드는 캐릭터)의 **미리보기 대역**. 에디터에서만 스폰 |
 | `preview_transform` | Transform3D | 대역의 초기 위치 (origin 상대) |
 | `required` | bool | true 인데 재생 시 해석 실패면 `play()`가 오류를 내고 재생하지 않음 |
@@ -153,7 +154,7 @@ addons/cine_sequencer/
 | Attach | Node3D | 구간 = 부모 바인딩 id + 소켓 경로 + 오프셋 | 구간 동안 그 노드의 전역 transform 을 따라감. 구간 경계에서 전역 위치 유지 옵션 |
 | Event | 바인딩 또는 마스터 | Trigger 키, Repeater 구간 | 4.5 |
 | Time | 마스터 | 채널 `scale` | 4.7 |
-| Camera Cut, Shake, Rig | 마스터 / 카메라 | DESIGN_CAMERA | |
+| Camera Cut (마스터), Noise, Shake, Rig | 마스터 / 카메라 | DESIGN_CAMERA | |
 | Sub, Shot | 마스터 | 5장 | |
 | Audio | 바인딩(3D) 또는 마스터 | 구간 = AudioStream, 볼륨 채널 | 8단계. seek 시 재생 위치 맞춤 |
 | AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 8단계. `seek(local_t, true)` 로 평가 |
@@ -504,6 +505,7 @@ CineRegistry.register_track(handler: CineTrackHandler or Script, info: Dictionar
 #   info: { name: "Pose", menu: "Character/Pose", binding_filter: Callable(node) -> bool,
 #           master: false, order: 10, color: Color, icon: Texture2D }
 #   name 은 시퀀스 파일에 저장된다 (CineTrack.type). 바꾸면 기존 시퀀스의 트랙이 missing 이 된다.
+CineRegistry.register_node(type: CineNodeType or Script)                # 6.4
 CineRegistry.register_adapter(name: StringName, factory: Callable)      # 6.2
 CineRegistry.register_ease(name: StringName, fn: Callable)              # 3.6
 CineRegistry.register_sampler(name: StringName, sampler: Callable)      # TOOLS 3.1: 녹화용
@@ -550,6 +552,21 @@ CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
 | `validate(track, section, ctx)` | 아니오 | 검증 패널용 경고 목록 반환 (EDITOR 10) |
 | `bake(track, section, ctx)` | 아니오 | 에디터 명령 "Bake": 런타임 의존 데이터를 미리 계산 (nav 경로 등) |
 | `wants_target()`, `always_evaluate()` | 아니오 | 대상 없이도 평가 / 활성 구간이 없어도 평가 |
+
+### 6.4 노드 타입 (프로젝트의 시퀀스 전용 노드)
+
+화면 가림막, 소품, 이펙트처럼 컷씬에서만 쓰는 노드를 Add 메뉴에 Empty Node / Camera 와 나란히 올린다. 프로젝트는
+`CineNodeType` 을 상속한 정의 클래스를 `register_node` 로 등록한다 (사용자 결정 2026-12-22. 노드가 기반 클래스를 상속하는
+방식은 CanvasLayer / Control / Node3D 를 함께 받을 수 없어 쓰지 않는다. 노드는 아무 클래스나 된다).
+
+| 메서드 | 필수 | 설명 |
+|---|---|---|
+| `type_name()` | 예 | 시퀀스에 저장되는 이름 (`CineBinding.spawn_type`). 바꾸면 `aliases()` 에 옛 이름 |
+| `source()` 또는 `create()` | 예 | 씬 / 스크립트 / 클래스 이름, 또는 코드로 만든 노드 |
+| `menu_path()`, `icon()` | 아니오 | 메뉴 경로 ("Screen/Veil"), 에디터 아이콘 이름이나 텍스처. 기본: 이름, 노드 클래스 아이콘 |
+| `default_tracks()` | 아니오 | 새 바인딩의 트랙과 첫 키. 추가와 함께 undo 한 단계 |
+
+파일에는 이름만 저장한다 (D11). 스폰, 해제, Empty Node 에 넣기는 다른 스폰 바인딩과 같다. 예: `demo/nodes/`.
 
 ## 7. CinePlayer
 

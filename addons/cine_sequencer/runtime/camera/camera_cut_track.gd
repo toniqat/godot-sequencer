@@ -4,7 +4,8 @@ extends CineTrack
 ## Master track. Each section names a camera binding (params.camera). The section at time t is the
 ## current camera; params.blend_in blends from the previous section's camera. The first section
 ## can blend in from the game camera (params.from_game) and the last one out to it
-## (params.blend_out). Writes the result to ctx.camera_out (DESIGN_CAMERA 3).
+## (params.blend_out). Writes the result to ctx.camera_out (DESIGN_CAMERA 3), with the haptic level of
+## the cameras' shakes in it.
 ##
 ## Blend options of a section: arc (blend around a point instead of a straight line: a binding id,
 ## or "auto" for where the two cameras look; keeps that point framed through the blend) and
@@ -106,6 +107,8 @@ func _frozen(sec: CineSection, prev_id: StringName, ctx: CineContext) -> CineCam
 	var st: Variant = ctx.cut_freeze.get(sec)
 	if st == null:
 		st = ctx.evaluator.read_binding_at(prev_id, sec.start, ctx, func(): return _camera_state(prev_id, ctx))
+		if st != null:
+			(st as CineCameraState).haptic = Vector2.ZERO   # a frozen picture does not vibrate
 		ctx.cut_freeze[sec] = st
 	return st as CineCameraState
 
@@ -131,14 +134,15 @@ func _sorted(ctx: CineContext = null) -> Array:
 	return out
 
 
-## What a camera binding sees now (the editor's cut thumbnails, without noise), null when it is
+## What a camera binding sees now (the editor's cut thumbnails, without noise and
+## shakes), null when it is
 ## not a camera.
 func camera_state(cam_id: StringName, ctx: CineContext) -> CineCameraState:
 	return _camera_state(cam_id, ctx, false)
 
 
 ## The camera's value (its rig tracks' result when it has one, ctx.camera_rig), plus its Noise
-## tracks' offset this frame (ctx.camera_noise) when noise.
+## and Shake tracks' offsets this frame (ctx.camera_noise, ctx.camera_shake) when noise.
 func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineCameraState:
 	var node := ctx.target(cam_id)
 	if node == null:
@@ -156,6 +160,11 @@ func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineC
 		s.transform = node.global_transform if node.is_inside_tree() else node.transform
 	if s != null and noise and ctx.show_shake and ctx.camera_noise.has(rid):
 		s = (ctx.camera_noise[rid] as CineShakeOffset).apply(s)
+	if s != null and noise and ctx.camera_shake.has(rid):
+		var shake: Dictionary = ctx.camera_shake[rid]
+		if ctx.show_shake:
+			s = (shake.offset as CineShakeOffset).apply(s)
+		s.haptic = shake.haptic
 	return s
 
 

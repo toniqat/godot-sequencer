@@ -212,7 +212,7 @@ func _ready() -> void:
 	_add_btn.flat = true
 	_add_btn.focus_mode = Control.FOCUS_NONE
 	_add_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_add_btn.tooltip_text = "Add: the node selected in the scene, a spawnable, an Empty, a camera, master tracks, a folder"
+	_add_btn.tooltip_text = "Add: the node selected in the scene, a spawnable, an Empty Node, a camera, a node type of the project, master tracks, a folder"
 	_add_btn.set_disable_shortcuts(true)   # its accelerators are only shown, the panel keys them
 	_add_btn.about_to_popup.connect(_fill_add_menu)
 	_add_btn.get_popup().id_pressed.connect(_on_menu_id)
@@ -1381,6 +1381,27 @@ func class_icon(node: Object) -> Texture2D:
 	return _theme_icon("Node")
 
 
+## Icon of a registered node type: its own, else the class of node (null: a node it makes, once).
+func node_type_icon(nt: CineNodeType, node: Node = null) -> Texture2D:
+	if nt == null:
+		return _theme_icon("NodeWarning")
+	var own: Variant = nt.icon()
+	var tex: Texture2D = own if own is Texture2D else _theme_icon(str(own))
+	if tex != null:
+		return tex
+	if node != null:
+		return class_icon(node)
+	if not _type_icons.has(nt):
+		var made := nt.create()
+		_type_icons[nt] = class_icon(made)
+		if made != null:
+			made.free()
+	return _type_icons[nt]
+
+
+var _type_icons: Dictionary = {}   # CineNodeType without an icon of its own -> class icon
+
+
 ## Icon of an outliner row: the class of the bound node, the value type of a Property track, the
 ## track type's icon.
 func row_icon(r: Dictionary) -> Texture2D:
@@ -1393,6 +1414,10 @@ func row_icon(r: Dictionary) -> Texture2D:
 		"binding":
 			var b: CineBinding = r.binding
 			var n := node_of_binding(b)
+			if b.is_empty_node():
+				return _theme_icon("Node")   # the white circle, whatever its class
+			if b.spawn_type != "":
+				return node_type_icon(CineRegistry.node_type(b.spawn_type), n)
 			if n != null:
 				return class_icon(n)
 			# A scene node that was not found (renamed while the sequence was closed, another scene).
@@ -2766,14 +2791,39 @@ func _fill_add_items(m: PopupMenu) -> void:
 	_add_bind_item(m)
 	_menu_add(m, "Spawnable from a scene file...", _ask_spawn_scene, none, "PackedScene")
 	if not none:
-		_fill_empty_menu(_menu_sub(m, "Empty", "Node3D"), null)
+		_fill_empty_menu(_menu_sub(m, "Empty Node", "Node"), null)
 	_menu_add(m, "Camera (at the editor view)", _add_camera, none, "Camera3D")
+	if not none and not CineRegistry.node_types().is_empty():
+		m.add_separator()
+		_fill_node_types(m, null)
 	m.add_separator()
 	if not none:
 		_fill_track_menu(_menu_sub(m, "Master track", "Add"), null)
 		if not _track_clip.is_empty():
 			_menu_add(m, "Paste Master Tracks", func(): _paste_tracks(null), false, "ActionPaste")
 	_menu_add(m, "Folder", func(): new_folder(sel.folder), none, "FolderCreate")
+
+
+## The node types the project registered (CineRegistry.register_node), nested by their menu path.
+## parent: the Empty the new node goes in, null for the top level.
+func _fill_node_types(m: PopupMenu, parent: CineBinding) -> void:
+	var subs := {}
+	for nt: CineNodeType in CineRegistry.node_types():
+		var parts := nt.menu_path().split("/")
+		var target := m
+		for i in parts.size() - 1:
+			var key := "/".join(parts.slice(0, i + 1))
+			if not subs.has(key):
+				subs[key] = _menu_sub(target, parts[i])
+			target = subs[key]
+		_menu_add(target, parts[-1], func(): add_project_node(nt.type_name(), parent), false, node_type_icon(nt))
+
+
+func add_project_node(type_name: String, parent: CineBinding = null) -> CineBinding:
+	var b := cmd.add_node(type_name, parent)
+	if b != null:
+		select_binding(b)
+	return b
 
 
 ## The nodes an Empty can be. parent: the Empty the new one goes in, null for the top level.
@@ -2841,6 +2891,35 @@ func select_binding(b: CineBinding) -> void:
 	timeline.show_row(i)
 
 
+## Adds a track of a registered type and selects its row.
+func add_track(binding: CineBinding, type_name: String, opts := {}) -> CineTrack:
+	var tr := cmd.add_track(binding, type_name, opts)
+	select_track(tr)
+	return tr
+
+
+## Selects a track's row, the rows above it opened, and scrolls to it.
+func select_track(tr: CineTrack) -> void:
+	if tr == null:
+		return
+	for up in Rows.chain_of(tr, Rows.parent_map(sequence)):
+		rows.collapsed.erase(up)
+	var b := cmd.binding_of_track(tr)
+	if b != null:
+		# The class / inspector group rows it sits under.
+		var path := rows.path_of(b, tr)
+		for i in path.size():
+			rows.collapsed.erase(Rows.category_key(b, path.slice(0, i + 1)))
+	rebuild_rows()
+	var i := rows.index_of_track(tr)
+	if i < 0:
+		warn("%s is left out by the outliner's filter" % track_title(tr))
+		return
+	sel.clear(false)
+	row_clicked(i)
+	timeline.show_row(i)
+
+
 func _ask_spawn_scene() -> void:
 	_file_dlg.popup_file_dialog()
 
@@ -2850,7 +2929,7 @@ func _add_camera() -> void:
 	var ctx := preview.context()
 	var origin := ctx.origin if ctx != null else Transform3D.IDENTITY
 	var xf := origin.affine_inverse() * cam.global_transform if cam != null else Transform3D(Basis(), Vector3(0, 1.6, 4))
-	cmd.add_camera(time, xf, cam.fov if cam != null else 50.0)
+	select_binding(cmd.add_camera(time, xf, cam.fov if cam != null else 50.0))
 
 
 ## Track types for a binding (master tracks when binding is null), nested by their menu path.
@@ -2910,7 +2989,7 @@ func _fill_property_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void
 				_menu_add(target, e.label, func(): _add_transform_part(binding, prop),
 						_has_transform_part(binding, prop), icon)
 			elif prop == "visible" and (node is Node3D or node is CanvasItem):
-				_menu_add(target, e.label, func(): cmd.add_track(binding, "Visibility"),
+				_menu_add(target, e.label, func(): add_track(binding, "Visibility"),
 						binding.find_track("Visibility") != null, icon)
 			else:
 				_menu_add(target, e.label, func(): _add_property_track_for(binding, prop),
@@ -2935,9 +3014,10 @@ func _has_transform_part(binding: CineBinding, prop: String) -> bool:
 func _add_transform_part(binding: CineBinding, prop: String) -> void:
 	var tr := binding.find_track("Transform")
 	if tr == null:
-		cmd.add_track(binding, "Transform")
+		add_track(binding, "Transform")
 	else:
 		cmd.set_channels_removed(tr, TRANSFORM_PARTS[prop], false)
+		select_track(tr)
 
 
 ## The last entry of "Property": the dialog that lists the raw property names and takes a
@@ -3000,8 +3080,8 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 			continue
 		if n == "Visibility" and (node is Node3D or node is CanvasItem):
 			continue
-		# Noise and the rigs drive a cut camera: camera bindings only.
-		if (n == "Noise" or n.begins_with("Rig ")) and (binding == null or not (node is Camera3D or node is CineCamera
+		# Noise, Shake and the rigs drive a cut camera: camera bindings only.
+		if (n == "Noise" or n == "Shake" or n.begins_with("Rig ")) and (binding == null or not (node is Camera3D or node is CineCamera
 				or cmd.camera_bindings().has(binding))):
 			continue
 		var filt: Callable = info.get("binding_filter", Callable())
@@ -3019,7 +3099,7 @@ func _fill_type_menu(m: PopupMenu, binding: CineBinding, node: Node) -> void:
 				subs[key] = _menu_sub(target, parts[i])
 			target = subs[key]
 		var type_name: String = n
-		_menu_add(target, parts[-1], func(): cmd.add_track(binding, type_name))
+		_menu_add(target, parts[-1], func(): add_track(binding, type_name))
 
 
 func open_add_track_menu(binding: CineBinding, pos: Vector2) -> void:
@@ -3150,7 +3230,9 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 					EditorInterface.edit_node(n)
 			_menu_add(m, "Select in the scene", select, false, "ToolSelect")
 			if b.is_empty_node():
-				_fill_empty_menu(_menu_sub(m, "New Empty Inside", "Node3D"), b)
+				_fill_empty_menu(_menu_sub(m, "New Empty Node Inside", "Node"), b)
+				if not CineRegistry.node_types().is_empty():
+					_fill_node_types(_menu_sub(m, "New Project Node Inside", "Add"), b)
 			else:
 				_menu_add(m, "Child binding from the scene selection", func(): _add_child_bindings(b), false, "Node")
 			if b.kind == CineBinding.Kind.POSSESS:
@@ -3169,7 +3251,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 			_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(b.id, Color(0, 0, 0, 0)),
 					func(c): cmd.set_label(b, c))
 			m.add_separator()
-			_menu_add(m, "Duplicate binding", func(): cmd.duplicate_binding(b), false, "Duplicate")
+			_menu_add(m, "Duplicate binding", func(): select_binding(cmd.duplicate_binding(b)), false, "Duplicate")
 			_menu_add(m, "Copy its tracks", func(): copy_tracks(b.tracks), b.tracks.is_empty(), "ActionCopy")
 			_menu_add(m, "Paste tracks", func(): _paste_tracks(b), _track_clip.is_empty(), "ActionPaste")
 			m.add_separator()
@@ -3222,7 +3304,7 @@ func open_row_menu(i: int, pos: Vector2) -> void:
 					_fill_folder_menu(_menu_sub(m, "Folder", "Folder"), tr)
 				_fill_label_menu(_menu_sub(m, "Colour Label", "ColorPick"), sequence.labels.get(tr.id, Color(0, 0, 0, 0)),
 						func(c): cmd.set_label(tr, c))
-				_menu_add(m, "Duplicate track", func(): cmd.duplicate_track(tr), false, "Duplicate")
+				_menu_add(m, "Duplicate track", func(): select_track(cmd.duplicate_track(tr)), false, "Duplicate")
 				_menu_add(m, "Copy track", func(): copy_tracks([tr]), false, "ActionCopy")
 				m.add_separator()
 				_menu_add(m, "Delete track", func(): cmd.remove_track(tr), false, "Remove", KEY_DELETE)
@@ -3260,6 +3342,8 @@ func copy_tracks(trs: Array) -> void:
 
 func _paste_tracks(b: CineBinding) -> void:
 	var made := cmd.paste_tracks(_track_clip, b)
+	if not made.is_empty():
+		select_track(made[0])
 	var skipped := _track_clip.size() - made.size()
 	if skipped > 0:
 		warn("%d track%s do not fit here (master only / binding only)" % [skipped, "" if skipped == 1 else "s"])
@@ -3733,8 +3817,9 @@ func open_context_menu(h: Dictionary, pos: Vector2) -> void:
 	_popup(pos)
 
 
-## The frame a right click in the timeline picked, apart from the playhead: a white line, and its
-## number in the outliner's header. The context menu acts on it. < 0: none.
+## The frame a click in the timeline picked (either button), apart from the playhead: a white line, and
+## its number in the outliner's header. The context menu acts on it, shortcuts act at the playhead.
+## < 0: none.
 var picked_time := -1.0
 
 
@@ -3928,9 +4013,7 @@ func _add_child_binding(parent: CineBinding, pnode: Node, n: Node) -> void:
 	var b := CineBinding.make(cmd.unique_binding_id(n.name), CineBinding.Kind.POSSESS)
 	b.name = n.name
 	b.lookup = {"path": String(pnode.get_path_to(n))}
-	cmd.add_binding(b, parent)
-	rows.collapsed.erase(parent)
-	rebuild_rows()
+	select_binding(cmd.add_binding(b, parent))
 
 
 static func track_title(tr: CineTrack) -> String:
@@ -3976,7 +4059,7 @@ func _build_dialogs() -> void:
 	_file_dlg.file_selected.connect(func(path):
 		var scene := load(path) as PackedScene
 		if scene != null:
-			cmd.add_spawn(scene, path.get_file().get_basename()))
+			select_binding(cmd.add_spawn(scene, path.get_file().get_basename())))
 	add_child(_file_dlg)
 
 	_scene_dlg = ConfirmationDialog.new()
@@ -4192,7 +4275,7 @@ func _add_property_track_for(binding: CineBinding, path: String) -> void:
 	var type := typeof(v)
 	if type == TYPE_STRING_NAME:
 		type = TYPE_STRING
-	cmd.add_track(binding, "Property", {"property": path, "value_type": type})
+	add_track(binding, "Property", {"property": path, "value_type": type})
 
 
 # --- viewport ------------------------------------------------------------------------------------------

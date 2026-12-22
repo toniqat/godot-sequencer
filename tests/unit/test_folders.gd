@@ -287,6 +287,7 @@ func test_empty_holds_spawned_nodes() -> void:
 	var e: CineBinding = cmd.add_empty()
 	var cam: CineBinding = cmd.add_camera(0.0, Transform3D(Basis(), Vector3(0, 0, 5)))
 	ok(e.is_empty_node() and e.find_track("Transform") != null, "an Empty with a Transform track")
+	eq([e.id, e.name], [&"empty_node", "Empty Node"], "its name")
 	ok(not cmd.can_move_to_empty(a1, e), "not a node of the scene")
 	ok(not cmd.can_move_to_empty(e, e), "not itself")
 	_drag(host, cam, _mid(host, e))

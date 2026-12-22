@@ -211,8 +211,8 @@ func add_spawn(scene: PackedScene, base_name: String) -> CineBinding:
 ## An Empty: a spawned bare node of one of CineBinding.EMPTY_CLASSES that groups what is dragged into
 ## it. A Node3D one gets a Transform track with a key at the start. parent: the Empty it goes in.
 func add_empty(node_class := &"Node3D", parent: CineBinding = null) -> CineBinding:
-	var b := CineBinding.make(unique_binding_id("empty"), CineBinding.Kind.SPAWN)
-	b.name = String(b.id).capitalize().replace(" ", "")
+	var b := CineBinding.make(unique_binding_id("empty_node"), CineBinding.Kind.SPAWN)
+	b.name = String(b.id).capitalize()
 	b.spawn_class = node_class
 	if node_class == &"Node3D":
 		var tr := CineRegistry.create_track("Transform")
@@ -220,15 +220,55 @@ func add_empty(node_class := &"Node3D", parent: CineBinding = null) -> CineBindi
 		_key_transform_in(sec, 0.0, Transform3D.IDENTITY, ["loc", "rot", "scale"], CineChannel.Interp.CUBIC)
 		tr.sections.append(sec)
 		b.tracks.append(tr)
-	begin("Add Empty")
+	begin("Add Empty Node")
+	_append_binding(b, parent)
+	sequence.ensure_ids()
+	commit()
+	return b
+
+
+## A spawned node of a type the project registered (CineNodeType), with the type's default tracks.
+## parent: the Empty it goes in. Null when the type is not registered.
+func add_node(type_name: String, parent: CineBinding = null) -> CineBinding:
+	var nt := CineRegistry.node_type(type_name)
+	if nt == null:
+		return null
+	var b := CineBinding.make(unique_binding_id(nt.type_name()), CineBinding.Kind.SPAWN)
+	b.name = String(b.id).capitalize()
+	b.spawn_type = nt.type_name()
+	begin("Add %s" % nt.type_name())
+	_append_binding(b, parent)
+	for d: Dictionary in nt.default_tracks():
+		var tr := CineRegistry.create_track(str(d.get("type", "Property")))
+		if tr == null:
+			continue
+		var value: Variant = d.get("value")
+		if tr is CinePropertyTrack:
+			tr.property = NodePath(str(d.get("property", "")))
+			if value != null:
+				tr.value_type = typeof(value) if typeof(value) != TYPE_STRING_NAME else TYPE_STRING
+			else:
+				tr.value_type = int(d.get("value_type", TYPE_FLOAT))
+		b.tracks.append(tr)
+		_add_default_section(tr)
+		if value == null or tr.sections.is_empty():
+			continue
+		if tr is CineTransformTrack:
+			_key_transform_in(tr.sections[0], 0.0, value, ["loc", "rot", "scale"], CineChannel.Interp.CUBIC)
+		elif tr is CinePropertyTrack:
+			_key_values_in(tr, 0.0, components(value, tr.value_type))
+	sequence.ensure_ids()
+	commit()
+	return b
+
+
+## Adds a new binding to an Empty or the top level, inside an open transaction.
+func _append_binding(b: CineBinding, parent: CineBinding) -> void:
 	touch(parent if parent != null else sequence)
 	if parent != null:
 		parent.children.append(b)
 	else:
 		sequence.bindings.append(b)
-	sequence.ensure_ids()
-	commit()
-	return b
 
 
 ## The Empty a binding is in, null for none.
@@ -257,7 +297,7 @@ func can_move_to_empty(b: Resource, empty: CineBinding) -> bool:
 func move_to_empty(b: CineBinding, empty: CineBinding, at: CineBinding = null) -> void:
 	if not can_move_to_empty(b, empty):
 		return
-	begin("Move into Empty")
+	begin("Move into Empty Node")
 	var from := _binding_list_of(b)
 	touch(from.owner)
 	touch(empty)
@@ -468,19 +508,25 @@ func add_track(binding: CineBinding, type_name: String, opts := {}) -> CineTrack
 	else:
 		touch(sequence)
 		sequence.master_tracks.append(tr)
-	# A Shake section is one hit: the track starts empty (Enter adds one at the playhead).
-	if (not tr.channels().is_empty() or tr is CineEventTrack) and not tr is CineShakeTrack:
-		var s := CineSection.make(0.0, sequence.length)
-		var defaults: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {}).duplicate(true)
-		for k in defaults:
-			if k in s:
-				s.set(k, defaults[k])
-			else:
-				s.params[k] = defaults[k]
-		tr.sections.append(s)
+	_add_default_section(tr)
 	sequence.ensure_ids()
 	commit()
 	return tr
+
+
+## The section a new track starts with: over the whole sequence, for a track with channels and an
+## event track. A Shake section is one hit: that track starts empty (Enter adds one at the playhead).
+func _add_default_section(tr: CineTrack) -> void:
+	if (tr.channels().is_empty() and not tr is CineEventTrack) or tr is CineShakeTrack:
+		return
+	var s := CineSection.make(0.0, sequence.length)
+	var defaults: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {}).duplicate(true)
+	for k in defaults:
+		if k in s:
+			s.set(k, defaults[k])
+		else:
+			s.params[k] = defaults[k]
+	tr.sections.append(s)
 
 
 func remove_track(tr: CineTrack) -> void:

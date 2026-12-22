@@ -1,7 +1,7 @@
 @tool
 class_name CineRegistry
 extends RefCounted
-## Global registry for track types, binding adapters, easing presets, samplers and time sources.
+## Global registry for track types, node types, binding adapters, easing presets, samplers and time sources.
 ## The plugin never references project code: a project registers its own types here once at
 ## startup (and in the editor through the project setting "cine_sequencer/register_script").
 
@@ -40,9 +40,9 @@ const BUILTIN_INFO := {
 	"Time": {"menu": "Time", "order": -1000, "master": true},
 	"Reference": {"menu": "Reference", "order": -200},
 	"Camera Cut": {"menu": "Camera/Camera Cut", "order": 400, "master": true},
-	# Noise before the cuts (they read it), Shake after them (it shakes the cut result).
+	# Noise and Shake of a camera, before the cuts (they read both).
 	"Noise": {"menu": "Camera/Noise", "order": 300, "section_defaults": {"preset": "handheld_normal"}},
-	"Shake": {"menu": "Camera/Shake", "order": 450, "master": true,
+	"Shake": {"menu": "Camera/Shake", "order": 310,
 			"section_defaults": {"preset": "impact_heavy", "strength": 1.0, "haptic": 0.0}},
 	"Haptic": {"menu": "Haptic", "order": 460, "master": true},
 	# Rigs: after Transform / Attach (they start from the keyed camera), before Noise and the cuts;
@@ -69,6 +69,8 @@ const BUILTIN_INFO := {
 
 static var _tracks: Dictionary = {}        # name -> {script, info} (built-in) or {handler, info}
 static var _aliases: Dictionary = {}       # former track name -> registered name
+static var _nodes: Dictionary = {}         # name -> CineNodeType
+static var _node_aliases: Dictionary = {}  # former node type name -> registered name
 static var _adapters: Dictionary = {}      # name -> Callable(node, ctx) -> Object
 static var _eases: Dictionary = {}         # name -> Callable(u) -> float
 static var _samplers: Dictionary = {}      # name -> Callable(target) -> Dictionary
@@ -181,6 +183,40 @@ static func create_track(name: String) -> CineTrack:
 		return t
 	push_error("CineRegistry: unknown track type '%s'" % name)
 	return null
+
+
+# --- node types ---------------------------------------------------------------------------------
+
+## Registers a node type of the project: the editor's Add menu offers it, a binding made with it
+## stores its name (CineBinding.spawn_type) and the player asks it for the node. type: a CineNodeType
+## instance, or a script extending CineNodeType.
+static func register_node(type: Variant) -> void:
+	var t: Object = type.new() if type is Script else type
+	assert(t is CineNodeType, "register_node: the type must extend CineNodeType")
+	var n: String = t.type_name()
+	assert(n != "", "register_node: type_name() is required")
+	_nodes[n] = t
+	for a in t.aliases():
+		_node_aliases[str(a)] = n
+
+
+static func unregister_node(name: String) -> void:
+	_nodes.erase(name)
+	for a in _node_aliases.keys():
+		if _node_aliases[a] == name:
+			_node_aliases.erase(a)
+
+
+## The node type registered under a name (or a former name of it), null when there is none.
+static func node_type(name: String) -> CineNodeType:
+	return _nodes.get(name, _nodes.get(_node_aliases.get(name, "")))
+
+
+## Registered node types by their menu path.
+static func node_types() -> Array:
+	var out := _nodes.values()
+	out.sort_custom(func(a, b): return a.menu_path().naturalnocasecmp_to(b.menu_path()) < 0)
+	return out
 
 
 # --- adapters -----------------------------------------------------------------------------------
@@ -319,6 +355,8 @@ static func reset() -> void:
 static func clear() -> void:
 	_tracks.clear()
 	_aliases.clear()
+	_nodes.clear()
+	_node_aliases.clear()
 	_adapters.clear()
 	_eases.clear()
 	_samplers.clear()

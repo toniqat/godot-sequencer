@@ -9,12 +9,14 @@ extends Control
 ## Section edges: drag trims, Ctrl + drag scales the time (rate) of the content (A6). Alt + drag on a
 ## section body slips the content under fixed edges (clip_in, E8). Hovering a marker shows its
 ## comment (E12).
+## A left click picks the frame under the mouse (a white line), a drag on the ruler moves it. Only a drag
+## of the playhead itself, its head or its line, scrubs (on_playhead()).
 ##
 ## host: the panel (duck typed, so tests can use a stand-in): sequence, rows (rows.gd), sel
 ## (selection.gd), cmd (commands.gd), time, snap_on, show_frames, scrub(t), edited_live(),
 ## selection_changed(), open_context_menu(hit, screen_pos), handle_key(event) -> bool,
 ## scroll_changed(), edit_marker(m), section_double_clicked(s), row_clicked(row_index). Optional:
-## pick_time(t) and picked_time (the frame a right click picked, drawn as a white line; < 0: none);
+## pick_time(t) and picked_time (the frame a click picked, drawn as a white line; < 0: none);
 ## key_here(hit) (a middle click on a lane keys its track at the mouse); snap_opts (a Dictionary of
 ## the snap menu's options, SNAP_DEFAULTS keys, a missing key counts as on);
 ## track_base(track) -> the value captured for the track when the preview started (the colours a
@@ -34,6 +36,9 @@ const Palette := preload("res://addons/cine_sequencer/editor/palette.gd")
 const RULER_H := 30.0
 const MARKER_H := 16.0
 const HEAD_H := RULER_H + MARKER_H
+## Half width in which the playhead's head / its line is grabbed.
+const PLAYHEAD_HEAD_PX := 5.5
+const PLAYHEAD_LINE_PX := 4.0
 ## Height of the top part of the ruler, where the playhead's frame number sits.
 const BADGE_H := 15.0
 const KEY_R := 5.0
@@ -108,7 +113,7 @@ var ruler_only := false
 ## Called after the rows scrolled (wheel, pan), in place of host.scroll_changed() when set.
 var on_scroll: Callable
 
-var _drag := ""                 # "", scrub, box, keys, sections, edge, ease, slip, marker, range, pan, pending
+var _drag := ""                 # "", scrub, pick, box, keys, sections, edge, ease, slip, marker, range, pan, pending
 var _press_pos := Vector2.ZERO
 var _press_t := 0.0
 var _press_hit: Dictionary = {}
@@ -556,11 +561,18 @@ func hit(p: Vector2) -> Dictionary:
 		return out
 	if p.y < ruler_h:
 		out.kind = "ruler"
-		# A marker's flag at the top of the ruler, but for the playhead's own head.
-		if p.y <= FLAG_H * ui_scale and absf(p.x - x_of(host.time)) > 5.5 * ui_scale:
-			for m in host.sequence.shown_markers():
+		# A marker's flag at the top of the ruler and the name right of it, but for the playhead's own head.
+		if p.y <= FLAG_H * ui_scale and absf(p.x - x_of(host.time)) > PLAYHEAD_HEAD_PX * ui_scale:
+			var shown: Array = host.sequence.shown_markers()
+			for m in shown:
 				var d := p.x - x_of(m.time)
 				if d >= -4.0 * ui_scale and d <= 8.0 * ui_scale:
+					out.kind = "marker"
+					out["marker"] = m
+					return out
+			for m in shown:
+				var nr := marker_name_rect(m)
+				if p.x >= nr.position.x and p.x <= nr.end.x:
 					out.kind = "marker"
 					out["marker"] = m
 					return out
@@ -645,6 +657,35 @@ func hit(p: Vector2) -> Dictionary:
 	return out
 
 
+## True when a left press at p, over h (hit(p)), grabs the playhead: its head at the top of the ruler, or
+## its line. Small things on the line (keys, markers, section edges, range handles) come first.
+func on_playhead(p: Vector2, h: Dictionary) -> bool:
+	if host == null or host.sequence == null:
+		return false
+	var d := absf(p.x - x_of(host.time))
+	if p.y <= ruler_h - range_handle_h:
+		return h.kind == "ruler" and d <= PLAYHEAD_HEAD_PX * ui_scale
+	if d > PLAYHEAD_LINE_PX * ui_scale:
+		return false
+	return h.kind in ["ruler", "markers", "lane", "section", "keybar", "none"] or (h.kind == "layer" and h.edge == 0)
+
+
+## Where a marker's name is drawn: right of its flag at the top of the ruler, up to the next marker.
+func marker_name_rect(m: CineMarker) -> Rect2:
+	var u := ui_scale
+	var x := x_of(m.time) + (11.0 if m.kind == CineMarker.Kind.LABEL else 7.0) * u
+	var font := get_theme_default_font()
+	var w := font.get_string_size(String(m.name), HORIZONTAL_ALIGNMENT_LEFT, -1, _marker_font_size()).x + 1.0
+	for o in host.sequence.shown_markers():
+		if o != m and o.time > m.time:
+			w = minf(w, x_of(o.time) - 5.0 * u - x)
+	return Rect2(x, 0.0, maxf(w, 0.0), FLAG_H * u)
+
+
+func _marker_font_size() -> int:
+	return maxi(get_theme_default_font_size() - 4, 8)
+
+
 ## Keys inside a rectangle (local coordinates).
 func keys_in_rect(rect: Rect2) -> Array:
 	var out: Array = []
@@ -698,15 +739,16 @@ func snap_option(n: String) -> bool:
 
 ## Snapped sequence time, by the snap options: frame grid, then the closest key, section edge,
 ## marker or the playhead within SNAP_PX. exclude: keys (selection entries), sections, markers and
-## tracks (all of their keys and sections) that are no target (the dragged ones). The playhead is no target while it follows dragged keys.
-func snap_time(t: float, exclude: Array = []) -> float:
+## tracks (all of their keys and sections) that are no target (the dragged ones). The playhead is no target while it follows dragged keys
+## or is dragged itself (scrubbing).
+func snap_time(t: float, exclude: Array = [], scrubbing := false) -> float:
 	if host == null or not host.snap_on or host.sequence == null:
 		return t
 	var fps := float(host.sequence.fps)
 	var best: float = roundf(t * fps) / fps if snap_option("frames") else t
 	var best_d := snap_px / pps
 	var cand: Array = []
-	if snap_option("playhead") and not (_drag == "keys" and snap_option("follow_key")):
+	if snap_option("playhead") and not scrubbing and not (_drag == "keys" and snap_option("follow_key")):
 		cand.append(host.time)
 	if snap_option("markers"):
 		for m in host.sequence.shown_markers():
@@ -823,8 +865,6 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			accept_event()
 		MOUSE_BUTTON_LEFT:
 			if e.pressed:
-				if host.has_method("pick_time"):
-					host.pick_time(-1.0)
 				_press(e)
 			else:
 				_release(e)
@@ -853,25 +893,42 @@ func _pan_press(e: InputEventMouseButton) -> void:
 	var h := hit(e.position)
 	if e.button_index == MOUSE_BUTTON_RIGHT:
 		_select_for_menu(h)
-		if host.has_method("pick_time"):
-			host.pick_time(h.t)
+		_pick(h.t)
 		host.open_context_menu(h, get_screen_transform() * e.position)
 	elif h.kind in ["lane", "section", "edge", "ease"] and host.has_method("key_here"):
 		host.key_here(h)
+
+
+## Picks a frame of the sequence (the white line), t < 0: none.
+func _pick(t: float) -> void:
+	if host.has_method("pick_time"):
+		host.pick_time(t)
 
 
 func _press(e: InputEventMouseButton) -> void:
 	_press_pos = e.position
 	_press_hit = hit(e.position)
 	_press_t = _press_hit.t
+	if on_playhead(e.position, _press_hit) and not e.double_click:
+		# The playhead keeps its distance to the mouse: a press alone does not move it.
+		_drag = "scrub"
+		_drag_anchor = host.time
+		queue_redraw()
+		return
+	match _press_hit.kind:
+		"key", "keybar":
+			_pick(KeyOps.to_seq(_press_hit.key.section, float(_press_hit.key.t)) if _press_hit.kind == "key" else _press_t)
+		"marker":
+			_pick(_press_hit.marker.time)
+		_:
+			_pick(maxf(0.0, _press_t))
 	_alt = e.alt_pressed
 	_ctrl = e.ctrl_pressed
 	var additive := e.shift_pressed or e.ctrl_pressed
 	var sel = host.sel
 	match _press_hit.kind:
 		"ruler":
-			_drag = "scrub"
-			host.scrub(maxf(0.0, _press_t))
+			_drag = "pick"
 		"range":
 			_drag = "pending:range"
 		"marker":
@@ -887,8 +944,7 @@ func _press(e: InputEventMouseButton) -> void:
 			if e.double_click:
 				host.cmd.add_marker(snap_time(_press_t))
 				return
-			_drag = "scrub"
-			host.scrub(maxf(0.0, _press_t))
+			_drag = "pick"
 		"key":
 			var k: Dictionary = _press_hit.key
 			if e.ctrl_pressed:
@@ -982,9 +1038,12 @@ func _mouse_motion(e: InputEventMouseMotion) -> void:
 		_press_pos = e.position
 		_scrolled()
 		return
+	if _drag == "pick":
+		_pick(maxf(0.0, t_of(e.position.x)))
+		return
 	if _drag == "scrub":
-		var st := t_of(e.position.x)
-		host.scrub(clampf(snap_time(st) if snap_option("scrub") else st, 0.0, host.sequence.length))
+		var st := _drag_anchor + t_of(e.position.x) - _press_t
+		host.scrub(clampf(snap_time(st, [], true) if snap_option("scrub") else st, 0.0, host.sequence.length))
 		return
 	if _drag.begins_with("pending:"):
 		if e.position.distance_to(_press_pos) < drag_px:
@@ -1002,6 +1061,7 @@ func _start_drag(kind: String) -> void:
 	var cmd = host.cmd
 	var sel = host.sel
 	_drag = kind
+	_pick(-1.0)   # what was under the picked frame moves
 	match kind:
 		"keys":
 			_drag_keys = sel.keys.duplicate()
@@ -1244,11 +1304,13 @@ func _select_for_menu(h: Dictionary) -> void:
 
 func _update_cursor(p: Vector2) -> void:
 	var h := hit(p)
+	if on_playhead(p, h):
+		h = {"kind": "playhead", "t": h.t}
 	if not _same_hover(h, _hover):
 		_hover = h
 		queue_redraw()
 	match h.kind:
-		"edge", "ease", "range":
+		"edge", "ease", "range", "playhead":
 			mouse_default_cursor_shape = Control.CURSOR_HSIZE
 		"layer":
 			mouse_default_cursor_shape = Control.CURSOR_MOVE if h.edge == 0 else Control.CURSOR_HSIZE
@@ -1358,7 +1420,7 @@ func _draw() -> void:
 		draw_line(Vector2(x, 2.0 * u), Vector2(x, ruler_h), c, 2.0 * u)
 		draw_colored_polygon(PackedVector2Array([Vector2(x, hy), Vector2(x + w, hy),
 				Vector2(x + w, ruler_h - 4.0 * u), Vector2(x, ruler_h)]), c)
-	# The frame picked by a right click (what the context menu acts on): a white line without a time.
+	# The frame picked by a click (what the context menu acts on): a white line without a time.
 	var picked: Variant = host.get("picked_time")
 	if picked is float and picked >= 0.0:
 		var px := x_of(picked)
@@ -1388,6 +1450,8 @@ func _draw_playhead(font: Font, fs: int, seq: CineSequence) -> void:
 	if x + w > size.x:
 		x = hx - hw - 3.0 * u - w
 	var y := top + (body_end - top) * 0.5 + lfs * 0.36
+	# On a plate: a marker's name may be under it.
+	draw_rect(Rect2(x - 1.0 * u, 0.0, w + 2.0 * u, body_end), pal.ruler)
 	draw_string(font, Vector2(x, y), label, HORIZONTAL_ALIGNMENT_LEFT, -1, lfs, Color.WHITE)
 
 
@@ -1465,8 +1529,8 @@ static func time_label(t: float, fps: float, frames: bool) -> String:
 	return txt.trim_suffix("0").trim_suffix("0").trim_suffix(".")
 
 
-## The markers in the header: a flag (a gate: a padlock) at the top of the ruler, its line down to the
-## rows, the name in the strip under the ruler.
+## The markers in the header: a flag (a gate: a padlock) at the top of the ruler with the name right of it,
+## its line down to the rows.
 func _draw_markers(font: Font, fs: int) -> void:
 	draw_rect(Rect2(0, ruler_h, size.x, marker_h), pal.ruler.lerp(pal.tier0, 0.3))
 	var u := ui_scale
@@ -1485,7 +1549,11 @@ func _draw_markers(font: Font, fs: int) -> void:
 			draw_arc(Vector2(x, top + 4.0 * u), 3.0 * u, PI, TAU, 8, col, 1.5 * u)
 			if m.kind == CineMarker.Kind.LOOP_GATE:
 				draw_string(font, Vector2(x - 12.0 * u, top + 10.0 * u), "<", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
-		draw_string(font, Vector2(x + 4.0 * u, ruler_h + 13.0 * u), String(m.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col, 0.9))
+		var nr := marker_name_rect(m)
+		if nr.size.x > 6.0 * u:
+			var nfs := _marker_font_size()
+			draw_string(font, Vector2(nr.position.x, top + 4.0 * u + nfs * 0.36), String(m.name),
+					HORIZONTAL_ALIGNMENT_LEFT, nr.size.x, nfs, Color(col, 0.95))
 
 
 ## Lanes, grid lines, sections and keys of the pinned rows or of the others. A locked row (frozen,

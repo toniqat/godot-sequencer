@@ -50,7 +50,8 @@ var empty_text := "Select a track, a channel or keys to see their curves"
 var y0 := -1.0
 var vps := 60.0
 
-var _drag := ""      # "", pending, keys, tangent, box, pan
+var _drag := ""      # "", pending, keys, tangent, box, pan, scrub
+var _drag_t := 0.0   # the playhead when its drag started
 var _press_pos := Vector2.ZERO
 var _press_hit: Dictionary = {}
 var _drag_keys: Array = []
@@ -569,6 +570,10 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			_:
 				if e.double_click:
 					_drag = ""
+				elif absf(e.position.x - tl.x_of(host.time)) <= tl.PLAYHEAD_LINE_PX * tl.ui_scale:
+					# The playhead's line: scrub.
+					_drag = "scrub"
+					_drag_t = host.time
 				else:
 					_drag = "box"
 					_box = Rect2(e.position, Vector2.ZERO)
@@ -595,6 +600,10 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 
 func _mouse_motion(e: InputEventMouseMotion) -> void:
 	match _drag:
+		"":
+			var on_head: bool = absf(e.position.x - tl.x_of(host.time)) <= tl.PLAYHEAD_LINE_PX * tl.ui_scale
+			mouse_default_cursor_shape = Control.CURSOR_HSIZE if on_head and not hit(e.position).kind in ["legend", "handle", "key", "curve"] \
+					else Control.CURSOR_ARROW
 		"pan":
 			var d := e.position - _pan_from
 			tl.t0 = _pan_t0 - d.x / tl.pps
@@ -619,6 +628,10 @@ func _mouse_motion(e: InputEventMouseMotion) -> void:
 		"tangent":
 			_move_tangent(e)
 			host.edited_live()
+		"scrub":
+			var st: float = _drag_t + (e.position.x - _press_pos.x) / tl.pps
+			host.scrub(clampf(tl.snap_time(st, [], true) if tl.snap_option("scrub") else st, 0.0, host.sequence.length))
+			queue_redraw()
 		"box":
 			_box = Rect2(_press_pos, e.position - _press_pos)
 			queue_redraw()

@@ -1,22 +1,20 @@
 @tool
 class_name CineShakeTrack
 extends CineTrack
-## Master track: authored camera shakes (DESIGN_CAMERA 5.2). Each section plays a shake pattern
-## from its start: params pattern (a CineShakePattern) or preset (a built-in pattern name),
+## Authored shakes of one camera (DESIGN_CAMERA 5.2). Put it on a camera binding. Each section plays
+## a shake pattern from its start: params pattern (a CineShakePattern) or preset (a built-in pattern name),
 ## strength, seed, haptic. Channel scale (default 1) is keyable. Overlapping sections add up.
-## The offset goes on top of the camera cut result (ctx.camera_out), scaled by
-## CinePlayer.shake_scale.
+## The offset, scaled by CinePlayer.shake_scale, goes to ctx.camera_shake[binding]; the Camera Cut
+## track adds it to that camera's value before cut blends, so it shows only while the camera is cut
+## to. On the master (sequences made before the track moved to the cameras) it does nothing.
 ##
 ## haptic > 0 links the pad motors to the shake: pattern.haptic_weak / haptic_strong * envelope *
-## haptic (not scaled by shake_scale; CinePlayer.haptic_scale applies). A pure function of time.
+## haptic (not scaled by shake_scale; CinePlayer.haptic_scale applies), as much as the camera shows
+## in the cut. A pure function of time.
 
 
 func channels() -> Array:
 	return [{"name": &"scale", "type": CineChannel.ValueType.FLOAT, "default": 1.0, "min": 0.0}]
-
-
-func wants_target() -> bool:
-	return false
 
 
 func section_label(section: CineSection) -> String:
@@ -80,13 +78,18 @@ func sample_at(active: Array) -> Dictionary:
 
 
 func evaluate(_t: float, active: Array, _target: Object, ctx: CineContext) -> void:
+	if ctx.current_binding == &"":
+		return
 	var r := sample_at(active)
-	ctx.haptic_weak += r.weak
-	ctx.haptic_strong += r.strong
-	var o: CineShakeOffset = r.offset
 	var scale := float(ctx.player.get("shake_scale")) if ctx.player != null else 1.0
-	if ctx.camera_out != null and ctx.show_shake and scale > 0.0 and not o.is_zero():
-		ctx.camera_out = o.scaled(scale).apply(ctx.camera_out)
+	var o: CineShakeOffset = (r.offset as CineShakeOffset).scaled(maxf(scale, 0.0))
+	var haptic := Vector2(r.weak, r.strong)
+	var other: Dictionary = ctx.camera_shake.get(ctx.current_binding, {})
+	if not other.is_empty():
+		# A second Shake track of the camera: they add up.
+		o.add(other.offset)
+		haptic += other.haptic
+	ctx.camera_shake[ctx.current_binding] = {"offset": o, "haptic": haptic}
 
 
 func validate(section: CineSection, _ctx: CineContext) -> Array:

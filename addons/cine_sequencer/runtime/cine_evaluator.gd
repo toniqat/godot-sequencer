@@ -463,11 +463,14 @@ func read_binding_at(binding_id: StringName, t_other: float, ctx: CineContext, r
 	var memory := ctx.rig_memory.duplicate()
 	var rig := {}
 	var noise := {}
+	var shake := {}
 	for id_ in ids:
 		if ctx.camera_rig.has(id_):
 			rig[id_] = ctx.camera_rig[id_]
 		if ctx.camera_noise.has(id_):
 			noise[id_] = ctx.camera_noise[id_]
+		if ctx.camera_shake.has(id_):
+			shake[id_] = ctx.camera_shake[id_]
 	ctx.mode = CineContext.Mode.SEEK
 	_eval_entries(picked, ids, t_other, ctx)
 	var result: Variant = read.call()
@@ -475,8 +478,10 @@ func read_binding_at(binding_id: StringName, t_other: float, ctx: CineContext, r
 	for id_ in ids:
 		ctx.camera_rig.erase(id_)
 		ctx.camera_noise.erase(id_)
+		ctx.camera_shake.erase(id_)
 	ctx.camera_rig.merge(rig, true)
 	ctx.camera_noise.merge(noise, true)
+	ctx.camera_shake.merge(shake, true)
 	ctx.rig_memory = memory
 	ctx.time = saved_time
 	ctx.mode = saved_mode
@@ -489,6 +494,7 @@ func _eval_entries(picked: Array, ids: Dictionary, t: float, ctx: CineContext) -
 	for id_ in ids:
 		ctx.camera_rig.erase(id_)
 		ctx.camera_noise.erase(id_)
+		ctx.camera_shake.erase(id_)
 	for e in picked:
 		var track: CineTrack = e.track
 		if track is CineEventTrack or not is_on(e) or track.is_missing() or not conditions_pass(e, ctx):

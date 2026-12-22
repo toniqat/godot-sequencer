@@ -25,6 +25,9 @@ const EMPTY_CLASSES: Array[StringName] = [&"Node3D", &"Node2D", &"Control", &"No
 @export var template: PackedScene
 ## spawn without a scene: a built-in class to instance ("CineCamera", an Empty's EMPTY_CLASSES).
 @export var spawn_class: StringName = &""
+## spawn without a scene: a node type the project registered (CineNodeType, by its name). Kept when
+## the type is not registered; nothing is spawned then.
+@export var spawn_type: String = ""
 ## possess of a node that only exists at runtime: a stand-in spawned in the editor preview only.
 @export var preview_template: PackedScene
 ## Initial transform of the stand-in, relative to the origin.
@@ -56,7 +59,7 @@ static func make(binding_id: StringName, binding_kind: Kind = Kind.POSSESS) -> C
 ## True for an Empty: a spawned bare node. The spawn bindings among its children are spawned under
 ## its node.
 func is_empty_node() -> bool:
-	return kind == Kind.SPAWN and template == null and EMPTY_CLASSES.has(spawn_class)
+	return kind == Kind.SPAWN and template == null and spawn_type == "" and EMPTY_CLASSES.has(spawn_class)
 
 
 ## True when only the game can give this binding its node (CinePlayer.bind()).

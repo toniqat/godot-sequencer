@@ -450,8 +450,8 @@ static func signature(seq: CineSequence, depth := 0) -> String:
 		return ""
 	var parts: PackedStringArray = []
 	for b in seq.all_bindings():
-		parts.append("%s|%d|%s|%s|%s|%s|%s|%s|%s" % [b.id, b.kind, var_to_str(b.lookup),
-				b.template.resource_path if b.template else "", b.spawn_class, b.adapter,
+		parts.append("%s|%d|%s|%s|%s|%s|%s|%s|%s|%s" % [b.id, b.kind, var_to_str(b.lookup),
+				b.template.resource_path if b.template else "", b.spawn_class, b.spawn_type, b.adapter,
 				b.preview_template.resource_path if b.preview_template else "",
 				b.children.map(func(c): return c.id if c != null else &""), b.enabled])
 		for t in b.tracks:

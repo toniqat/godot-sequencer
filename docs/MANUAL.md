@@ -16,7 +16,7 @@
 
 - 시퀀스 = 리소스 파일(`.tres`): 바인딩(움직일 대상), 트랙, 구간, 키.
 - `CinePlayer` 노드가 시퀀스를 **시간의 순수 함수**로 평가한다: 어느 시간으로 seek 해도 거기까지 재생한 것과 같다.
-- 바인딩 종류: possess(씬에 있는 노드를 경로로 찾음), spawn(재생 시작 때 만들고 끝에 해제), Empty(스폰한 노드를 묶는 빈 노드).
+- 바인딩 종류: possess(씬에 있는 노드를 경로로 찾음), spawn(재생 시작 때 만들고 끝에 해제), Empty Node(스폰한 노드를 묶는 빈 노드), 프로젝트가 등록한 노드 타입.
   게임에서 코드로 노드를 넣으려면 행 메뉴 > Bind at Runtime 을 켜고 `player.bind(id, node)`.
 - 게이트 마커: 게임 코드가 `open_gate(name)` 할 때까지 시간을 멈춘다. 이벤트: 시간이 지날 때 게임 코드를 이름으로 부른다.
 - 트랙 completion RESTORE 는 재생이 끝나면 원래 값으로 되돌린다.
@@ -25,7 +25,7 @@
 
 1. 플러그인 켜기 (Project Settings > Plugins > Cine Sequencer), 컷씬이 재생될 씬 열기.
 2. 하단 "Sequencer" 패널 > `New Sequence...` 로 파일 만들기 (예: `res://cutscenes/intro.tres`).
-3. 대상 추가: Scene 독에서 노드 선택 후 "+" > `Bind <노드>`, 또는 "+" > 씬 파일(spawn), 또는 "+" > Empty.
+3. 대상 추가: Scene 독에서 노드 선택 후 "+" > `Bind <노드>`, 또는 "+" > 씬 파일(spawn), 또는 "+" > Empty Node.
 4. 움직임: 노드를 3D 뷰에서 옮기고 S (트랜스폼 키). Auto key 를 켜면 옮기기만 해도 키가 생긴다. 바인딩 행의 "+" 로
    다른 트랙 (인스펙터 속성, Visibility, Attach, Event, Audio, Animation Player, 프로젝트 트랙).
 5. 카메라: "+" > `Camera (at the editor view)` (컷 포함). Pilot (Shift+P) 로 비행, Lock (Shift+C) 으로 컷 결과 보기.
@@ -52,8 +52,11 @@ player.queue_free()
 |---|---|
 | 구간 분할 / 트림 / 정렬, 시간 삽입 / 삭제, 키 시간 스케일, 리플 | 구간 / 룰러 메뉴, Ctrl+/ , Ctrl+`,` / `.`, 툴바 Ripple |
 | 폴더 | Add > Folder, 행 메뉴 > Folder, 행을 끌어 넣기 / 빼기. 아이콘 더블 클릭: 색 |
-| Empty (함께 움직이고 숨기는 묶음) | Add > Empty, 스폰한 노드나 카메라를 끌어 넣기. 안의 Transform 키는 Empty 기준 |
-| 프레임 선택 | 타임라인 우클릭 (흰 선). 메뉴가 그 프레임에 작용: `Add <트랙> at Frame N`, 붙여넣기, 분할, 마커 |
+| Empty Node (함께 움직이고 숨기는 묶음) | Add > Empty Node, 스폰한 노드나 카메라를 끌어 넣기. 안의 Transform 키는 Empty Node 기준 |
+| 프로젝트 전용 노드 | Add 메뉴에서 등록된 이름. 등록: `CineNodeType` 상속 + `CineRegistry.register_node` (애드온 README "Node types") |
+| 플레이헤드 옮기기 | 플레이헤드의 선이나 위쪽 오각형을 드래그 |
+| 카메라 쉐이크 | 카메라 행의 "+" > Camera > Shake. 그 카메라가 컷일 때만 흔들린다 |
+| 프레임 선택 | 타임라인 클릭 (흰 선). 우클릭 메뉴가 그 프레임에 작용: `Add <트랙> at Frame N`, 붙여넣기, 분할, 마커 |
 | 컷의 카메라 바꾸기 | 컷 우클릭 > Camera (씬의 `CineCamera` 를 고르면 바인딩까지) |
 | 마커 그룹, 숨기기 | 툴바 Markers (눈 아이콘, 우클릭 메뉴), 마커 우클릭 > Group |
 | 색 라벨 | 바인딩 / 트랙 행 메뉴 |

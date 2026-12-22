@@ -517,3 +517,15 @@ godot-sequencer/
   - Checked: 4.7 / 4.5 모두 282 시험 3444 검사 0 실패 (새 파일 `test_markers.gd`), 골든 PASS, headless 에디터 프로브 (메뉴, 바인딩, 폴더 노드,
     컷과 카메라, 마커 그룹, undo), 화면 캡처.
     Not checked: 실제 마우스 조작 (`CHECKLIST.md` F-7, F-8).
+- 2026-12-22: 추가하면 선택, 프레임 클릭, 카메라 Shake, 노드 타입 (사용자 요청, EDITOR 4 / 5, CAMERA 5.4, RUNTIME 6.4).
+  - 노드나 트랙을 추가 / 붙여넣기 / 복제하면 그 행이 선택된다. Empty 는 이름을 Empty Node 로, 아이콘은 늘 흰 원.
+  - 타임라인 왼쪽 클릭은 프레임 선택 (흰 선), 스크럽은 플레이헤드의 오각형이나 선을 끌 때만 (커브 창도). 마커 이름은 깃발 오른쪽.
+  - Shake 는 카메라 바인딩의 트랙이다. 진동도 컷 블렌드를 따라간다. `CineBuilder.shake()` 의 첫 인자가 카메라가 되었다.
+  - 새 확장 API `CineNodeType` (새 파일 `runtime/cine_node_type.gd`), `CineRegistry.register_node`, 예 `demo/nodes/`.
+  - 사용자 결정: 노드 타입은 정의 클래스 상속. 마스터 Shake 지원 제거 (변환 없음, 검사가 경고). Empty Node 는 한 항목 + 하위 메뉴
+    4종. 고른 프레임은 우클릭 메뉴에만 쓰고 단축키는 플레이헤드 기준.
+  - Checked: 4.7 / 4.5 모두 290 시험 3497 검사 0 실패 (새 파일 `test_node_types.gd`), 골든 PASS, headless 에디터 프로브 두 버전
+    (메뉴, 아이콘, 추가 후 선택), 타임라인 화면 캡처 (4.7). Not checked: 실제 마우스 조작 (`CHECKLIST.md` F-9).
+  - 발견 (고치지 않음, 이번 변경과 무관): 4.5 에서 `demo_world.tscn -- --quit` 가 종료 때 segfault. 변경 전 / 후 각각 50번 중 50번.
+    2026-12-21 의 "나지 않았다" 와 다르다. 재생과 기록은 끝난 뒤라 골든 판정에는 영향이 없다 (`TODO.md`).
+  - 골든을 4.7 과 4.5 로 동시에 돌리면 같은 `user://golden_run` 을 써서 실패할 수 있다. 차례로 돌린다.

@@ -13,14 +13,14 @@ func before_each() -> void:
 	requests.clear()
 
 
-## 4 s: one cut to cam (0..4), an impact_heavy shake 1.0..1.6 linked to haptics, a pulse at 2.0,
+## 4 s: one cut to cam (0..4), an impact_heavy shake of cam 1.0..1.6 linked to haptics, a pulse at 2.0,
 ## a rumble 3.0..3.5. noise: handheld on cam over the whole cut.
 func _build(noise := false, shake := true) -> CineSequence:
 	var b := CineBuilder.new(4.0, 30)
 	var cam := b.spawn_camera("cam", {"fov": 50.0, "transform": CAM_XF})
 	b.cut(0.0, cam)
 	if shake:
-		b.shake(1.0, 1.6, "impact_heavy", {"haptic": 1.0})
+		b.shake(cam, 1.0, 1.6, "impact_heavy", {"haptic": 1.0})
 	if noise:
 		b.noise(cam, 0.0, 4.0, "handheld_normal")
 	b.haptic_pulse(2.0, "heavy")
@@ -85,6 +85,56 @@ func test_shake_moves_camera_only_in_section() -> void:
 	p.seek(2.0)
 	near_xf(out_cam.global_transform, CAM_XF, 1e-5, "after the shake")
 	p.abort()
+
+
+## Two cameras, a shake on a over 0..4, cut from a to b at 2 s with a 1 s blend.
+func _two_cams(blend: float) -> CinePlayer:
+	var b := CineBuilder.new(4.0, 30)
+	var one := b.spawn_camera("one", {"transform": CAM_XF})
+	var two := b.spawn_camera("two", {"transform": CAM_XF})
+	b.cut(0.0, one)
+	b.cut(2.0, two).blend_in(blend)
+	b.shake(one, 0.0, 4.0, "earthquake", {"haptic": 1.0})
+	return _player(b.build())
+
+
+func test_shake_only_while_its_camera_is_cut_to() -> void:
+	var p := _two_cams(0.0)
+	p.seek(1.53)
+	ok(not out_cam.global_transform.is_equal_approx(CAM_XF), "the shaken camera")
+	var full: float = p.context().haptic_strong
+	ok(full > 0.0, "vibrates")
+	p.seek(2.53)
+	near_xf(out_cam.global_transform, CAM_XF, 1e-5, "the other camera is still")
+	near(p.context().haptic_strong, 0.0, 1e-9, "no vibration")
+	p.shake_scale = 0.0
+	p.seek(1.53)
+	near(p.context().haptic_strong, full, 1e-6, "shake_scale does not touch the vibration")
+	p.abort()
+	var q := _two_cams(1.0)
+	q.seek(2.0)
+	var start: float = q.context().haptic_strong
+	q.seek(2.5)
+	ok(q.context().haptic_strong > 0.0 and q.context().haptic_strong < start, "fades with the blend")
+	ok(not out_cam.global_transform.is_equal_approx(CAM_XF), "the shake too")
+	q.abort()
+
+
+func test_master_shake_does_not_play() -> void:
+	var seq := _build(false, false)
+	var tr := CineRegistry.create_track("Shake")
+	tr.sections.append(CineSection.make(1.0, 1.6))
+	tr.sections[0].params = {"preset": "impact_heavy", "haptic": 1.0}
+	seq.master_tracks.append(tr)
+	seq.ensure_ids()
+	var p := _player(seq)
+	p.seek(1.13)
+	near_xf(out_cam.global_transform, CAM_XF, 1e-5, "no shake")
+	p.abort()
+	var msgs: Array = load("res://addons/cine_sequencer/editor/validator.gd").check(seq)
+	eq(msgs.filter(func(m): return str(m.text).contains("Shake is on the master")).size(), 1, "the validator says so")
+	ok(load("res://addons/cine_sequencer/editor/commands.gd").track_fits(tr, true), "can be pasted on a camera")
+	ok(not load("res://addons/cine_sequencer/editor/commands.gd").track_fits(tr, false), "not on the master")
 
 
 func test_shake_seek_equals_play() -> void:
@@ -242,11 +292,11 @@ func test_event_impulse() -> void:
 func test_save_load() -> void:
 	var seq := _build(true)
 	var pat := CineShakePattern.shake_preset("explosion").duplicate(true)
-	seq.find_master("Shake").sections[0].params["pattern"] = pat
+	seq.find_binding(&"cam").find_track("Shake").sections[0].params["pattern"] = pat
 	var path := "user://test_camera_fx.tres"
 	eq(ResourceSaver.save(seq, path), OK, "saved")
 	var loaded: CineSequence = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
-	var sec: CineSection = loaded.find_master("Shake").sections[0]
+	var sec: CineSection = loaded.find_binding(&"cam").find_track("Shake").sections[0]
 	ok(sec.params.get("pattern") is CineShakePattern, "pattern resource kept")
 	eq(loaded.find_binding(&"cam").find_track("Noise").sections[0].params.get("preset"), "handheld_normal", "noise preset kept")
 	eq(loaded.find_master("Haptic").sections.size(), 2, "haptic sections kept")
@@ -260,8 +310,7 @@ func test_editor_add_tracks() -> void:
 	var noise: CineTrack = cmd.add_track(cam, "Noise")
 	eq(noise.sections.size(), 1, "Noise starts with a full section")
 	eq(noise.sections[0].params.get("preset"), "handheld_normal", "with the default preset")
-	cmd.sequence.master_tracks.erase(cmd.sequence.find_master("Shake"))
-	var shake: CineTrack = cmd.add_track(null, "Shake")
+	var shake: CineTrack = cmd.add_track(cam, "Shake")
 	eq(shake.sections.size(), 0, "Shake starts empty")
 	ok(shake is CineShakeTrack and noise is CineNoiseTrack, "built-in classes")
 	ur.free()

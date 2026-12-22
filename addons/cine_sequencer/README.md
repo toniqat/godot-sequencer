@@ -34,7 +34,7 @@ Plugins).
    edited scene from now on.
 3. Add what moves: select nodes in the Scene dock, then "+" > the selection (possessed bindings,
    found again by their path at play time); or "+" > a scene file (a spawnable, made at play start
-   and freed at the end); or an Empty (a bare node that groups spawned nodes). A node only the game
+   and freed at the end); or an Empty Node (a bare node that groups spawned nodes). A node only the game
    has: bind a scene node, then its row menu > "Bind at Runtime" (`player.bind(id, node)`).
 4. Animate: select a binding's node, move it in the 3D view and press S (key the transform) at
    different playhead times, or turn Auto key on and just move it. "+" on the binding row adds
@@ -82,16 +82,17 @@ player.queue_free()
 | `cine_sequence.gd` | `CineSequence` | The asset: length, fps, bindings, master tracks, markers, `format_version`, editor `pins` (outliner rows pinned to the top), `folders` (outliner folders, `CineFolder`; `all_folders`, `folder_of`, `folder_chains`; `migrate()` converts the former dictionaries), `marker_groups` (`marker_group_names`, `shown_markers`) and editor `labels` (colour labels), editor `play_range` / `selection_range`; `time_warp()` (its clock as a subsequence, cached) |
 | `cine_time_warp.gd` | `CineTimeWarp` | A sequence's clock against its time from its Time tracks (scope sequence): `clock_of`, `time_of`, `clock_length`, `scale_of` (at least `MIN_SCALE`), `fingerprint_of` |
 | `cine_folder.gd` | `CineFolder` | An outliner folder: name, colour, `items` (top level bindings, master tracks), `folders` (nested), `enabled` (read by playback: everything in it is off), `locked` (editor) |
-| `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene or built-in class; an Empty: `is_empty_node`, `EMPTY_CLASSES`), `runtime_bound` (the lookup is for the preview only), adapter, stand-in, enabled / locked for every track below it |
+| `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene, built-in class or a node type of the project (`spawn_type`); an Empty Node: `is_empty_node`, `EMPTY_CLASSES`), `runtime_bound` (the lookup is for the preview only), adapter, stand-in, enabled / locked for every track below it |
 | `cine_track.gd` | `CineTrack` | Track base: sections, enabled / locked, `removed_channels` (editor: channels the user removed) (the former `muted` loads as `enabled = not muted`), completion (keep / restore), mixer helper `mix()`; hooks `seeked`, `paused`, `ended` (stage 8) |
 | `cine_track_handler.gd` | `CineTrackHandler` | Behaviour of a project track type (extension API) |
+| `cine_node_type.gd` | `CineNodeType` | A node type of the project for sequences: name, menu path, icon, how the node is made, default tracks (extension API) |
 | `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params, `condition` |
 | `cine_condition.gd` | `CineCondition` | Conditions of tracks, sections and rows: `make` / `parse` / `to_text` ("a, !b"), `passes` (through the context's flags), `section_passes`, `row_condition`, `holds` (any flag reader), `flags_of` |
 | `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted). Curve tools: `ease_to_cubic` (an ease segment as the closest weighted cubic), `fit` (few keys within a tolerance of dense samples), `reduce_range` |
 | `cine_curve_filter.gd` | `CineCurveFilter` | Curve filters on the keys between two local times: `unwrap` (whole turns), `euler_filter` (YXZ rotation: turns and the equivalent flipped triple), `smooth` (Gaussian width in seconds, Butterworth cutoff in Hz, zero phase; range ends pinned when keys go on) |
 | `cine_marker.gd` | `CineMarker` | Label, gate, loop gate; colour, an editor comment, editor `group` / `hidden` |
 | `cine_ease.gd` | `CineEase` | Default easing presets |
-| `cine_registry.gd` | `CineRegistry` | Track types, adapters, eases, samplers, time sources; runs the project's register script |
+| `cine_registry.gd` | `CineRegistry` | Track types, node types, adapters, eases, samplers, time sources; runs the project's register script |
 | `cine_context.gd` | `CineContext` | Per playback state handed to tracks; `bid()` maps a subsequence's binding ids to their scoped / mapped ids (`target`, `adapter` go through it); `nested` / `nest_of` (spawned under an Empty), `folder_nodes` (editor preview); `speed` (the evaluated sequence's time against the wall clock, audio pitch follows it) |
 | `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order (order, depth, index); `read_binding_at` reads one binding at another time. Subsequences: Sub / Shot children flattened under `Scope`s (child time through the child's warp, origin * offset, scoped ids, own captured state), `gate_markers` / `hold_sections` / `skip_events` in root time (recomputed when a child's Time tracks change), `to_root`, cycle refusal |
 | `cine_player.gd` | `CinePlayer` | The player node |
@@ -117,7 +118,7 @@ player.queue_free()
 | `camera/cine_shake_pattern.gd` | `CineShakePattern` | A profile with an envelope (duration, blend in / out, decay) and haptic motor levels; presets `shake_preset(name)` |
 | `camera/cine_impulse.gd` | `CineImpulse` | `emit(pos, pattern, strength, radius)`: one-off shocks to every playing player and to listeners |
 | `camera/noise_track.gd` | `CineNoiseTrack` | Handheld noise of a camera binding (channels amplitude, frequency) |
-| `camera/shake_track.gd` | `CineShakeTrack` | Master: authored shakes on the cut result (channel scale), optional haptic link |
+| `camera/shake_track.gd` | `CineShakeTrack` | Camera binding: authored shakes of that camera (channel scale), optional haptic link; both blend with the cut |
 | `camera/rigs/cine_rig_track.gd` | `CineRigTrack` | Rig base: makes the camera value from its keys, blends by section weight, writes `ctx.camera_rig`; helpers for targets / sockets, level aiming, damping |
 | `camera/rigs/rig_rail_track.gd` | `CineRigRailTrack` | Rig Rail: ride a Path3D (position, offset, roll) |
 | `camera/rigs/rig_orbit_track.gd` | `CineRigOrbitTrack` | Rig Orbit: yaw / pitch / distance / height around a centre |
@@ -141,7 +142,7 @@ player.queue_free()
 | `range_bar.gd` | The bar under the timeline: playback start / view start fields, the range slider (thumb = the view: drag the middle to pan, an end to zoom, click outside to centre, double click = whole sequence; shows the playback range and the playhead), view end / playback end / sequence length fields. Refreshed when the timeline draws `timeline`: the timeline it follows (the curve window's own), default the panel's. |
 | `outliner.gd` | (Colours from `palette.gd`, sizes times `set_ui_scale`.) Rows of bindings, tracks, channel groups and channels (Transform > Position > X), sub tracks of laned tracks: expand, backgrounds by depth (top level bright, the rows right below less bright, deeper dark: `Rows.tier`), left block pin / lock / enable toggles (pin only on top level rows and master tracks: `Rows.can_pin`), right block previous key / key / next key on every row but folders (a group row: its channels, a channel row: one channel, a sub track: its section row; camera lock on camera rows); the buttons show for the selected node's rows and the row under the mouse only, a toggle that is on always (`family_rows`, `button_alpha`), pinned block at the top, "+" (no background, left of the right block) add track / sub track, add / remove channels (a track with channels, a group row), drag to reorder, into folders and Empties (`drop_target`), in-place rename (line edit over the name; sub tracks too). A binding row shows the name of the node it resolved to (scene node, or a preview spawnable / stand-in) and the icon of its class, a Property track its inspector name. Value field (`value_rect`, `value_channel`, `edit_value`: the channel's value at the playhead, dragged or typed, keyed through `key_values_live` / `key_values`) A second outliner (the curve window) sets `tl`, `focus`, `click_fn`. |
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label; a script category under its `class_name`, not its file name): Property track names, the "Property" menu and the class rows of the outliner (`track_groups`) |
-| `timeline_view.gd` | Ruler (labels at the bottom, minor ticks (`_minor_count`), playhead (a tall pentagon at the top pointing down at its line, the current frame in white beside it, `_draw_playhead`), negative times too, the playback range's green / red handles at the bottom, dragged directly: one undo step; marker flags at the top; the picked frame of a right click, a white line), playback range lines over the lanes, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping (by the snap menu options: `snap_option`, `SNAP_DEFAULTS`; the playhead follows dragged keys), `set_view` / `view_end` / `play_bounds` / `range_value`, UE style mouse (wheel scrolls rows, Shift pans, Ctrl zooms eased; right / middle drag pans, right click menu on release, middle click keys), jump targets (`nav_times`, `next_time`), the view following the playhead (`follow_time`). Look: colours from `palette.gd`, sizes times `set_ui_scale`; key shape by interpolation (`_draw_key`), whole-sequence sections as bands (`is_band`), hover on keys / edges / ease corners / range handles (`_hover`), drag tooltip (`_tip`), hatched locked rows. Binding rows: summary keys (`row_keys`, `_summary_keys`) and the layer bar (`layer_bar`, drag: move / scale through `Commands.retime_live`); key bars between equal keys (`key_bars`). Section drags: Ctrl + edge scales the time, Alt + body slips (`clip_in`). The selection range (`selection_bounds`, `keys_in_time`), marker tooltips (`_get_tooltip`) `ruler_only` / `on_scroll` for the curve window's timeline. |
+| `timeline_view.gd` | Ruler (labels at the bottom, minor ticks (`_minor_count`), playhead (a tall pentagon at the top pointing down at its line, the current frame in white beside it, `_draw_playhead`), negative times too, the playback range's green / red handles at the bottom, dragged directly: one undo step; marker flags at the top with the names right of them (`marker_name_rect`); the frame a click picked, a white line; only a drag of the playhead scrubs, `on_playhead`), playback range lines over the lanes, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping (by the snap menu options: `snap_option`, `SNAP_DEFAULTS`; the playhead follows dragged keys), `set_view` / `view_end` / `play_bounds` / `range_value`, UE style mouse (wheel scrolls rows, Shift pans, Ctrl zooms eased; right / middle drag pans, right click menu on release, middle click keys), jump targets (`nav_times`, `next_time`), the view following the playhead (`follow_time`). Look: colours from `palette.gd`, sizes times `set_ui_scale`; key shape by interpolation (`_draw_key`), whole-sequence sections as bands (`is_band`), hover on keys / edges / ease corners / range handles (`_hover`), drag tooltip (`_tip`), hatched locked rows. Binding rows: summary keys (`row_keys`, `_summary_keys`) and the layer bar (`layer_bar`, drag: move / scale through `Commands.retime_live`); key bars between equal keys (`key_bars`). Section drags: Ctrl + edge scales the time, Alt + body slips (`clip_in`). The selection range (`selection_bounds`, `keys_in_time`), marker tooltips (`_get_tooltip`) `ruler_only` / `on_scroll` for the curve window's timeline. |
 | `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then master tracks (a top level row each, Camera Cut first), folders (stage 8) with what is in them, bindings, then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; a collapsed laned track is one row of one lane height (`merged`) that draws `merged_spans` (its clips' time spans joined), nothing to click or drag on it; `tier` (background shade by depth) and `can_pin`; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); channels removed by the user left out, `channel_menu` (what the channels "+" lists); key times of a track or of one channel; the row filters (`isolate`, `scene_only` / `scene_bindings`, `only_keyed`, `has_content`), combined with the search text. The Camera Cut track is one row at the top of its level (`THUMB_H`, no sub rows). `lane_name`: a sub track's name |
 | `validator.gd` | Sequence checks (stage 8, DESIGN_EDITOR 12): `check(seq, resolve)` -> messages {level, text, binding, track, section, marker, t}, `scene_resolver`, `count`, `format`. Pure, unit tested |
 | `validate_cli.gd` | Headless check: `godot --headless --path . -s res://addons/cine_sequencer/editor/validate_cli.gd -- [dir or file ...]` (default res://), one line per message, exit code 1 on errors |
@@ -315,7 +316,9 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   to the node are not rewritten, unlike a rename in the Scene dock). A Property track reads as in
   the inspector ("Light > Energy" for `light_energy`) with the icon of its value type; a track
   renamed by the user keeps that name.
-- **Timeline** (right): click or drag the ruler to scrub. Keys: click, Shift / Ctrl to add / toggle,
+- **Timeline** (right): a click picks the frame under the mouse (a white
+  line, see "Selected frame"). To scrub, drag the playhead: its head at the top or its line (in the
+  curve editor too). Keys: click, Shift / Ctrl to add / toggle,
   drag to move, Alt + drag to copy, drag in empty space (or over an unselected section that covers
   the whole sequence) to box select. Sections: click to select, drag to move (up / down changes
   the row; a section that covers the whole sequence moves only once selected), drag an end to trim (content stays in place), Ctrl + drag an end to scale the
@@ -323,7 +326,7 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   under fixed edges (`clip_in` changes), drag a top corner left / right for ease in /
   out (the blend of the section: the handles show on selected sections and on clips).
   Markers: right click the ruler (or double click the marker strip) to add, drag the flag at the top
-  of the ruler or the name to move, right click for the kind (label, gate, loop gate), a colour and
+  of the ruler or the name right of it to move, right click for the kind (label, gate, loop gate), a colour and
   a group; a marker's comment (inspector) shows when hovering it. The
   selection range (I / O at the playhead, or the ruler's right click menu) is a blue band besides
   the playback range: the ruler menu selects the keys inside it or loops playback over it. Esc or right click cancels a drag. Mouse as UE5 Sequencer: the wheel scrolls
@@ -397,10 +400,10 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   time for one frame, so the 3D view flickers while they render. They render again 0.4 s after an
   edit, an undo or a zoom (only those in view, not while playing, dragging or piloting); right
   click a cut > "Refresh thumbnails" after changing the scene some other way.
-- **Selected frame**: a right click in the timeline picks the frame under the mouse: a white line,
-  its number left of the time field over the outliner. The playhead stays. The menu acts on that
-  frame: "Add <track> at Frame N" (a key, a cut or a section with the node's value there), paste,
-  split, trim, align, markers. A left click in the timeline clears it.
+- **Selected frame**: a click in the timeline (left or right) picks the frame under the mouse: a white line,
+  its number left of the time field over the outliner. The playhead stays; dragging on the
+  ruler moves the line. The right click menu acts on that frame, shortcuts act at the playhead: "Add <track> at Frame N" (a key, a cut or a section with the node's value there), paste,
+  split, trim, align, markers. Dragging a key or a section clears it.
 - **Camera cut blending**: right click a cut > "Blending". With it on, the top corners of the cut
   set its blend: the left one blends in from the cut before it (from the game camera on the
   first cut), the right one of the last cut blends out to the game camera. Off (the default),
@@ -461,7 +464,9 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
   does not play in the game either. Removing a folder keeps its contents. While
   the preview runs the Scene dock has a node per folder under `_CinePreview`, nested the same way, with
   the nodes the sequence makes in it; nodes of the scene stay where they are. Colour Label tints binding and track rows.
-- **Empties**: Add > Empty makes a bare Node3D / Node2D / Control / Node. Drag spawned nodes (cameras,
+- **Adding selects**: a new node, camera or track (pasted and duplicated ones too) is selected, the rows
+  above it opened.
+- **Empty Nodes**: Add > Empty Node makes a bare Node3D / Node2D / Control / Node. Drag spawned nodes (cameras,
   scenes, other Empties) into it: they become its children in the game too, so its Transform moves
   them and its Visible hides them. Their own Transform keys are relative to it, so a node jumps when
   the Empty is not at the origin. Nodes of the scene cannot go in: use an Attach track.
@@ -516,10 +521,11 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
   added before cut blends, so it shows only while the camera is cut to. Section `preset`
   (`handheld_normal`...) or `profile` (a `CineNoiseProfile`), `seed`; keyable `amplitude` /
   `frequency` multipliers. Not scaled by `shake_scale` unless the track's `follows_shake_scale`.
-- **Shake** (master track, "Camera > Shake"): each section plays a pattern from its start on top of
-  the cut result. `preset` (`impact_light`, `impact_heavy`, `explosion`, `rumble`, `earthquake`) or
+- **Shake** (track on a camera binding, "+ > Camera > Shake"): each section plays a pattern from its
+  start on that camera, added before cut blends, so it shows (and vibrates) only while the camera is cut to. `preset` (`impact_light`, `impact_heavy`, `explosion`, `rumble`, `earthquake`) or
   `pattern` (a `CineShakePattern`), `strength`, `seed`, keyable `scale`. Enter adds a section at the
-  playhead. Seek and play give the same picture.
+  playhead. Seek and play give the same picture. A Shake track on the master (older sequences)
+  no longer plays, Check reports it: Copy track, then Paste tracks on the camera.
 - **Impulse**: `CineImpulse.emit(world_pos, "explosion", strength, radius)` from game code, or an
   Event key with `impulse` / `strength` / `radius`. Not replayed by a seek.
 - **Haptics** are a separate output that can follow a shake: set a Shake section's `haptic` (0..1)
@@ -533,7 +539,7 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
 ```gdscript
 player.shake_scale = settings.screen_shake      # 0..1
 player.haptic_scale = settings.vibration        # 0..1, independent
-b.shake(2.0, 2.6, "impact_heavy", {haptic = 1.0})
+b.shake(cam, 2.0, 2.6, "impact_heavy", {haptic = 1.0})
 b.noise(cam, 0.0, 6.0, "handheld_mild")
 b.haptic_pulse(3.0, "heavy")
 b.haptic_rumble(4.0, 5.0, 0.4, 0.2)
@@ -605,6 +611,7 @@ CineRegistry.register_track(PoseHandler, {name = "Pose", menu = "Character/Pose"
 # tracks), section_defaults = {ease_in = 0.2} (fields / params of a section the editor adds),
 # icon = "Animation" (name of an editor theme icon for the outliner row), inspector =
 # "Humanoid/Anim" (class / inspector group the outliner shows the track under)
+CineRegistry.register_node(VeilType)                     # a node for sequences, see "Node types"
 CineRegistry.register_adapter(&"character", func(node, ctx): return CharacterWrapper.new(node))
 CineRegistry.register_ease(&"in_out", MyEasing.in_out)   # override a default preset
 CineRegistry.register_sampler(&"character", func(target): return {...})
@@ -651,6 +658,30 @@ for a selected section (stored in `section.params`), the item Dictionary for a s
 `$cameras` and `$eases` are filled in by the editor. Return the same list for both when the track
 has no item keys (a dialogue line is its section): the editor then keys such a track by adding a
 section.
+
+### Node types
+
+Nodes a project makes only for its cutscenes (a screen veil, a prop, an effect) can be offered in the
+sequencer's Add menu next to Empty Node and Camera. Describe the node with a `CineNodeType` and
+register it; the node itself can be of any class and knows nothing of the sequencer:
+
+```gdscript
+@tool
+extends CineNodeType
+
+func type_name(): return "Veil"            # stored in the sequence, do not rename it (or see aliases())
+func menu_path(): return "Screen/Veil"     # "/" makes a submenu. Default: type_name()
+func icon(): return "ColorRect"            # an editor icon name or a Texture2D. Default: the node's class
+func source(): return preload("res://cine/veil.tscn")   # a scene, a script or a class name
+func default_tracks(): return [{type = "Property", property = "color", value = Color.BLACK}]
+```
+
+Override `create()` instead of `source()` to build the node in code. The sequence spawns the node at
+its start and frees it at the end, as any spawnable; it can go in an Empty Node. The sequence stores
+only the name (`CineBinding.spawn_type`): where the type is not registered it still loads, keeps the
+tracks and spawns nothing (Check reports it). The node's script needs `@tool` to show in the preview.
+`CineBuilder.spawn_node(id, "Veil")` makes one from code (without the default tracks). Example:
+`demo/nodes/`.
 
 Project tracks receive the binding's adapter object. The built-in node tracks (Transform, Property,
 Visibility, Attach, Spawn, Reference) always receive the node itself, so they work on bindings that

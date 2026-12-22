@@ -40,14 +40,20 @@ static func check(seq: CineSequence, resolve: Callable = Callable()) -> Array:
 					out.append(_msg(ERROR, "Binding '%s' is required and is not found in the scene (no lookup match, no preview stand-in)" % _bname(b), bx))
 				elif not b.lookup.is_empty():
 					out.append(_msg(WARNING, "Binding '%s' is not found in the scene" % _bname(b), bx))
-		if b.kind == CineBinding.Kind.SPAWN and b.template == null and b.spawn_class == &"":
+		if b.kind == CineBinding.Kind.SPAWN and b.template == null and b.spawn_class == &"" and b.spawn_type == "":
 			out.append(_msg(ERROR, "Spawnable '%s' has no scene or class to spawn" % _bname(b), bx))
+		if b.kind == CineBinding.Kind.SPAWN and b.template == null and b.spawn_type != "" and CineRegistry.node_type(b.spawn_type) == null:
+			out.append(_msg(WARNING, "Node type '%s' of '%s' is not registered (its data is kept, nothing is spawned)" % [b.spawn_type, _bname(b)], bx))
 	# Tracks and sections.
 	for tr in _all_tracks(seq):
 		var b := _binding_of(seq, tr)
 		var tx := {"binding": b, "track": tr}
 		if tr.is_missing():
 			out.append(_msg(WARNING, "Track type '%s' is not registered (its data is kept)" % tr.type, tx))
+			continue
+		if tr is CineShakeTrack and b == null:
+			# One message for the track, not one per section.
+			out.append(_msg(WARNING, "Shake is on the master and does not play: copy the track and paste it on the camera it shakes", tx))
 			continue
 		for s: CineSection in tr.sections:
 			if s == null:

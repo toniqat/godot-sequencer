@@ -70,6 +70,9 @@ var game_camera_at_start: CineCameraState
 ## Camera binding id -> CineShakeOffset of its Noise tracks this frame (the Camera Cut track adds
 ## it to that camera's value). Cleared before every evaluation.
 var camera_noise: Dictionary = {}
+## Camera binding id -> {offset: CineShakeOffset, haptic: Vector2 (weak, strong)} of its Shake tracks
+## this frame, used and cleared as camera_noise.
+var camera_shake: Dictionary = {}
 ## Camera binding id -> CineCameraState made by its rig tracks this frame (DESIGN_CAMERA 4). The
 ## Camera Cut track uses it instead of the camera node's own value. Cleared before every
 ## evaluation.

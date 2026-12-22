@@ -9,6 +9,8 @@ var near := 0.05
 var far := 4000.0
 var focus_distance := 10.0
 var aperture := 0.0
+## Pad motor levels (weak, strong) of the camera's shakes this frame: they blend with the cut.
+var haptic := Vector2.ZERO
 
 
 func copy() -> CineCameraState:
@@ -19,6 +21,7 @@ func copy() -> CineCameraState:
 	s.far = far
 	s.focus_distance = focus_distance
 	s.aperture = aperture
+	s.haptic = haptic
 	return s
 
 
@@ -40,6 +43,7 @@ static func blend(a: CineCameraState, b: CineCameraState, w: float) -> CineCamer
 	s.far = lerpf(a.far, b.far, w)
 	s.focus_distance = lerpf(a.focus_distance, b.focus_distance, w)
 	s.aperture = lerpf(a.aperture, b.aperture, w)
+	s.haptic = a.haptic.lerp(b.haptic, w)
 	return s
 
 

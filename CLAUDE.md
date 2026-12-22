@@ -20,7 +20,7 @@ UE5 레벨 시퀀서 / Unity Timeline 방식의 Godot 컷씬 시퀀서 플러그
 | `addons/cine_sequencer/runtime/camera/` | `CineCamera`, 카메라 컷, 노이즈 / 쉐이크, `rigs/` 리그 트랙 | 위와 같음, `docs/DESIGN_CAMERA.md` |
 | `addons/cine_sequencer/editor/` | 에디터 전용 (export 제외): 패널, 타임라인, 아웃라이너, 커브, 미리보기 | 위와 같음, `docs/DESIGN_EDITOR.md` |
 | `addons/cine_tools/` | 개발 전용: Take Recorder, 골든 비교 | `addons/cine_tools/README.md`, `docs/TOOLS.md` |
-| `demo/` | 플러그인을 쓰는 프로젝트의 예: 프로젝트 트랙, 캐릭터 어댑터, 데모 컷씬 | `demo/README.md` |
+| `demo/` | 플러그인을 쓰는 프로젝트의 예: 프로젝트 트랙과 노드 타입, 캐릭터 어댑터, 데모 컷씬 | `demo/README.md` |
 | `tests/` | headless 단위 시험, 골든 회귀, 시험용 씬과 대역 | `tests/README.md` |
 | `docs/` | 계획, 설계, 진행 기록 (한국어) | `docs/README.md` (문서 지도) |
 | `.github/`, `.gitattributes` | 태그 `vX.Y.Z` 릴리스, Asset Library 에 넣을 범위 | `addons/cine_sequencer/README.md` "Updating" |
@@ -53,6 +53,7 @@ CineTrack -> CineSection -> CineChannel (숫자 키) / items (그 밖의 키)
 | 평가 순서, 켜기 / 끄기, 서브시퀀스 | `runtime/cine_evaluator.gd`, `runtime/cine_time_warp.gd` |
 | 기본 트랙 추가 | `runtime/tracks/` + `runtime/cine_registry.gd` 등록, 아이콘과 색은 `editor/panel.gd` / `editor/timeline_view.gd` |
 | 프로젝트 트랙 (확장 API) | `runtime/cine_track_handler.gd`, 예: `demo/tracks/`, `demo/demo_register.gd` |
+| 프로젝트 전용 노드 (Add 메뉴, 확장 API) | `runtime/cine_node_type.gd`, 예: `demo/nodes/`, `demo/demo_register.gd` |
 | 편집 명령 (undo 되는 모든 것) | `editor/commands.gd` |
 | 아웃라이너 행의 구성, 순서, 필터, 폴더, 핀 | `editor/rows.gd` |
 | 아웃라이너 그리기, 버튼, 드래그 앤 드롭, 이름 편집 | `editor/outliner.gd` |

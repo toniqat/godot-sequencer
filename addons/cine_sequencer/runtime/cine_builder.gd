@@ -107,6 +107,14 @@ func spawn(id: StringName, template: PackedScene, opts := {}) -> CineBinding:
 	return b
 
 
+## A spawnable of a node type the project registered (CineRegistry.register_node), without its
+## default tracks. opts: name, adapter, parent.
+func spawn_node(id: StringName, type_name: String, opts := {}) -> CineBinding:
+	var b := spawn(id, null, opts)
+	b.spawn_type = type_name
+	return b
+
+
 ## A spawnable CineCamera. opts: fov, transform (keys at 0 for position / rotation), roll,
 ## focus_distance, aperture (keys at 0; aperture > 0 turns depth of field on).
 func spawn_camera(id: StringName, opts := {}) -> CineBinding:
@@ -320,14 +328,18 @@ func call_method(binding: CineBinding, t: float, method: String, args := [], opt
 
 # --- shake, noise and haptics --------------------------------------------------------------------
 
-## A camera shake on the master Shake track from start to end. pattern: a preset name
+## A shake on a camera binding from start to end (seen while the camera is cut to). pattern: a preset name
 ## (CineShakePattern.SHAKE_PRESETS) or a CineShakePattern. opts: strength, seed, haptic (0..1:
 ## the pad motors follow the shake), and section fields (ease_in...).
-##   b.shake(2.0, 2.6, "impact_heavy", {haptic = 1.0}).channel_key(&"scale", 2.0, 1.5)
-func shake(start: float, end: float, pattern: Variant, opts := {}) -> SectionHandle:
+##   b.shake(cam, 2.0, 2.6, "impact_heavy", {haptic = 1.0}).channel_key(&"scale", 2.0, 1.5)
+func shake(camera: CineBinding, start: float, end: float, pattern: Variant, opts := {}) -> SectionHandle:
+	var tr: CineTrack = camera.find_track("Shake")
+	if tr == null:
+		tr = CineRegistry.create_track("Shake")
+		camera.add_track(tr)
 	var o := opts.duplicate()
 	o["pattern" if pattern is CineShakePattern else "preset"] = pattern if pattern is CineShakePattern else str(pattern)
-	return TrackHandle.new(self, _master("Shake")).section(start, end, o)
+	return TrackHandle.new(self, tr).section(start, end, o)
 
 
 ## Handheld noise on a camera binding from start to end. profile: a preset name

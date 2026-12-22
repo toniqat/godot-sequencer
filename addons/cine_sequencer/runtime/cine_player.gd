@@ -430,6 +430,7 @@ func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 	_ctx.mode = mode
 	_update_origin()
 	_ctx.camera_noise.clear()
+	_ctx.camera_shake.clear()
 	_ctx.camera_rig.clear()
 	_ctx.simulate = simulate_damping
 	_ctx.show_shake = not in_editor or editor_shake
@@ -437,6 +438,9 @@ func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 	_ctx.haptic_weak = 0.0
 	_ctx.haptic_strong = 0.0
 	_evaluator.evaluate(t, _ctx)
+	if _ctx.camera_out != null:
+		_ctx.haptic_weak += _ctx.camera_out.haptic.x
+		_ctx.haptic_strong += _ctx.camera_out.haptic.y
 	_apply_impulses()
 	_write_camera()
 	if mode == CineContext.Mode.PLAY and _playing and not in_editor:
@@ -604,6 +608,15 @@ func _make_adapter(b: CineBinding, node: Node, id: StringName = &"") -> void:
 func _instance_spawn(b: CineBinding) -> Node:
 	if b.template != null:
 		return b.template.instantiate()
+	if b.spawn_type != "":
+		var nt := CineRegistry.node_type(b.spawn_type)
+		if nt == null:
+			push_warning("CinePlayer: node type '%s' of binding '%s' is not registered" % [b.spawn_type, b.id])
+			return null
+		var made := nt.create()
+		if made == null:
+			push_error("CinePlayer: node type '%s' made no node" % b.spawn_type)
+		return made
 	if b.spawn_class == &"CineCamera":
 		return CineCamera.new()
 	if b.spawn_class != &"" and ClassDB.can_instantiate(b.spawn_class):

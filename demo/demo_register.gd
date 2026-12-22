@@ -1,6 +1,6 @@
 @tool
 extends RefCounted
-## The demo project's registration with the sequencer (DESIGN_RUNTIME 6): project tracks, the
+## The demo project's registration with the sequencer (DESIGN_RUNTIME 6): project tracks, a node type, the
 ## character adapter, the project's eases and the recorder sampler.
 ##
 ## Called once by the game at startup (demo_world.gd) and by the editor plugin through the
@@ -11,6 +11,7 @@ const DemoEase := preload("res://demo/demo_ease.gd")
 const AnimationTrack := preload("res://demo/tracks/animation_track.gd")
 const DialogueTrack := preload("res://demo/tracks/dialogue_track.gd")
 const FadeTrack := preload("res://demo/tracks/fade_track.gd")
+const VeilType := preload("res://demo/nodes/veil_type.gd")
 
 
 static func register() -> void:
@@ -23,6 +24,7 @@ static func register() -> void:
 			binding_filter = func(node: Node) -> bool: return node is Label})
 	CineRegistry.register_track(FadeTrack, {name = "Fade", menu = "UI/Fade", order = 20,
 			binding_filter = func(node: Node) -> bool: return node is CanvasItem})
+	CineRegistry.register_node(VeilType)
 	CineRegistry.register_adapter(&"character", func(node: Node, ctx: CineContext) -> Object:
 		return character_adapter(node, ctx))
 	for n in DemoEase.NAMES:
