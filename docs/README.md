@@ -542,3 +542,8 @@ godot-sequencer/
     (Scene 독 표시를 끄면 0건, 멈추거나 닫히지는 않음). 키가 아주 많은 화면의 그리기는 아직 한 프레임을 넘는다.
   - Checked: 4.7 / 4.5 모두 300 시험 4503 검사 0 실패 (새 파일 `test_editor_perf.gd`), 골든 PASS, headless 에디터에서 무작위
     조작 40초씩 (4.7 시드 여러 개, 4.5 하나). Not checked: 실제 화면과 마우스 (`CHECKLIST.md` F-10).
+- 2026-12-22: 에디터를 닫을 때마다 나오던 "Pilot off" 로그 수정 (사용자 요청).
+  - 원인: 종료 때 `viewport_lock.gd` `shutdown()` 이 Pilot 상태와 관계없이 `set_pilot(false)` 를 불렀고 그때마다 출력했다.
+    headless `--import` / `--export-*` 에서도 나왔다. 이제 켜져 있던 Pilot 을 끌 때만 출력한다.
+  - Checked: 4.7 / 4.5 모두 301 시험 4507 검사 0 실패, headless `--import` (4.5) 에서 로그 없음. 골든은 돌리지 않음 (재생과 무관).
+    Not checked: 실제 에디터에서 Pilot 켜고 끄기.

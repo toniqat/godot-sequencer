@@ -2351,3 +2351,34 @@ func test_rebound_shortcuts() -> void:
 	space.keycode = KEY_SPACE
 	eq(Shortcuts.action_with(space, custom), "play", "the others keep the table")
 	eq(Shortcuts.custom_from(func(a): return null), {}, "not registered: none")
+
+
+## The Pilot without an editor: a plain camera stands in for the editor view.
+class FakeLock extends "res://addons/cine_sequencer/editor/viewport_lock.gd":
+	var cam: Camera3D
+
+	func editor_camera() -> Camera3D:
+		return cam
+
+
+## Closing the editor turns Pilot off: it says so only when Pilot was on (headless exports printed it).
+func test_pilot_off_logs_only_when_it_was_on() -> void:
+	var lock := FakeLock.new()
+	var said: Array[String] = []
+	lock.log_fn = func(msg: String) -> void: said.append(msg)
+	lock.cam = Camera3D.new()
+	lock.pilot_target = Camera3D.new()
+	tree.root.add_child(lock.cam)
+	tree.root.add_child(lock.pilot_target)
+	lock.cam.fov = 50.0
+	lock.pilot_target.fov = 30.0
+	lock.set_pilot(false)
+	eq(said.size(), 0, "silent when Pilot was off")
+	lock.set_pilot(true)
+	near(lock.cam.fov, 30.0, 1e-4, "looks through the target")
+	lock.set_pilot(false)
+	lock.set_pilot(false)
+	eq(said.count("Pilot off"), 1, "said once")
+	near(lock.cam.fov, 50.0, 1e-4, "fov put back")
+	lock.cam.free()
+	lock.pilot_target.free()

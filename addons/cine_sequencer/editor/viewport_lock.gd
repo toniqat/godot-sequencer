@@ -67,6 +67,7 @@ func set_pilot(on: bool) -> void:
 	if on and not is_pilot_target(pilot_target):
 		_log("Pilot: %s is not a camera" % pilot_target.name)
 		return
+	var was_on := _pilot_on
 	_pilot_on = on
 	if on:
 		# Look through the target once. _view_before is where the view snaps back to.
@@ -82,7 +83,8 @@ func set_pilot(on: bool) -> void:
 		if _saved_fov > 0.0 and cam != null:
 			cam.fov = _saved_fov
 		_saved_fov = -1.0
-		_log("Pilot off")
+		if was_on:
+			_log("Pilot off")
 
 
 func is_piloting() -> bool:
