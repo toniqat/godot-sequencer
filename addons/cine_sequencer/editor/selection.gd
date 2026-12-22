@@ -9,9 +9,44 @@ extends RefCounted
 
 signal changed
 
+
+## A set of keys with same_key() as its equality: has() looks at a few buckets, not at every key.
+class KeySet:
+	extends RefCounted
+	const BUCKET := 1e-4   # same_key()'s tolerance: an equal key is in the same or the next bucket
+	var _map: Dictionary = {}
+
+	func _init(from: Array = []) -> void:
+		for k in from:
+			add(k)
+
+	func add(k: Dictionary) -> void:
+		var id := [k.section, k.channel, k.item, floori(float(k.t) / BUCKET)]
+		if _map.has(id):
+			_map[id].append(float(k.t))
+		else:
+			_map[id] = [float(k.t)]
+
+	func has(k: Dictionary) -> bool:
+		if _map.is_empty():
+			return false
+		var t := float(k.t)
+		var b := floori(t / BUCKET)
+		for i in [b, b - 1, b + 1]:
+			for x in _map.get([k.section, k.channel, k.item, i], []):
+				if absf(x - t) < BUCKET:
+					return true
+		return false
+
+
 const Rows := preload("res://addons/cine_sequencer/editor/rows.gd")
 
-var keys: Array = []
+## Assign a new array to change it from outside (the lookup of has_key() follows the assignment).
+var keys: Array = []:
+	set(v):
+		keys = v
+		_set = null
+var _set: KeySet                  # keys as a set, made on use
 var sections: Array = []          # CineSection
 var markers: Array = []           # CineMarker
 ## Last clicked row target: a CineTrack, a CineBinding or null. Setting track clears sub and folder.
@@ -43,15 +78,21 @@ static func same_key(a: Dictionary, b: Dictionary) -> bool:
 
 
 func has_key(k: Dictionary) -> bool:
-	for x in keys:
-		if same_key(x, k):
-			return true
-	return false
+	if _set == null:
+		_set = KeySet.new(keys)
+	return _set.has(k)
 
 
 func add_key(k: Dictionary) -> void:
-	if not has_key(k):
-		keys.append(k)
+	add_keys([k])
+
+
+## Adds several keys, one change signal.
+func add_keys(ks: Array) -> void:
+	for k in ks:
+		if not has_key(k):
+			keys.append(k)
+			_set.add(k)
 	changed.emit()
 
 
@@ -59,9 +100,11 @@ func toggle_key(k: Dictionary) -> void:
 	for i in keys.size():
 		if same_key(keys[i], k):
 			keys.remove_at(i)
+			_set = null
 			changed.emit()
 			return
 	keys.append(k)
+	_set = null
 	changed.emit()
 
 
@@ -96,6 +139,7 @@ func select_marker(m: CineMarker, additive := false) -> void:
 
 func clear(emit := true) -> void:
 	keys.clear()
+	_set = null
 	sections.clear()
 	markers.clear()
 	if emit:

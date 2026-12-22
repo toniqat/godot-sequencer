@@ -36,6 +36,7 @@ var _wanted: Array = []
 var _wanted_keys: Dictionary = {}
 var _quiet := 0.0
 var _busy := false
+var _job: Dictionary = {}          # the thumbnail being rendered while _busy
 
 
 func _ready() -> void:
@@ -50,6 +51,13 @@ func _ready() -> void:
 	_vp.add_child(_cam)
 	add_child(_vp)
 	_cam.current = true
+
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_post_draw.is_connected(_on_drawn):
+		RenderingServer.frame_post_draw.disconnect(_on_drawn)
+	_busy = false
+	_job = {}
 
 
 ## Width / height of a thumbnail: the project's viewport aspect.
@@ -148,10 +156,17 @@ func _render(job: Dictionary) -> void:
 	_cam.make_current()
 	_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_busy = true
-	await RenderingServer.frame_post_draw
+	_job = job
+	# Not await: a window that is not drawn (minimized) never emits it, and a coroutine still waiting
+	# when the editor closes keeps the scene's World3D and the sequence (4.5 crashed at exit).
+	RenderingServer.frame_post_draw.connect(_on_drawn, CONNECT_ONE_SHOT)
+
+
+func _on_drawn() -> void:
+	var s: CineSection = _job.section
+	var frame: int = _job.frame
 	_busy = false
-	if not is_instance_valid(_vp):
-		return
+	_job = {}
 	var img := _vp.get_texture().get_image()
 	# Back to the playhead before anything else draws.
 	if preview.is_ready():

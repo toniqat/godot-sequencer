@@ -38,6 +38,7 @@ var range_b := -1.0
 
 var _root: Node
 var _signature := ""
+var _order := 0                    # order_sig() of the session
 var _time := 0.0
 var _suspended := false
 ## Preview nodes owned by the scene root for now (see set_scene_owned).
@@ -146,6 +147,7 @@ func open(seq: CineSequence, root: Node, scene_player: CinePlayer) -> void:
 	if not player.evaluated.is_connected(_on_player_evaluated):
 		player.evaluated.connect(_on_player_evaluated)
 	_signature = signature(seq)
+	_order = order_sig(seq)
 	_time = 0.0
 	seek(0.0)
 
@@ -335,11 +337,15 @@ func _reseek(t: float) -> void:
 # --- edits and saving ------------------------------------------------------------------------------
 
 ## After an edit: re-evaluate, or start a new session when the structure changed (bindings, tracks,
-## property paths: what the session resolved and captured at its start).
+## property paths: what the session resolved and captured at its start). When only the order changed,
+## the session goes on with the new order (no respawn, no hitch).
 func refresh() -> void:
 	if not is_ready() or _suspended:
 		return
 	var sig := signature(sequence)
+	var order := order_sig(sequence)
+	var moved := order != _order
+	_order = order
 	if sig != _signature:
 		_signature = sig
 		var was_playing := is_playing()
@@ -350,6 +356,8 @@ func refresh() -> void:
 			player.play(_time)
 		time_changed.emit(from_root(_time))   # the focus scope is new
 		return
+	if moved:
+		player.reorder()
 	player.seek(_time)
 
 
@@ -428,8 +436,9 @@ func _mark_owned() -> void:
 		_own(ctx.spawned[id])
 
 
-func _own(n: Node) -> void:
-	if n == null or not is_instance_valid(n) or not n.is_inside_tree() or not _root.is_ancestor_of(n):
+## n: untyped, a node the user deleted may be freed already.
+func _own(n: Variant) -> void:
+	if not is_instance_valid(n) or not n.is_inside_tree() or not _root.is_ancestor_of(n):
 		return
 	if not _marked.has(n):
 		_marked.append(n)
@@ -444,38 +453,87 @@ func _release_marked() -> void:
 	_marked.clear()
 
 
-## What a playback session depends on at its start.
+## True when the temporary player was taken out of the scene from outside (deleted in the Scene dock):
+## the preview must be opened again.
+func lost_player() -> bool:
+	return own_player and is_instance_valid(_root) and _root.is_inside_tree() \
+			and (not is_instance_valid(player) or not player.is_inside_tree())
+
+
+## The order of the bindings, tracks and folders (what is in them too), and of the children's: what
+## signature() leaves out, CinePlayer.reorder() takes it in.
+static func order_sig(seq: CineSequence, depth := 0) -> int:
+	if seq == null:
+		return 0
+	var ids: Array = []
+	for b in seq.all_bindings():
+		ids.append(b.id)
+		for t in b.tracks:
+			if t != null:
+				ids.append(t.id)
+	for t in seq.master_tracks:
+		if t != null:
+			ids.append(t.id)
+	for f in seq.all_folders():
+		ids.append(f.get_instance_id())
+		for x in f.items:
+			ids.append(x.get_instance_id() if x != null else 0)
+	if depth < 8:
+		for t in CineSubTrack.sub_tracks_of(seq):
+			for s in t.sections:
+				ids.append(order_sig(CineSubTrack.sequence_of(s), depth + 1))
+	return hash(ids)
+
+
+## What a playback session depends on at its start, whatever the order (order_sig()).
 static func signature(seq: CineSequence, depth := 0) -> String:
 	if seq == null:
 		return ""
 	var parts: PackedStringArray = []
+	var above := seq.folder_chains()
+	# In an enabled folder: what goes into a switched off one gets its captured value back.
+	var folder_on := func(x: Resource) -> bool: return above.get(x, []).all(func(f): return f.enabled)
 	for b in seq.all_bindings():
-		parts.append("%s|%d|%s|%s|%s|%s|%s|%s|%s|%s" % [b.id, b.kind, var_to_str(b.lookup),
+		var part := "%s|%d|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [b.id, b.kind, var_to_str(b.lookup),
 				b.template.resource_path if b.template else "", b.spawn_class, b.spawn_type, b.adapter,
 				b.preview_template.resource_path if b.preview_template else "",
-				b.children.map(func(c): return c.id if c != null else &""), b.enabled])
+				_sorted(b.children.map(func(c): return String(c.id) if c != null else "")), b.enabled,
+				folder_on.call(b)]
+		var tracks: PackedStringArray = []
 		for t in b.tracks:
 			if t != null:
-				parts.append(_track_sig(t))
+				tracks.append(_track_sig(t))
+		tracks.sort()
+		parts.append(part + "\n" + "\n".join(tracks))
 	for t in seq.master_tracks:
 		if t != null:
-			parts.append(_track_sig(t))
-	# Folders: what is in them, which are off, the names of their nodes.
+			parts.append("%s|%s" % [_track_sig(t), folder_on.call(t)])
+	# Folders: which are off, the names of their nodes, and what is under those: the spawned nodes and
+	# stand-ins in them, their folders.
 	for f in seq.all_folders():
 		parts.append("fold %d|%s|%s|%s|%s" % [f.get_instance_id(), f.name, f.enabled,
-				f.items.map(func(x): return x.get_instance_id() if x != null else 0),
-				f.folders.map(func(x): return x.get_instance_id() if x != null else 0)])
+				_sorted(f.items.filter(func(x): return x is CineBinding and (x.kind == CineBinding.Kind.SPAWN
+						or x.preview_template != null)).map(func(x): return x.get_instance_id())),
+				_sorted(f.folders.map(func(x): return x.get_instance_id() if x != null else 0))])
 	if depth < 8:
 		# A child's structure, which take plays, its binding map: the session resolved them (Sub
 		# tracks on bindings too).
 		for t in CineSubTrack.sub_tracks_of(seq):
-			for s in t.sections:
+			for i in t.sections.size():
+				var s: CineSection = t.sections[i]
 				var child := CineSubTrack.sequence_of(s)
-				parts.append("    sub %d|%s|%s" % [child.get_instance_id() if child != null else 0,
-						var_to_str(s.params.get("binding_map", {})), s.params.get("take_index", 0)])
-				if child != null:
-					parts.append(signature(child, depth + 1))
+				# The child's first binding too: it plays on the binding a Sub track is on.
+				var first := CineSubTrack.template_binding(child) if child != null else null
+				parts.append("    sub %s@%d %d|%s|%s|%s\n%s" % [t.id, i, child.get_instance_id() if child != null else 0,
+						var_to_str(s.params.get("binding_map", {})), s.params.get("take_index", 0),
+						first.id if first != null else &"", signature(child, depth + 1)])
+	parts.sort()
 	return "\n".join(parts)
+
+
+static func _sorted(a: Array) -> Array:
+	a.sort()
+	return a
 
 
 static func _track_sig(t: CineTrack) -> String:
@@ -500,8 +558,8 @@ func node_of(binding_id: StringName) -> Node:
 		return null
 	var sc := focus_scope()
 	var id: StringName = sc.id_map.get(binding_id, binding_id) if sc != null else binding_id
-	var n: Node = player.context().targets.get(id)
-	return n if n != null and is_instance_valid(n) else null
+	var n: Variant = player.context().targets.get(id)
+	return n if is_instance_valid(n) else null
 
 
 ## The binding id a node is bound to in the preview (&"" when none).

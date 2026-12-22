@@ -121,6 +121,13 @@ func commit() -> bool:
 
 
 func _apply_many(list: Array) -> void:
+	if _open:
+		# An undo / redo while a drag is open: the drag is dropped first (its views see is_open()
+		# false and stop), so the snapshots go on the state they were made for.
+		revert()
+		_open = false
+		_before.clear()
+		_order.clear()
 	for pair in list:
 		if is_instance_valid(pair[0]):
 			apply_snapshot(pair[0], pair[1])
@@ -158,8 +165,10 @@ static func _copy(v: Variant) -> Variant:
 	return v
 
 
+## Value comparison, resources by identity: a touched resource is compared by its own snapshot. Not
+## var_to_str(): that writes every resource below out as text, the whole sequence for one moved row.
 static func _same(a: Variant, b: Variant) -> bool:
-	return var_to_str(a) == var_to_str(b)
+	return typeof(a) == typeof(b) and a == b
 
 
 # --- ids --------------------------------------------------------------------------------------------
@@ -366,7 +375,7 @@ func add_camera(t: float, xf: Transform3D, fov := 50.0) -> CineBinding:
 func remove_binding(b: CineBinding) -> void:
 	begin("Delete binding '%s'" % b.name)
 	var list := _binding_list_of(b)
-	if list != null:
+	if not list.is_empty():
 		touch(list.owner)
 		list.array.erase(b)
 		_leave_folder(b)
@@ -376,7 +385,7 @@ func remove_binding(b: CineBinding) -> void:
 ## Moves a binding up (-1) or down (+1) among its siblings.
 func move_binding(b: CineBinding, delta: int) -> void:
 	var list := _binding_list_of(b)
-	if list == null:
+	if list.is_empty():
 		return
 	var arr: Array = list.array
 	var i := arr.find(b)
@@ -895,6 +904,8 @@ func _add_missing(b: CineBinding) -> void:
 
 func camera_bindings() -> Array:
 	var out: Array = []
+	if sequence == null:
+		return out
 	for b in sequence.all_bindings():
 		if b.spawn_class == &"CineCamera" or (b.template != null and b.template.can_instantiate()
 				and b.template.get_state().get_node_type(0) in [&"Camera3D", &"CineCamera"]):
@@ -2148,6 +2159,9 @@ func move_to_folder(objs: Array, folder: CineFolder, at: Resource = null) -> voi
 	begin("Move to folder" if folder != null else "Move out of folder")
 	touch(sequence)
 	for obj in objs:
+		if at != null and not (at is CineBinding and obj is CineBinding or at is CineTrack and obj is CineTrack
+				or at is CineFolder and obj is CineFolder):
+			at = null   # another kind has its own list: no place to take (typed arrays refuse it)
 		_leave_empty(obj)
 		var same := folder_of(obj) == folder
 		var list: Array = _order_list(obj)

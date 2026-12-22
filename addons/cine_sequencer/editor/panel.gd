@@ -179,6 +179,11 @@ var _sub_stack: Array = []
 var _mtime: Dictionary = {}          # path -> modified time at load / save
 var _eval_xf: Dictionary = {}        # Node3D -> global transform written by the last evaluation
 var _connected_ur := false
+var _sync_wait := 0.0                # seconds to the next _sync_scene_nodes()
+var _sync_ctx: CineContext           # the preview session it last looked at
+var _edit_frame := -1                # frame whose edit was shown already (_on_edited)
+var _proxy_dirty := false            # the key inspector's values are to be read again
+var _proxy_wait := 0.0
 var _node_sig := 0                   # names / parents of the bound scene nodes at the last check
 
 
@@ -336,6 +341,8 @@ func setup_editor() -> void:
 		_register_shortcuts()
 		EditorInterface.get_editor_settings().settings_changed.connect(_read_shortcuts)
 		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_check_disk)
+		# A saved script can change what the inspector lists for a node.
+		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_clear_labels)
 		plugin.scene_changed.connect(_on_scene_changed)
 		EditorInterface.get_selection().selection_changed.connect(_on_scene_selection_changed)
 		plugin.scene_closed.connect(func(_p): _on_scene_changed(EditorInterface.get_edited_scene_root()))
@@ -417,6 +424,7 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 		return
 	if seq == sequence and scene_player == _scene_player and preview.is_ready() and _sub_stack.is_empty():
 		return
+	_stop_drags()
 	if _lock.is_piloting():
 		_lock.set_pilot(false)
 	_toolbar.pilot_btn.set_pressed_no_signal(false)
@@ -460,6 +468,19 @@ func open_sequence(seq: CineSequence, scene_player: CinePlayer) -> void:
 	var root := EditorInterface.get_edited_scene_root()
 	if seq.preview_scene != "" and root != null and root.scene_file_path != seq.preview_scene:
 		log_line("This sequence was made to be previewed in %s" % seq.preview_scene)
+
+
+## Drops every running mouse drag and the edit it holds open, before the panel shows another sequence:
+## the views would go on with rows and keys of the old one.
+func _stop_drags() -> void:
+	timeline._cancel_drag()
+	outliner.stop_drag()
+	_curve_win.timeline._cancel_drag()
+	_curve_win.outliner.stop_drag()
+	curve_view.stop_drag()
+	_trail_drag = {}
+	if cmd.is_open():
+		cmd.cancel()
 
 
 func _open_preview() -> void:
@@ -716,8 +737,9 @@ func shutdown() -> void:
 		if insp.property_edited.is_connected(_on_inspector_edited):
 			insp.property_edited.disconnect(_on_inspector_edited)
 		var fs := EditorInterface.get_resource_filesystem()
-		if fs.filesystem_changed.is_connected(_check_disk):
-			fs.filesystem_changed.disconnect(_check_disk)
+		for fn in [_check_disk, _clear_labels]:
+			if fs.filesystem_changed.is_connected(fn):
+				fs.filesystem_changed.disconnect(fn)
 	if _lock != null:
 		_lock.shutdown()
 	if _preview_win != null and is_instance_valid(_preview_win):
@@ -734,6 +756,7 @@ func _on_scene_changed(_root: Node) -> void:
 		_update_crumb()
 		return
 	_scene_player = null
+	_stop_drags()
 	preview.close()
 	thumbs.clear()
 	_open_preview()
@@ -748,8 +771,9 @@ func _on_scene_changed(_root: Node) -> void:
 func _on_edited() -> void:
 	if cmd.is_open():
 		return   # live drag step: edited_live() handles it
+	_edit_frame = Engine.get_process_frames()
 	sel.prune(sequence)
-	_refresh_view()
+	_refresh_view(false)
 	preview.refresh()
 	thumbs.invalidate()
 	_trail_dirty = true
@@ -758,8 +782,13 @@ func _on_edited() -> void:
 	_live_reload = true
 
 
+## Any undo history of the editor changed (a scene edit too). An edit of the sequence itself was shown
+## by _on_edited() just before.
 func _on_history_changed() -> void:
 	if sequence == null:
+		return
+	if _edit_frame == Engine.get_process_frames():
+		_edit_frame = -1
 		return
 	_refresh_view()
 	preview.refresh()
@@ -771,11 +800,13 @@ func edited_live() -> void:
 	_apply_range()   # a ruler handle drag changes the playback range
 	preview.refresh()
 	thumbs.invalidate()
-	# A clip dragged below the last sub track needs its row while the drag goes on.
-	rows.build(sequence)
-	_update_scroll()
+	# A clip dragged below the last sub track needs its row while the drag goes on. Other steps leave
+	# the rows as they are.
+	if rows.toggles_on() or rows.built_layout != Rows.layout_sig(sequence):
+		rows.build(sequence)
+		_update_scroll()
 	outliner.queue_redraw()
-	_refresh_proxy_values()
+	_proxy_dirty = true
 
 
 ## The outliner's search box: rows are filtered by name (rows.gd filter). The selection stays.
@@ -890,9 +921,12 @@ func rebuild_rows() -> void:
 	outliner.queue_redraw()
 
 
-func _refresh_view() -> void:
+## labels: the nodes may have changed, what the inspector lists for them is read again (slow with many
+## nodes). Not after an edit of the sequence.
+func _refresh_view(labels := true) -> void:
 	_apply_range()
-	outliner.clear_labels()
+	if labels:
+		_clear_labels()
 	rows.build(sequence)
 	_update_scroll()
 	_update_crumb()
@@ -904,6 +938,11 @@ func _refresh_view() -> void:
 	outliner.queue_redraw()
 	_refresh_proxy_values()
 	curves_changed()
+
+
+func _clear_labels() -> void:
+	outliner.clear_labels()
+	_curve_win.outliner.clear_labels()
 
 
 ## Dims the toolbar, the "+" button and the filter box while no sequence is open.
@@ -949,7 +988,22 @@ func _process(_delta: float) -> void:
 	if preview.is_playing():
 		_transport.update_time(time, sequence, show_frames, true)
 	_check_gizmo_edits()
-	_sync_scene_nodes()
+	if sequence != null and preview.lost_player() and EditorInterface.get_edited_scene_root() == preview.root():
+		var t := time
+		_open_preview()
+		scrub(t)
+	# Ten times a second, and right away for the nodes of a new preview session.
+	_sync_wait -= _delta
+	if _sync_wait <= 0.0 or preview.context() != _sync_ctx:
+		_sync_wait = 0.1
+		_sync_ctx = preview.context()
+		_sync_scene_nodes()
+	# The inspector builds all of its fields again for this: not on every step of a drag.
+	_proxy_wait -= _delta
+	if _proxy_dirty and _proxy_wait <= 0.0:
+		_proxy_dirty = false
+		_proxy_wait = 0.1
+		_refresh_proxy_values()
 	_update_trail(_delta)
 	_update_checks(_delta)
 	_update_live(_delta)
@@ -1280,6 +1334,8 @@ func _trail_input(camera: Camera3D, event: InputEvent) -> bool:
 	if _trail.keys.is_empty() or camera == null:
 		return false
 	var scale := _view_scale(camera.get_viewport())
+	if not _trail_drag.is_empty() and not cmd.is_open():
+		_trail_drag = {}   # an undo ended the edit
 	if event is InputEventMouseMotion:
 		if _trail_drag.is_empty():
 			var h := _trail.key_at(camera, event.position, scale)
@@ -1435,16 +1491,18 @@ func row_icon(r: Dictionary) -> Texture2D:
 
 ## Follows the scene: a bound node renamed or moved in the Scene dock keeps its binding (the
 ## lookup path / unique name is rewritten, the sequence then needs a save) and the outliner shows
-## the new name. Checked every frame, cheap: a hash of the names and parents.
+## the new name. Checked by _process(): a hash of the names and parents.
 func _sync_scene_nodes() -> void:
 	if sequence == null or not preview.is_ready() or not preview.player.is_active() or cmd.is_open():
 		return
-	if _sync_preview_names():
-		_refresh_view()
+	var renamed := _sync_preview_names()
 	var sig: Array = []
 	_collect_node_sig(sequence.bindings, sig)
+	sig.sort()   # a new order of the rows is not a change of the scene
 	var h := hash(sig)
 	if h == _node_sig:
+		if renamed:
+			_refresh_view()
 		return
 	_node_sig = h
 	if _fix_lookups(sequence.bindings, preview.player._lookup_base()):
@@ -1470,11 +1528,15 @@ func _sync_preview_names() -> bool:
 		return false
 	var changed := false
 	var seen: Dictionary = {}
+	var by_id := {}
+	if not ctx.spawned.is_empty():
+		for b in sequence.all_bindings():
+			by_id[b.id] = b
 	for id in ctx.spawned:
-		var n: Node = ctx.spawned[id]
-		var b := sequence.find_binding(id)
-		if b == null or not is_instance_valid(n):
+		var b: CineBinding = by_id.get(id)
+		if b == null or not is_instance_valid(ctx.spawned[id]):
 			continue
+		var n: Node = ctx.spawned[id]
 		var key := n.get_instance_id()
 		var want := preview_node_name(b)
 		var had: Array = _preview_names.get(key, [])
@@ -1493,9 +1555,9 @@ func _sync_preview_names() -> bool:
 				changed = true
 		seen[key] = [want, String(n.name)]
 	for f: CineFolder in ctx.folder_nodes:
-		var n: Node = ctx.folder_nodes[f]
-		if not is_instance_valid(n):
+		if not is_instance_valid(ctx.folder_nodes[f]):
 			continue
+		var n: Node = ctx.folder_nodes[f]
 		var had: Array = _preview_names.get(n.get_instance_id(), [])
 		seen[n.get_instance_id()] = [f.name, String(n.name)]
 		if had.size() == 2 and had[0] == f.name and String(n.name) != had[1] and not String(n.name).begins_with("@"):
@@ -1512,11 +1574,10 @@ func _collect_node_sig(list: Array, sig: Array) -> void:
 			continue
 		var n := node_of_binding(b, true)
 		if n == null:
-			sig.append(0)
+			sig.append(hash([b.id]))
 		else:
-			sig.append(n.get_instance_id())
-			sig.append(n.name)
-			sig.append(n.get_parent().get_instance_id() if n.get_parent() != null else 0)
+			sig.append(hash([b.id, n.get_instance_id(), n.name,
+					n.get_parent().get_instance_id() if n.get_parent() != null else 0]))
 		_collect_node_sig(b.children, sig)
 
 
@@ -1636,8 +1697,7 @@ func exit_sub(level := -1) -> void:
 
 
 func _show_sub(seq: CineSequence) -> void:
-	if cmd.is_open():
-		cmd.cancel()
+	_stop_drags()
 	sequence = seq
 	cmd.sequence = seq
 	pick_time(-1.0)
@@ -1712,7 +1772,7 @@ func scrub(t: float) -> void:
 	_transport.update_time(time, sequence, show_frames, false)
 	timeline.follow_time(time, false)
 	timeline.queue_redraw()
-	_refresh_proxy_values()
+	_proxy_dirty = true
 
 
 func toggle_play() -> void:
@@ -4481,7 +4541,7 @@ func spike(id: int) -> void:
 				log_line("No preview session")
 				return
 			for bid in ctx.spawned:
-				var n: Node = ctx.spawned[bid]
+				var n: Variant = ctx.spawned[bid]
 				if is_instance_valid(n) and n.is_inside_tree():
 					EditorInterface.edit_node(n)
 					log_line("Selected spawned '%s'. Is a gizmo shown, can it be moved?" % bid)

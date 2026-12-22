@@ -318,6 +318,47 @@ func reload(new_sequence: CineSequence) -> void:
 	_eval(t, t, CineContext.Mode.SEEK)
 
 
+## Takes in a new order of the sequence's bindings, tracks and folders without a new session: nothing
+## is captured, spawned or resolved again (editor). The bindings, tracks and sections themselves must
+## be the ones the session started with. Evaluate (seek) after it.
+func reorder() -> void:
+	if _ctx == null:
+		return
+	var ev := CineEvaluator.new(sequence)
+	var old := {}
+	for sc in _evaluator.scopes:
+		old[sc.prefix] = sc
+	for sc in ev.scopes:
+		if old.has(sc.prefix):
+			sc.pre = old[sc.prefix].pre
+	_evaluator = ev
+	_ctx.evaluator = ev
+	_order_spawned()
+
+
+## Puts the folder nodes and spawned nodes among their siblings in the order a new session makes them
+## in (2D nodes draw in it).
+func _order_spawned() -> void:
+	var nodes: Array = sequence.all_folders().map(func(f): return _ctx.folder_nodes.get(f))
+	for b in sequence.all_bindings():
+		nodes.append(_ctx.spawned.get(b.id))
+	for sc in _evaluator.scopes:
+		for b in sc.seq.all_bindings():
+			if not sc.mapped.has(b.id):
+				nodes.append(_ctx.spawned.get(CineEvaluator.scoped_id(sc, b.id)))
+	var by_parent := {}
+	for n in nodes:
+		if is_instance_valid(n) and n.get_parent() != null:
+			by_parent.get_or_add(n.get_parent(), []).append(n)
+	for p: Node in by_parent:
+		var list: Array = by_parent[p]
+		for i in range(1, list.size()):
+			if list[i].get_index() < list[i - 1].get_index():
+				for n in list:
+					p.move_child(n, -1)
+				break
+
+
 ## Puts back every captured pre-animated value, whatever the track's completion mode. The editor
 ## preview calls this before the scene is saved (then seek() re-applies the preview).
 func restore_all_captured() -> void:
@@ -701,16 +742,16 @@ func _free_spawned(finishing := false) -> void:
 		if p != null and p != _spawn_base() and p == _ctx.spawn_parents.get(kept[inst]) and not kept.has(p):
 			inst.reparent(_spawn_base(), inst.is_inside_tree())
 	for id in _ctx.spawned:
+		if not is_instance_valid(_ctx.spawned[id]) or kept.has(_ctx.spawned[id]):
+			continue   # checked before the typed variable: a freed node cannot be assigned to it
 		var inst: Node = _ctx.spawned[id]
-		if not is_instance_valid(inst) or kept.has(inst):
-			continue
 		if inst.get_parent() != null:
 			inst.get_parent().remove_child(inst)
 		inst.queue_free()
 	_ctx.spawned.clear()
 	for f in _ctx.folder_nodes:
-		var n: Node = _ctx.folder_nodes[f]
-		if is_instance_valid(n):
+		if is_instance_valid(_ctx.folder_nodes[f]):
+			var n: Node = _ctx.folder_nodes[f]
 			if n.get_parent() != null:
 				n.get_parent().remove_child(n)
 			n.queue_free()

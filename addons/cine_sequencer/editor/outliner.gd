@@ -103,6 +103,10 @@ var left_w := LEFT_W
 var right_w := RIGHT_W
 var value_w := VALUE_W
 var _drag_row := -1
+var _drag_obj: Resource            # what the dragged row stands for: the rows can be built again meanwhile
+var _drag_serial := 0              # rows.serial _drag_row and _drop are for
+var _family: Dictionary = {}       # family_rows(), kept while the rows and the focused row stay
+var _family_key: Array = []
 var _drag_on := false
 var _press_y := 0.0
 var _drop: Dictionary = {}         # where the dragged row would go (drop_target())
@@ -375,6 +379,15 @@ func add_alpha(i: int, button: Dictionary) -> float:
 ## Rows of the selected node: 2 for a selected row, 1 for the others: the rows of its binding (or
 ## master track, folder), those below it and the ones above it. Rows of no kin are left out.
 func family_rows() -> Dictionary:
+	var f := _focus()
+	var key := [host.rows.serial, f.track, f.binding, f.folder, f.sub]
+	if key != _family_key:
+		_family_key = key
+		_family = _find_family()
+	return _family
+
+
+func _find_family() -> Dictionary:
 	var out := {}
 	var rs: Array = host.rows.rows
 	for s in rs.size():
@@ -455,8 +468,8 @@ func label_of(r: Dictionary) -> String:
 			var short: bool = not r.path.is_empty()
 			var key := "%d|%s|%s" % [n.get_instance_id(), r.track.property, short]
 			if not _labels.has(key):
-				_labels[key] = NodeInfo.short_label(n, String(r.track.property)) if short \
-						else NodeInfo.label(n, String(r.track.property))
+				var full := NodeInfo.label_in(_info_of(r.binding, n).info, String(r.track.property))
+				_labels[key] = NodeInfo.last_part(full) if short else full
 			return _labels[key]
 	return row_label(r)
 
@@ -472,13 +485,22 @@ func clear_labels() -> void:
 ## now (a spawnable outside its time) keeps the classes it had, so rows do not jump while scrubbing.
 func groups_of(b: CineBinding) -> Dictionary:
 	var n: Node = host.node_of_binding(b, false) if host != null and host.has_method("node_of_binding") else null
-	if n != null and (not _infos.has(b) or _infos[b].node != n.get_instance_id()):
-		_infos[b] = {"node": n.get_instance_id(), "info": NodeInfo.entries(n), "own": NodeInfo.own_class(n)}
+	if n != null:
+		_info_of(b, n)
 	if not _infos.has(b):
 		return {"order": [], "of": {}}
-	var g := NodeInfo.track_groups(_infos[b].info, b.tracks)
+	var g := NodeInfo.groups_at(_infos[b].places, b.tracks)
 	g["own"] = _infos[b].own
 	return g
+
+
+## What the inspector lists for the node n of a binding, read once until clear_labels().
+func _info_of(b: CineBinding, n: Node) -> Dictionary:
+	if not _infos.has(b) or _infos[b].node != n.get_instance_id():
+		var info := NodeInfo.entries(n)
+		_infos[b] = {"node": n.get_instance_id(), "info": info, "places": NodeInfo.places_of(info),
+				"own": NodeInfo.own_class(n)}
+	return _infos[b]
 
 
 ## Text of a row from the sequence alone (no scene).
@@ -562,7 +584,7 @@ func _gui_input(event: InputEvent) -> void:
 		if not _vdrag.is_empty():
 			_value_drag(e)
 			return
-		if _drag_row < 0:
+		if _drag_row < 0 or not _follow_drag():
 			_update_hover(e.position)
 			return
 		if not _drag_on and absf(e.position.y - _press_y) > 6.0:
@@ -583,6 +605,35 @@ func _notification(what: int) -> void:
 		queue_redraw()
 
 
+## The rows were built again during a row drag (an undo, a filter): the dragged row is found again, or
+## the drag ends when it is gone. False without a drag.
+func _follow_drag() -> bool:
+	if _drag_row < 0:
+		return false
+	if _drag_serial == host.rows.serial:
+		return true
+	_drag_serial = host.rows.serial
+	_drop = {}
+	for i in host.rows.rows.size():
+		if row_object(host.rows.rows[i]) == _drag_obj:
+			_drag_row = i
+			return true
+	stop_drag()
+	return false
+
+
+## Drops a row or value drag without doing anything (the sequence changes, the row is gone).
+func stop_drag() -> void:
+	if _vdrag.get("moved", false) and host.cmd.is_open():
+		host.cmd.cancel()
+	_vdrag = {}
+	_drag_row = -1
+	_drag_obj = null
+	_drag_on = false
+	_drop = {}
+	queue_redraw()
+
+
 ## A drag on a value field: past 3 px it opens one undo step and keys the channel live.
 func _value_drag(e: InputEventMouseMotion) -> void:
 	var dx: float = e.position.x - float(_vdrag.x)
@@ -591,6 +642,9 @@ func _value_drag(e: InputEventMouseMotion) -> void:
 			return
 		_vdrag.moved = true
 		host.cmd.begin("Key value")
+	elif not host.cmd.is_open():
+		stop_drag()   # an undo ended the edit
+		return
 	var step := value_step(_vdrag.channel) * (10.0 if e.shift_pressed else 1.0)
 	_vdrag.value = float(_vdrag.from) + dx * step
 	host.cmd.key_values_live(_vdrag.track, host.time, {_vdrag.channel: _vdrag.value})
@@ -648,6 +702,8 @@ func _press(i: int, e: InputEventMouseButton) -> void:
 	_click(i)
 	if row_object(r) != null:
 		_drag_row = i
+		_drag_obj = row_object(r)
+		_drag_serial = host.rows.serial
 		_drag_on = false
 		_drop = {}
 		_press_y = e.position.y
@@ -659,11 +715,12 @@ func _release() -> void:
 		_vdrag = {}
 		if d.moved:
 			host.cmd.commit()
-		else:
+		elif d.row < host.rows.rows.size() and host.rows.rows[d.row].track == d.track \
+				and value_channel(host.rows.rows[d.row]) == d.channel:
 			edit_value(d.row)
 		queue_redraw()
 		return
-	if _drag_on and _drag_row >= 0 and _drag_row < host.rows.rows.size() and not _drop.is_empty():
+	if _drag_on and _follow_drag() and not _drop.is_empty():
 		if _drop.mode == "reorder":
 			_reorder(_drag_row, _drop.row)
 		else:
@@ -677,6 +734,7 @@ func _release() -> void:
 			if _drop.mode == "into" and into != null and host.rows.collapsed.erase(into):
 				host.rebuild_rows()   # a closed folder opens to show what went in
 	_drag_row = -1
+	_drag_obj = null
 	_drag_on = false
 	_drop = {}
 	queue_redraw()
@@ -846,10 +904,8 @@ func _draw_rows(pinned: bool) -> void:
 	var small := maxi(fs - 3, 9)
 	var top_limit: float = 0.0 if pinned else host.rows.pinned_h
 	var family := family_rows()
-	for i in host.rows.rows.size():
+	for i in host.rows.shown_range(pinned, _scroll(), size.y):
 		var r: Dictionary = host.rows.rows[i]
-		if r.pinned != pinned:
-			continue
 		var rect := row_rect(i)
 		if rect.end.y <= top_limit or rect.position.y > size.y:
 			continue

@@ -533,7 +533,8 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 				if _press_hit.get("kind") == "legend":
 					_toggle(locked_curves, _press_hit.key)
 				else:
-					if _press_hit.get("kind") == "key" and not _is_selected(_press_hit.cv, _channel(_press_hit.cv).times[_press_hit.i]):
+					if _press_hit.get("kind") == "key" and _press_hit.i < _channel(_press_hit.cv).times.size() \
+							and not _is_selected(_press_hit.cv, _channel(_press_hit.cv).times[_press_hit.i]):
 						host.sel.keys = [_sel_key(_press_hit.cv, _press_hit.i)]
 						host.selection_changed()
 					host.open_curve_menu(get_screen_transform() * e.position)
@@ -590,15 +591,24 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			host.selection_changed()
 		"box":
 			var add := keys_in(_box.abs())
-			for k in add:
-				_set_selected(k, true, false)
+			host.sel.add_keys(add)
 			host.selection_changed()
 	_drag = ""
 	queue_redraw()
 	accept_event()
 
 
+## Drops the running drag (the panel shows another sequence; it cancels the open edit).
+func stop_drag() -> void:
+	_drag = ""
+	queue_redraw()
+
+
 func _mouse_motion(e: InputEventMouseMotion) -> void:
+	if (_drag == "keys" or _drag == "tangent") and not host.cmd.is_open():
+		_drag = ""   # an undo ended the edit
+	elif _drag == "pending" and _press_hit.i >= _channel(_press_hit.cv).times.size():
+		_drag = ""   # the pressed key is gone
 	match _drag:
 		"":
 			var on_head: bool = absf(e.position.x - tl.x_of(host.time)) <= tl.PLAYHEAD_LINE_PX * tl.ui_scale

@@ -76,12 +76,25 @@ static func entries(obj: Object) -> Array:
 ## where its registration says (`inspector`, "Class/Group"), when the node has that class. The
 ## others (Event, Attach ...) key nothing the inspector shows: left out.
 static func track_groups(info: Array, tracks: Array) -> Dictionary:
+	return groups_at(places_of(info), tracks)
+
+
+## {order: [classes], places: {property: [class, group, ...]}} of entries(): the part of
+## track_groups() that does not depend on the tracks (the outliner keeps it per node).
+static func places_of(info: Array) -> Dictionary:
 	var order: Array = []
 	var places := {}
 	for e in info:
 		if not order.has(e.category):
 			order.push_front(e.category)
 		places[e.name] = [e.category] + e.path
+	return {"order": order, "places": places}
+
+
+## track_groups() from places_of().
+static func groups_at(at_places: Dictionary, tracks: Array) -> Dictionary:
+	var order: Array = at_places.order
+	var places: Dictionary = at_places.places
 	var of := {}
 	for t in tracks:
 		if t == null:
@@ -115,7 +128,11 @@ static func own_class(obj: Object) -> String:
 
 ## The last part of label(): the property's own name, under its class rows.
 static func short_label(obj: Object, property: String) -> String:
-	return label(obj, property).get_slice(SEP, label(obj, property).get_slice_count(SEP) - 1)
+	return last_part(label(obj, property))
+
+
+static func last_part(text: String) -> String:
+	return text.get_slice(SEP, text.get_slice_count(SEP) - 1)
 
 
 ## A script category is named after its file ("character_rig.gd", hint_string: the script path);
@@ -133,13 +150,18 @@ static func category_name(name: String, hint: String) -> String:
 ## "position:x" -> "Transform > Position:x". Without the object (or when it has no such property)
 ## the name is only capitalized.
 static func label(obj: Object, property: String) -> String:
+	return label_in(entries(obj), property)
+
+
+## label() from entries().
+static func label_in(info: Array, property: String) -> String:
 	var base := property
 	var tail := ""
 	var i := property.find(":")
 	if i > 0:
 		base = property.substr(0, i)
 		tail = property.substr(i)
-	for e in entries(obj):
+	for e in info:
 		if e.name == base:
 			var parts: Array = e.path.duplicate()
 			parts.append(e.label)

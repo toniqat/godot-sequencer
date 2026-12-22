@@ -63,6 +63,8 @@ func is_empty() -> bool:
 
 func _get_property_list() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
+	if cmd == null or cmd.sequence == null:
+		return out
 	match mode:
 		"keys":
 			out.append(_cat("Keys (%d)" % keys.size()))
@@ -157,6 +159,8 @@ func _eases_hint() -> String:
 
 
 func _fill_hint(h: String) -> String:
+	if cmd == null or cmd.sequence == null:
+		return "" if h == "$bindings" or h == "$cameras" else (_eases_hint() if h == "$eases" else h)
 	match h:
 		"$eases":
 			return _eases_hint()
@@ -254,6 +258,8 @@ func _get(property: StringName) -> Variant:
 
 
 func _set(property: StringName, value: Variant) -> bool:
+	if cmd == null or cmd.sequence == null:
+		return false   # the inspector still shows it after the sequence was closed
 	var p := String(property)
 	# Keys and sections of a locked or disabled track stay as they are.
 	if mode != "marker":

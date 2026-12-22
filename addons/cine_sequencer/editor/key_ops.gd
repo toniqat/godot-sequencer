@@ -39,10 +39,9 @@ static func insert_record(c: CineChannel, rec: Dictionary) -> int:
 
 ## Index of the key at local time t (-1 when none).
 static func find_key(c: CineChannel, t: float, eps := 1e-4) -> int:
-	for i in c.key_count():
-		if absf(c.times[i] - t) <= eps:
-			return i
-	return -1
+	# The times are sorted: the first one not before t - eps, or none.
+	var i := c.times.bsearch(t - eps)
+	return i if i < c.times.size() and absf(c.times[i] - t) <= eps else -1
 
 
 ## Moves the keys at the given local times by dt. Keys landing on another key replace it.
@@ -97,14 +96,17 @@ static func set_interp(c: CineChannel, at: Array, interp: int, ease_name := "",
 
 ## Sorted unique key times over the given channels (local seconds).
 static func union_times(channels: Array) -> PackedFloat64Array:
-	var out := PackedFloat64Array()
+	var all := PackedFloat64Array()
 	for c in channels:
-		if c == null:
-			continue
-		for t in c.times:
-			if not has_time(out, t):
-				out.append(t)
-	out.sort()
+		if c != null:
+			all.append_array(c.times)
+	all.sort()
+	var out := PackedFloat64Array()
+	var last := -INF
+	for t in all:
+		if t - last > 1e-4:
+			out.append(t)
+			last = t
 	return out
 
 

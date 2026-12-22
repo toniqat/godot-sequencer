@@ -117,6 +117,7 @@ var _drag := ""                 # "", scrub, pick, box, keys, sections, edge, ea
 var _press_pos := Vector2.ZERO
 var _press_t := 0.0
 var _press_hit: Dictionary = {}
+var _press_row: Dictionary = {}  # the row of _press_hit: its index is out of date once rows are built again
 var _alt := false
 var _ctrl := false               # Ctrl held at the press: an edge drag scales (UX review A6)
 var _box_rect := Rect2()
@@ -689,6 +690,7 @@ func _marker_font_size() -> int:
 ## Keys inside a rectangle (local coordinates).
 func keys_in_rect(rect: Rect2) -> Array:
 	var out: Array = []
+	var known := Selection.KeySet.new()
 	var pin_end: float = head_h + host.rows.pinned_h
 	for ri in host.rows.rows.size():
 		var top := row_top(ri)
@@ -699,12 +701,8 @@ func keys_in_rect(rect: Rect2) -> Array:
 			if not rect.has_point(Vector2(k.x, k.y)) or (not pinned and k.y < pin_end):
 				continue
 			for e in k.keys:
-				var known := false
-				for o in out:
-					if Selection.same_key(o, e):
-						known = true
-						break
-				if not known:
+				if not known.has(e):
+					known.add(e)
 					out.append(e)
 	return out
 
@@ -713,18 +711,15 @@ func keys_in_rect(rect: Rect2) -> Array:
 ## each once (UX review E1, "select keys in range").
 func keys_in_time(a: float, b: float) -> Array:
 	var out: Array = []
+	var known := Selection.KeySet.new()
 	for ri in host.rows.rows.size():
 		for k in row_keys(ri):
 			for e in k.keys:
 				var st := KeyOps.to_seq(e.section, float(e.t))
 				if st < a - 1e-5 or st > b + 1e-5:
 					continue
-				var known := false
-				for o in out:
-					if Selection.same_key(o, e):
-						known = true
-						break
-				if not known:
+				if not known.has(e):
+					known.add(e)
 					out.append(e)
 	return out
 
@@ -758,30 +753,54 @@ func snap_time(t: float, exclude: Array = [], scrubbing := false) -> float:
 	if keys:
 		cand.append(0.0)
 		cand.append(host.sequence.length)
-	for ri in host.rows.rows.size():
-		if not keys:
-			break
-		var r: Dictionary = host.rows.rows[ri]
-		if (r.kind != "track" and r.kind != "subtrack") or exclude.has(r.track):
+	var skip := {}   # excluded tracks and sections
+	var skip_keys := Selection.KeySet.new()
+	for e in exclude if keys else []:
+		if e is Dictionary:
+			skip_keys.add(e)
+		else:
+			skip[e] = true
+	for r in host.rows.rows if keys else []:
+		if (r.kind != "track" and r.kind != "subtrack") or skip.has(r.track):
 			continue
 		for s in Rows.row_sections(r):
-			if not exclude.has(s):
+			if not skip.has(s):
 				cand.append(s.start)
 				cand.append(s.end)
-		for k in row_keys(ri):
-			var excluded := false
-			for e in exclude:
-				if e is Dictionary and Selection.same_key(e, k.key):
-					excluded = true
-					break
-			if not excluded:
-				cand.append(k.t)
+		_near_keys(r, t, best_d, skip_keys, cand)
 	for c in cand:
 		var d := absf(float(c) - t)
 		if d < best_d:
 			best_d = d
 			best = float(c)
 	return best
+
+
+## Adds to out the sequence times of a track / sub track row's keys within d of t that are not in skip.
+## Looks only at the keys there (snap_time() runs on every mouse move, over every row).
+func _near_keys(r: Dictionary, t: float, d: float, skip: Selection.KeySet, out: Array) -> void:
+	if r.laned or r.off:
+		return
+	for s: CineSection in r.track.sections:
+		if s == null or (r.kind == "subtrack" and s.row != r.lane) or t + d < s.start or t - d > s.end:
+			continue
+		var rate := s.rate if absf(s.rate) > 1e-9 else 1.0
+		var mid := s.clip_in + (t - s.start) * rate
+		var reach := d * absf(rate)
+		var found: Array = []   # [local time, item]
+		for c: CineChannel in s.channels.values():
+			var i := c.times.bsearch(mid - reach)
+			while i < c.times.size() and c.times[i] <= mid + reach:
+				found.append([c.times[i], false])
+				i += 1
+		for it in s.items:
+			var lt := float(it.get("t", 0.0))
+			if absf(lt - mid) <= reach:
+				found.append([lt, true])
+		for f in found:
+			var st := KeyOps.to_seq(s, f[0])
+			if st >= s.start - 1e-4 and st <= s.end + 1e-4 and not skip.has(Selection.key(r.track, s, f[0], &"", f[1])):
+				out.append(st)
 
 
 # --- playhead jumps ---------------------------------------------------------------------------------
@@ -908,6 +927,7 @@ func _pick(t: float) -> void:
 func _press(e: InputEventMouseButton) -> void:
 	_press_pos = e.position
 	_press_hit = hit(e.position)
+	_press_row = host.rows.rows[_press_hit.row] if _press_hit.row >= 0 else {}
 	_press_t = _press_hit.t
 	if on_playhead(e.position, _press_hit) and not e.double_click:
 		# The playhead keeps its distance to the mouse: a press alone does not move it.
@@ -1090,7 +1110,7 @@ func _start_drag(kind: String) -> void:
 			_snap_exclude = []
 			cmd.begin("Playback range")
 		"layer":
-			_layer = cmd.layer_of(host.rows.rows[_press_hit.row].binding)
+			_layer = cmd.layer_of(_press_row.binding)
 			_drag_keys = sel.keys.duplicate()
 			_snap_exclude = _layer.tracks
 			cmd.begin("Move layer" if _press_hit.edge == 0 else "Scale layer")
@@ -1100,6 +1120,9 @@ func _start_drag(kind: String) -> void:
 
 func _drag_step(p: Vector2) -> void:
 	var cmd = host.cmd
+	if _drag in EDIT_DRAGS and not cmd.is_open():
+		_cancel_drag()   # an undo ended the edit
+		return
 	var sel = host.sel
 	var t := t_of(p.x)
 	match _drag:
@@ -1141,7 +1164,7 @@ func _drag_step(p: Vector2) -> void:
 		"ease":
 			cmd.ease_section_live(_press_hit.section, _press_hit.edge, snap_time(t, _snap_exclude))
 			host.edited_live()
-			var bl := Commands.blend_len(host.rows.rows[_press_hit.row].track, _press_hit.section, _press_hit.edge)
+			var bl := Commands.blend_len(_press_row.track, _press_hit.section, _press_hit.edge)
 			_tip = "blend " + _fmt(bl)
 			_tip_pos = p
 		"marker":
@@ -1196,6 +1219,10 @@ func _layer_step(t: float, p: Vector2) -> void:
 	host.edited_live()
 
 
+## Drags that hold an open edit (commands.gd begin() ... commit()).
+const EDIT_DRAGS := ["keys", "sections", "edge", "ease", "marker", "range", "layer", "slip"]
+
+
 func _release(e: InputEventMouseButton) -> void:
 	var cmd = host.cmd
 	var sel = host.sel
@@ -1207,8 +1234,7 @@ func _release(e: InputEventMouseButton) -> void:
 		"box":
 			var ks := keys_in_rect(_box_rect)
 			if e.shift_pressed or e.ctrl_pressed:
-				for k in ks:
-					sel.add_key(k)
+				sel.add_keys(ks)
 			else:
 				sel.set_keys(ks)
 			host.selection_changed()
@@ -1232,6 +1258,7 @@ func _release(e: InputEventMouseButton) -> void:
 	queue_redraw()
 
 
+## Drops the running drag, its edit too (Escape, a right press, the panel shows another sequence).
 func _cancel_drag() -> void:
 	if host.cmd.is_open():
 		host.cmd.cancel()
@@ -1560,9 +1587,10 @@ func _draw_markers(font: Font, fs: int) -> void:
 ## not off) is hatched.
 func _draw_rows(pinned: bool, font: Font, small: int, step: float) -> void:
 	var top_limit: float = head_h if pinned else head_h + host.rows.pinned_h
-	for ri in host.rows.rows.size():
+	var shown: Array = host.rows.shown_range(pinned, scroll_y, size.y - head_h)
+	for ri in shown:
 		var r: Dictionary = host.rows.rows[ri]
-		if r.pinned != pinned or _row_hidden(ri):
+		if _row_hidden(ri):
 			continue
 		var top := row_top(ri)
 		# Same tiers as the outliner: top level, the rows right below it, deeper rows (striped).
@@ -1594,9 +1622,9 @@ func _draw_rows(pinned: bool, font: Font, small: int, step: float) -> void:
 		var whole_second: bool = host.show_frames and absf(tt - roundf(tt)) < 0.5 / host.sequence.fps
 		draw_line(Vector2(x, top_limit), Vector2(x, y_end), Color(pal.icon, 0.07 if whole_second else 0.035))
 		k += 1
-	for ri in host.rows.rows.size():
+	for ri in shown:
 		var r: Dictionary = host.rows.rows[ri]
-		if r.pinned != pinned or _row_hidden(ri):
+		if _row_hidden(ri):
 			continue
 		if r.kind == "track" or r.kind == "subtrack":
 			_draw_sections(ri, r, font, small)

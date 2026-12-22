@@ -25,12 +25,13 @@ func always_evaluate() -> bool:
 
 func evaluate(_t: float, active: Array, _target: Object, ctx: CineContext) -> void:
 	var binding_id := ctx.current_binding
-	var inst: Node = ctx.spawned.get(binding_id)
-	if inst == null:
-		return
+	var made: Variant = ctx.spawned.get(binding_id)
+	if not is_instance_valid(made):
+		return   # nothing spawned, or freed by someone else
+	var inst: Node = made
 	var want: bool = pick(active, &"spawned", false) if not active.is_empty() else false
-	var parent: Node = ctx.spawn_parents.get(binding_id)
-	if want and inst.get_parent() == null and parent != null:
+	var parent: Variant = ctx.spawn_parents.get(binding_id)
+	if want and inst.get_parent() == null and is_instance_valid(parent):
 		parent.add_child(inst)
 	elif not want and inst.get_parent() != null:
 		inst.get_parent().remove_child(inst)

@@ -69,6 +69,10 @@ var channel_h := CHANNEL_H
 var thumb_h := THUMB_H
 
 var rows: Array = []
+## Goes up with every build(): row indices from an earlier one are out of date.
+var serial := 0
+## layout_sig() of the last build().
+var built_layout := 0
 var height := 0.0
 ## Height of the pinned block at the top (0 when nothing is pinned).
 var pinned_h := 0.0
@@ -105,6 +109,14 @@ func toggles_on() -> bool:
 
 
 func build(seq: CineSequence) -> void:
+	serial += 1
+	built_layout = layout_sig(seq) if seq != null else 0
+	_groups = {}
+	_build_shown(seq)
+	_groups = null
+
+
+func _build_shown(seq: CineSequence) -> void:
 	_force_open.clear()
 	var f := filter.strip_edges().to_lower()
 	if f != _filter_of_closed:
@@ -429,8 +441,17 @@ func _add_binding(b: CineBinding, depth: int, off: bool, frozen: bool, pins: Arr
 
 ## Class and inspector group of every track of a binding (groups_fn), {order: [], of: {}} without.
 func _groups_of(b: CineBinding) -> Dictionary:
+	if _groups != null and _groups.has(b):
+		return _groups[b]
 	var g: Variant = groups_fn.call(b) if groups_fn.is_valid() and b != null else null
-	return g if g is Dictionary else {"order": [], "of": {}}
+	var out: Dictionary = g if g is Dictionary else {"order": [], "of": {}}
+	if _groups != null:
+		_groups[b] = out
+	return out
+
+
+## _groups_of() of each binding while build() runs (it asks several times), null outside it.
+var _groups: Variant = null
 
 
 ## The class / inspector group path of a track ([] for none): tracks with the same path are
@@ -552,9 +573,7 @@ static func _with(flags: Dictionary, r: Dictionary) -> Dictionary:
 
 
 func _add(r: Dictionary) -> void:
-	for k in ROW_DEFAULTS:
-		if not r.has(k):
-			r[k] = ROW_DEFAULTS[k]
+	r.merge(ROW_DEFAULTS)
 	for k in ["channels", "path", "tracks"]:
 		if not r.has(k):
 			r[k] = []
@@ -887,11 +906,52 @@ static func can_pin(r: Dictionary) -> bool:
 
 
 func row_at(y: float) -> int:
-	for i in rows.size():
-		var r: Dictionary = rows[i]
-		if y >= r.y and y < r.y + r.h:
-			return i
-	return -1
+	var i := _first_below(y)
+	return i if y >= 0.0 and i < rows.size() else -1
+
+
+## Index of the first row whose bottom is below y (rows.size() for none). The rows are stacked
+## without gaps, the pinned ones first, so their y goes up with the index.
+func _first_below(y: float) -> int:
+	var a := 0
+	var b := rows.size()
+	while a < b:
+		var m := (a + b) >> 1
+		if rows[m].y + rows[m].h > y:
+			b = m
+		else:
+			a = m + 1
+	return a
+
+
+## Indices of the pinned rows, or of the others, that a view of the given height shows with the rows
+## scrolled by scroll: what the outliner and the timeline draw.
+func shown_range(pinned: bool, scroll: float, view_h: float) -> Array:
+	if pinned:
+		return range(0, mini(_first_below(pinned_h), _first_below(view_h) + 1))
+	return range(_first_below(pinned_h + maxf(scroll, 0.0)), mini(_first_below(scroll + view_h) + 1, rows.size()))
+
+
+## What decides the rows besides the user's view state: section rows and channels of every track. While
+## a drag changes only times, it stays the same and the rows need no build().
+static func layout_sig(seq: CineSequence) -> int:
+	var parts: Array = []
+	for b in seq.all_bindings():
+		for t in b.tracks:
+			_layout_of(t, parts)
+	for t in seq.master_tracks:
+		_layout_of(t, parts)
+	return hash(parts)
+
+
+static func _layout_of(t: CineTrack, parts: Array) -> void:
+	if t == null:
+		return
+	parts.append(t.get_instance_id())
+	for s in t.sections:
+		if s != null:
+			parts.append(s.row)
+			parts.append(s.channels.size())
 
 
 ## Row of a track (channel == &"") or of one of its channels.
