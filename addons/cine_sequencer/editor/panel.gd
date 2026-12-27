@@ -750,6 +750,7 @@ func shutdown() -> void:
 		_curve_win.hide()
 	ghosts.close()
 	preview.shutdown()
+	proxy.release()
 
 
 func _on_scene_changed(_root: Node) -> void:

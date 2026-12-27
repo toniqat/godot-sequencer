@@ -48,13 +48,28 @@ func follow(commands: Commands, sel) -> bool:
 var _layout := 0
 
 
-func _take(commands: Commands, sel) -> void:
-	cmd = commands
+## Lets go of everything, called when the plugin exits. The .NET editor makes a C# wrapper of every
+## object the inspector shows. It keeps this RefCounted alive until the C# language shuts down, after
+## GDScript did: a lambda freed only then reads its freed script and crashes the editor
+## (DESIGN_EDITOR 8.2).
+func release() -> void:
+	on_keys_moved = Callable()
+	_drop()
+	cmd = null
+	notify_property_list_changed()   # the inspector can still show it when only the plugin is turned off
+
+
+func _drop() -> void:
 	keys = []
 	section = null
 	track = null
 	marker = null
 	mode = ""
+
+
+func _take(commands: Commands, sel) -> void:
+	_drop()
+	cmd = commands
 	if sel.keys.size() > 0:
 		keys = sel.keys.duplicate()
 		var all_items := true

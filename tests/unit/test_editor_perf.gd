@@ -345,3 +345,34 @@ func test_inspector_follows_a_drag() -> void:
 	ok(not proxy.follow(cmd, sel), "a new field (ease): the list is another one")
 	eq(told[0], 1, "the inspector is told once")
 	ok(proxy.follow(cmd, sel), "and not again")
+
+
+## The .NET editor keeps the proxy past the end of GDScript (DESIGN_EDITOR 8.2): nothing may be left in it.
+func test_released_inspector_proxy_holds_nothing() -> void:
+	var seq := _seq()
+	var cmd = Commands.new(ur, seq)
+	var tr: CineTrack = seq.bindings[0].tracks[0]
+	var s: CineSection = tr.sections[0]
+	var marker := CineMarker.new()
+	seq.markers.append(marker)
+	var by_key := Selection.new()
+	by_key.keys = [Selection.key(tr, s, 4.0, s.channels.keys()[0], false)]
+	var by_section := Selection.new()
+	by_section.sections = [s]
+	var by_marker := Selection.new()
+	by_marker.markers = [marker]
+	for sel in [by_key, by_section, by_marker]:
+		var proxy := KeyInspector.new()
+		proxy.on_keys_moved = func(_ks): pass
+		proxy.setup(cmd, sel)
+		ok(not proxy.is_empty(), "shown")
+		proxy.release()
+		for p in proxy.get_property_list():
+			if int(p.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				var v: Variant = proxy.get(p.name)
+				ok(not (v is Object or v is Callable and not v.is_null() or v is Array and not v.is_empty()
+						or v is Dictionary and not v.is_empty()), "%s is let go" % p.name)
+		ok(proxy.is_empty(), "nothing to show")
+		eq(proxy._get_property_list().size(), 0, "no fields")
+		ok(proxy._get(&"section/start") == null, "no error when the inspector still reads it")
+		ok(not proxy._set(&"section/start", 1.0), "nor when it still writes")

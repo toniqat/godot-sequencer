@@ -503,6 +503,23 @@ Implemented (stage 8, `commands.gd` time editing):
   리소스를 에디터가 끝날 때까지 놓지 않는다 (4.5 에서 종료 때 크래시).
 - 드래그 중의 undo 는 열린 편집을 먼저 취소한다 (`_apply_many`). 다른 시퀀스를 열거나 씬을 바꿀 때는 `_stop_drags()`.
 
+### 8.2 인스펙터에 띄운 객체와 .NET 에디터의 종료 (2026-12-28)
+
+**인스펙터에 띄우는 `RefCounted`는 플러그인이 꺼질 때 람다를 쥐고 있으면 안 된다.** .NET 에디터가 닫히면서 죽는다 (종료
+코드 139, `godotsharp_internal_refcounted_disposed`). 그래서 `panel.gd`의 `shutdown()`이 `KeyInspector.release()`로 프록시가
+쥔 것을 모두 놓는다. 프록시에 변수를 더하면 `release()`에서도 비운다 (`test_editor_perf.gd`가 확인).
+
+엔진이 하는 일 (4.7.2 소스):
+
+1. .NET 에디터의 인스펙터 플러그인(`GodotTools/Inspector/InspectorPlugin.cs`, `_CanHandle`)이 인스펙터에 뜬 객체마다 C# 래퍼를
+   만든다. 래퍼는 참조를 하나 쥐고, `inspect_object(null)` 뒤에도 남는다.
+2. 종료 때 GDScript 가 먼저 끝나고, 그다음 C# 이 남은 래퍼를 버린다 (`DisposablesTracker.OnGodotShuttingDown`). 프록시는
+   이때 해제된다.
+3. 람다의 소멸자(`GDScript::UpdatableFuncPtr`)는 자기를 만든 스크립트를 참조 없이 포인터로 읽는다. 프록시의 람다를 만든
+   `panel.gd`는 이미 해제되어 있다.
+
+람다가 없는 객체는 래퍼가 남아도 괜찮다 (시퀀스와 바인딩을 인스펙터에 띄운 채 닫아도 종료 코드 0).
+
 ## 9. 뷰포트 카메라 (결정 D3)
 
 두 방향이 있고, 난이도가 다르다.
