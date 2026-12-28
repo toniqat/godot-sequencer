@@ -458,7 +458,7 @@ Implemented (stage 8, `commands.gd` time editing):
   Ctrl+Z 가 포커스에 따라 어느 히스토리를 고르는지는 사용자 확인 항목.
 - 저장: 시퀀스는 외부 `.tres`. `EditorPlugin._save_external_data()`에서 변경된 시퀀스만 `ResourceSaver.save`.
   탭 제목에 변경 표시(*).
-- 리소스가 디스크에서 바뀌면(빌더 재실행, git) 다시 읽을지 묻는다 (에디터 포커스 복귀, 파일 시스템 변경 때 수정
+- 리소스가 디스크에서 바뀌면(빌더 재실행, git) 바로 다시 읽고, 저장하지 않은 변경이 있을 때만 묻는다 (에디터 포커스 복귀, 파일 시스템 변경 때 수정
   시각 비교). 다시 읽으면 그 시퀀스의 Undo 히스토리를 비운다.
 - 저장하지 않은 시퀀스가 있으면 에디터를 닫을 때 묻는다 (`_get_unsaved_status`).
 

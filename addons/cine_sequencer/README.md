@@ -437,8 +437,8 @@ New sequences are text files (`.tres`, readable diffs) unless the name typed end
   `key_properties`).
 - **Undo**: every edit is one undo step in the editor's history (the global one for a `.tres`).
 - **Save**: Ctrl+S (or the Save button) writes changed sequences and marks them `authored`, so
-  `CineBuilder.save()` will not overwrite them. A sequence changed on disk (a builder run, git) asks
-  to reload.
+  `CineBuilder.save()` will not overwrite them. A sequence changed on disk (a builder run, git) is
+  reloaded by itself, and asks first only when it has unsaved changes.
 
 Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `editor/shortcuts.gd`; rebind them in Editor Settings > Shortcuts under `cine_sequencer`):
 

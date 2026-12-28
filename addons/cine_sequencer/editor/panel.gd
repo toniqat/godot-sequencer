@@ -344,7 +344,7 @@ func setup_editor() -> void:
 		EditorInterface.get_inspector().property_edited.connect(_on_inspector_edited)
 		_register_shortcuts()
 		EditorInterface.get_editor_settings().settings_changed.connect(_read_shortcuts)
-		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_check_disk)
+		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_on_filesystem_changed)
 		# A saved script can change what the inspector lists for a node.
 		EditorInterface.get_resource_filesystem().filesystem_changed.connect(_clear_labels)
 		plugin.scene_changed.connect(_on_scene_changed)
@@ -808,7 +808,7 @@ func shutdown() -> void:
 		if insp.property_edited.is_connected(_on_inspector_edited):
 			insp.property_edited.disconnect(_on_inspector_edited)
 		var fs := EditorInterface.get_resource_filesystem()
-		for fn in [_check_disk, _clear_labels]:
+		for fn in [_on_filesystem_changed, _clear_labels]:
 			if fs.filesystem_changed.is_connected(fn):
 				fs.filesystem_changed.disconnect(fn)
 	if _lock != null:
@@ -4708,7 +4708,15 @@ func _notification(what: int) -> void:
 		_fit_footer.call_deferred()
 
 
-func _check_disk() -> void:
+func _on_filesystem_changed() -> void:
+	_check_disk.call_deferred(true)
+
+
+## Asks to reload a sequence changed outside the sequencer, only when it has unsaved changes. Without
+## them it is reloaded at once: the editor reloads a changed .tres in place by itself, so there is
+## nothing to choose. That waits for the editor's scan (scanned): on focus in the editor has not
+## reloaded yet, and its reload would swap the tracks under the rows built here.
+func _check_disk(scanned := false) -> void:
 	if sequence == null or sequence.resource_path == "" or _reload_dlg.visible:
 		return
 	var path := sequence.resource_path
@@ -4716,6 +4724,10 @@ func _check_disk() -> void:
 		return
 	var mt := FileAccess.get_modified_time(path)
 	if _mtime.has(path) and mt > int(_mtime[path]):
+		if not cmd.dirty.has(sequence):
+			if scanned:
+				_reload_from_disk()
+			return
 		_reload_dlg.dialog_text = "%s was changed outside the sequencer (a builder script, git).\nReload it? Unsaved changes and the sequencer undo steps of it are lost." % path.get_file()
 		_reload_dlg.popup_centered()
 
@@ -4724,8 +4736,13 @@ func _reload_from_disk() -> void:
 	if sequence == null:
 		return
 	var path := sequence.resource_path
-	preview.close()
 	var seq := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE) as CineSequence
+	if seq == null:
+		# Half written or broken: what is open stays, asked again at the next change.
+		_mtime[path] = FileAccess.get_modified_time(path)
+		warn("Could not reload %s" % path.get_file(), true)
+		return
+	preview.close()
 	_mtime[path] = FileAccess.get_modified_time(path)
 	cmd.dirty.erase(sequence)
 	var ur := plugin.get_undo_redo()
