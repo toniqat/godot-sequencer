@@ -663,3 +663,15 @@ C:\Godot_v4.7-stable_win64.exe\Godot_v4.7-stable_win64_console.exe --headless --
 7. .NET 에디터(C# 프로젝트)에서 구간이나 키를 선택한 채 에디터 창을 닫는다. 기대: 크래시 없이 닫힌다 (EDITOR 8.2).
 
 결과:
+
+### F-11. 시퀀스 파일 (EDITOR 2.1)
+
+1. FileSystem 독에서 시퀀스 파일의 아이콘이 다른 리소스와 다르다. 밝은 테마에서도 잘 보인다.
+2. 시퀀스를 선택하면 인스펙터 맨 위에 요약과 버튼 두 개가 보인다. 좁은 독에서도 버튼 글자가 잘리지 않는다.
+3. 저장된 씬이 다른 시퀀스를 더블 클릭하면 "Open scene" / "Keep scene" 을 묻는다. 취소하면 패널의 시퀀스가 그대로다.
+4. 시퀀스 파일 우클릭에 "Open in Sequencer", 폴더 우클릭 > Create New 에 "Cine Sequence..." 가 있고 그 폴더에서 시작한다.
+   다른 리소스나 여러 파일을 선택했을 때는 "Open in Sequencer" 가 없다.
+5. 패널의 "Open...": 시퀀스만 나온다. 글자를 치면 걸러지고, 위 / 아래 화살표, Enter, 더블 클릭으로 열린다.
+6. New Sequence 에서 확장자 없이 이름을 쓰면 `.tres`, `.res` 를 붙이면 바이너리로 저장된다.
+
+결과:

@@ -566,3 +566,12 @@ godot-sequencer/
   - Checked: 4.7.2 .NET 의 headless 에디터 프로브에서 구간, 프로젝트 트랙의 구간, 키, 마커, 선택한 뒤 플러그인만 끄고 종료를
     5번씩, 25번 모두 종료 코드 0. 고치기 전에는 같은 프로브가 모두 139. 4.7 / 4.5 / 4.7.2 .NET 모두 304 시험 4560 검사 0 실패.
     골든은 돌리지 않음 (재생과 무관). Not checked: 창을 띄운 실제 에디터 (`CHECKLIST.md` F-10).
+- 2026-12-28: 시퀀스 파일 전용 처리 (사용자 요청, EDITOR 2.1).
+  - 전용 아이콘, 인스펙터 머리 (요약, 열기 버튼), FileSystem 우클릭 메뉴, 시퀀스만 나오는 Open 목록. 더블클릭할 때 저장된 씬이
+    다르면 묻는다. 만들기와 사본 저장에서 `.res` 도 쓸 수 있다. 새 파일: `editor/sequence_files.gd`, `sequence_inspector.gd`,
+    `sequence_picker.gd`, `file_menu.gd`, `cine_sequence.svg`.
+  - 사용자 결정: `CineSequence` 상속은 지원하지 않는다 (D11 유지). 기본 형식은 `.tres`, 전용 확장자는 두지 않는다.
+  - 발견: Godot 4.7 의 Quick Open 은 UID 가 없는 파일을 뺀다. 그래서 Open 목록은 엔진 창 대신 직접 만들었다.
+  - Checked: 4.7 / 4.5 모두 308 시험 4599 검사 0 실패 (새 파일 `test_sequence_files.gd`), 골든 PASS (4.7), headless 에디터 프로브 두
+    버전 (더블클릭, 질문의 두 답, 인스펙터 버튼, `.res` 만들기와 저장, 목록, 메뉴 콜백).
+    Not checked: 실제 화면과 마우스 (`CHECKLIST.md` F-11).

@@ -20,6 +20,8 @@ const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
 const KeyInspector := preload("res://addons/cine_sequencer/editor/key_inspector.gd")
 const Preview := preload("res://addons/cine_sequencer/editor/preview.gd")
 const ViewportLock := preload("res://addons/cine_sequencer/editor/viewport_lock.gd")
+const SequenceFiles := preload("res://addons/cine_sequencer/editor/sequence_files.gd")
+const SequencePicker := preload("res://addons/cine_sequencer/editor/sequence_picker.gd")
 const InspectorKeys := preload("res://addons/cine_sequencer/editor/inspector_keys.gd")
 const Thumbnails := preload("res://addons/cine_sequencer/editor/thumbnails.gd")
 const Ghosts := preload("res://addons/cine_sequencer/editor/ghosts.gd")
@@ -126,6 +128,7 @@ var _scene_dlg: ConfirmationDialog       # "change the scene of the sequence?"
 var _seq_dlg: ConfirmationDialog         # "open the scene saved with the sequence?"
 var _scene_file_dlg: EditorFileDialog
 var _seq_file_dlg: EditorFileDialog
+var _seq_picker: SequencePicker
 ## Ghost overlay of a recording (TOOLS 3.4): View > Ghost.
 var ghosts := Ghosts.new()
 var ghost_lock := false
@@ -535,7 +538,7 @@ func _update_crumb() -> void:
 			seq_name = path.get_file().get_basename()
 	elif _scene_player != null:
 		seq_name = "CinePlayer has no sequence"
-	var res_icon := _theme_icon("Resource")
+	var res_icon := SequenceFiles.icon()
 	_toolbar.set_crumb(scene_name, _theme_icon("PackedScene"), seq_name,
 			res_icon if res_icon != null else _theme_icon("Object"),
 			sequence != null and cmd.dirty.has(sequence))
@@ -564,10 +567,10 @@ func _remember_recent() -> void:
 
 
 ## The sequence button's menu: the recent sequences of this project (the open one greyed out),
-## then Browse.
+## then every sequence of the project (Open) and the file dialog (Browse).
 func show_recent(btn: Control) -> void:
 	_menu_reset(_menu)
-	var icon := _theme_icon("Resource")
+	var icon := SequenceFiles.icon()
 	var list := _recent().filter(func(e): return e is Dictionary and FileAccess.file_exists(str(e.get("path", ""))))
 	for e in list:
 		var path := str(e.path)
@@ -580,6 +583,7 @@ func show_recent(btn: Control) -> void:
 		_menu.set_item_tooltip(_menu.item_count - 1, path + ("\nScene: " + scene if scene != "" else ""))
 	if not list.is_empty():
 		_menu.add_separator()
+	_menu_add(_menu, "Open...", open_sequence_dialog, false, icon)
 	_menu_add(_menu, "Browse...", func(): _seq_file_dlg.popup_file_dialog(), false, _theme_icon("Load"))
 	_popup(btn.get_screen_position() + Vector2(0, btn.size.y))
 
@@ -589,11 +593,16 @@ func recent_sequences() -> Array:
 	return _recent() if Engine.is_editor_hint() else []
 
 
+## The list of the CineSequence files in the project.
 func open_sequence_dialog() -> void:
-	_seq_file_dlg.popup_file_dialog()
+	_seq_picker.open(_recent().filter(func(e): return e is Dictionary).map(func(e): return str(e.get("path", ""))),
+			_editor_scale())
 
 
-func new_sequence_dialog() -> void:
+## folder: where the dialog starts ("" = where it was last).
+func new_sequence_dialog(folder := "") -> void:
+	if folder != "":
+		_new_seq_dlg.current_dir = folder
 	_new_seq_dlg.popup_file_dialog()
 
 
@@ -685,11 +694,49 @@ func pick_sequence(path: String) -> void:
 	if seq == null:
 		warn("%s is not a sequence" % path)
 		return
-	var scene := _saved_scene_of(seq)
-	var root := EditorInterface.get_edited_scene_root()
-	if scene == "" or (root != null and root.scene_file_path == scene):
+	if _other_scene_of(seq) == "":
+		open_sequence(seq, null)
+	else:
+		_ask_scene(seq)
+
+
+## The editor edits a sequence (double click in the FileSystem dock): like pick_sequence(), but it
+## does not ask for the sequence that is open already or that a CinePlayer of the edited scene plays.
+func edit_sequence(seq: CineSequence) -> void:
+	if root_sequence() == seq or _other_scene_of(seq) == "" \
+			or _plays(EditorInterface.get_edited_scene_root(), seq):
 		open_sequence(seq, null)
 		return
+	# Deferred: the editor is still switching to the resource, and the caller may open it itself.
+	_ask_scene_unless_open.call_deferred(seq)
+
+
+func _ask_scene_unless_open(seq: CineSequence) -> void:
+	if root_sequence() != seq:
+		_ask_scene(seq)
+
+
+static func _plays(node: Node, seq: CineSequence) -> bool:
+	if node == null:
+		return false
+	if node is CinePlayer and node.sequence == seq:
+		return true
+	return node.get_children().any(func(c): return _plays(c, seq))
+
+
+## The scene saved with a sequence when it is not the edited one, else "". Only for a sequence with
+## a file of its own.
+func _other_scene_of(seq: CineSequence) -> String:
+	if not _is_file_sequence(seq):
+		return ""
+	var scene := saved_scene_of(seq)
+	var root := EditorInterface.get_edited_scene_root()
+	return "" if root != null and root.scene_file_path == scene else scene
+
+
+func _ask_scene(seq: CineSequence) -> void:
+	var path := seq.resource_path
+	var scene := saved_scene_of(seq)
 	_pending_seq = path
 	_pending_seq_scene = scene
 	_seq_dlg.dialog_text = "Open %s with the scene saved with it (%s)?\n\nOpen scene: switches to that scene.\nKeep scene: previews it in the scene open now." % [
@@ -697,8 +744,31 @@ func pick_sequence(path: String) -> void:
 	_seq_dlg.popup_centered()
 
 
+## Inspector header "Open in Sequencer": on the scene open now, without asking.
+func open_in_sequencer(seq: CineSequence) -> void:
+	open_sequence(seq, null)
+	plugin.show_panel()
+
+
+## Inspector header "Open with Scene".
+func open_with_scene(seq: CineSequence) -> void:
+	var scene := saved_scene_of(seq)
+	if _is_file_sequence(seq):
+		open_recent(seq.resource_path, scene)
+	else:   # inside a scene or another sequence: there is no file to load
+		_open_scene(scene)
+		open_sequence(seq, null)
+	plugin.show_panel()
+
+
+## FileSystem dock menu "Open in Sequencer".
+func open_file_in_sequencer(path: String) -> void:
+	plugin.show_panel()
+	pick_sequence(path)
+
+
 ## The scene a sequence goes with: its preview_scene, else the scene of its recent entry.
-func _saved_scene_of(seq: CineSequence) -> String:
+func saved_scene_of(seq: CineSequence) -> String:
 	if seq.preview_scene != "" and FileAccess.file_exists(seq.preview_scene):
 		return seq.preview_scene
 	for e in _recent():
@@ -4161,21 +4231,25 @@ func _build_dialogs() -> void:
 
 	_seq_file_dlg = EditorFileDialog.new()
 	_seq_file_dlg.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
-	_seq_file_dlg.add_filter("*.tres, *.res", "Sequences")
+	_seq_file_dlg.add_filter(SequenceFiles.FILTER, "Sequences")
 	_seq_file_dlg.file_selected.connect(pick_sequence)
 	add_child(_seq_file_dlg)
+
+	_seq_picker = SequencePicker.new()
+	_seq_picker.picked.connect(pick_sequence)
+	add_child(_seq_picker)
 
 	_new_seq_dlg = EditorFileDialog.new()
 	_new_seq_dlg.file_mode = EditorFileDialog.FILE_MODE_SAVE_FILE
 	_new_seq_dlg.title = "New Sequence"
-	_new_seq_dlg.add_filter("*.tres", "Sequences")
+	_new_seq_dlg.add_filter(SequenceFiles.FILTER, "Sequences")
 	_new_seq_dlg.file_selected.connect(create_sequence)
 	add_child(_new_seq_dlg)
 
 	_copy_seq_dlg = EditorFileDialog.new()
 	_copy_seq_dlg.file_mode = EditorFileDialog.FILE_MODE_SAVE_FILE
 	_copy_seq_dlg.title = "Save a Copy of the Sequence"
-	_copy_seq_dlg.add_filter("*.tres", "Sequences")
+	_copy_seq_dlg.add_filter(SequenceFiles.FILTER, "Sequences")
 	_copy_seq_dlg.file_selected.connect(save_sequence_copy)
 	add_child(_copy_seq_dlg)
 

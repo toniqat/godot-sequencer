@@ -50,6 +50,7 @@ editor/
 - 플러그인은 시작할 때 프로젝트 등록 스크립트(`cine_sequencer/register_script`)를 부르고 끝날 때 레지스트리를 비운다
   (RUNTIME 6). 그래서 미리보기와 트랙 메뉴가 프로젝트 트랙을 안다.
 - `_handles()`: `CineSequence` 리소스를 열거나(파일 시스템 더블클릭), 씬에서 `CinePlayer` 노드를 선택하면 열린다.
+  파일 쪽의 진입점은 2.1.
 - **미리보기 맥락**: 시퀀스는 "지금 편집 중인 씬" 위에서 미리본다. 씬에 `CinePlayer`가 있으면 그 노드의 `origin`과
   바인딩 오버라이드 설정을 쓰고, 없으면 임시 플레이어를 만든다. 시퀀스에 `preview_scene` 힌트(경로)가 있어 다른
   씬이 열려 있으면 "이 시퀀스는 <scene> 에서 미리보도록 만들어졌습니다. 열기" 안내를 띄운다.
@@ -82,6 +83,23 @@ editor/
   "Fit to the Child"는 끝을 `start + (자식 시계 길이 - clip_in) / rate`로 맞춘다 (실행 취소 한 단계, rate 0 이하나
   잠긴 트랙은 비활성). 구간 막대 위에 자식이 끝나는 곳(루프면 회차마다, 최대 64)의 흰 세로선
   (`CineSubTrack.child_ends`).
+
+## 2.1 시퀀스 파일
+
+일반 리소스와 같은 확장자(`.tres` / `.res`)를 쓰되 에디터에서 시퀀스로 구분한다. 전용 확장자는 두지 않는다 (런타임에도
+로더가 필요하고 플러그인 없이는 파일을 열 수 없다). `CineSequence`를 상속한 프로젝트 스크립트도 지원하지 않는다 (D11).
+
+- **아이콘**: `cine_sequence.gd`의 `@icon` (`cine_sequence.svg`).
+- **더블클릭** (`panel.edit_sequence`): 저장된 씬이 지금 씬과 다르면 툴바에서 고를 때와 같은 "Open scene" / "Keep scene"
+  을 묻는다. 이미 열린 시퀀스이거나 지금 씬의 `CinePlayer`가 쓰는 시퀀스이면 묻지 않는다 (인스펙터에서 `CinePlayer`의
+  시퀀스를 펼칠 때도 `_edit`가 불린다).
+- **인스펙터 머리** (`sequence_inspector.gd`): 요약, 씬, "Open in Sequencer" (지금 씬에서, 묻지 않음), "Open with Scene".
+- **FileSystem 메뉴** (`file_menu.gd`): "Open in Sequencer", Create New > "Cine Sequence...". 메뉴를 띄울 때마다 불리므로
+  파일을 로드하지 않고 머리만 읽어 판별한다 (`sequence_files.gd`, 압축된 `.res`만 로드).
+- **Open 목록** (`sequence_picker.gd`): 프로젝트의 시퀀스만, 최근 것 먼저, 검색. `EditorInterface.popup_quick_open`을
+  쓰지 않는 이유: Godot 4.7 은 UID 가 없는 파일을 목록에서 뺀다 (4.5 는 넣는다). headless 빌더가 저장한 시퀀스에는 UID 가
+  없다.
+- **형식**: 만들기와 사본 저장은 `.tres`가 기본이고 이름에 `.res`를 쓰면 바이너리로 저장한다.
 
 ## 3. 툴바
 
@@ -128,7 +146,7 @@ Lock is one toggle (candidate B of 9.2, the mode the outliner's camera button us
 오른쪽 끝은 브레드크럼 `<씬 아이콘> 씬 > <리소스 아이콘> 시퀀스 *` (`*` = 저장 안 됨). 씬과 시퀀스는 각각 따로
 누르는 버튼이다. 씬 버튼: 에디터에 열린 씬과 최근 시퀀스들의 씬, "Browse...". 시퀀스가 열려 있으면 고른 뒤
 "Change"(시퀀스의 `preview_scene`을 그 씬으로, Undo 한 단계) / "Open only"(씬만 연다)를 묻는다. 시퀀스 버튼: 이
-프로젝트에서 최근 연 시퀀스(.tres) 목록과 "Browse...". 고른 시퀀스에 저장된 씬(`preview_scene`, 없으면 마지막으로
+프로젝트에서 최근 연 시퀀스 목록, "Open..."(2.1), "Browse...". 고른 시퀀스에 저장된 씬(`preview_scene`, 없으면 마지막으로
 편집한 씬)이 지금 씬과 다르면 "Open scene" / "Keep scene"을 묻는다. 목록은 에디터의
 프로젝트 메타데이터(`cine_sequencer` / `recent_sequences`, `[{path, scene}]`, 최대 12개)에 있어 프로젝트 파일에는
 남지 않는다. 상태 메시지는 그 왼쪽에 몇 초 동안 보인다 (시퀀스를 열었다는 메시지는 Output 에만).

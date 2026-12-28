@@ -8,6 +8,7 @@ extends CenterContainer
 ## -> [{path, scene}], pick_sequence(path).
 ## Editor only, no class_name.
 
+const SequenceFiles := preload("res://addons/cine_sequencer/editor/sequence_files.gd")
 const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
 
 ## Most recent sequences listed.
@@ -32,7 +33,7 @@ func build() -> void:
 	title.theme_type_variation = &"HeaderMedium"
 	_box.add_child(title)
 	var hint := Label.new()
-	hint.text = "Open a CineSequence (.tres) or select a CinePlayer. It is previewed on the scene open in the editor."
+	hint.text = "Open a CineSequence or select a CinePlayer. It is previewed on the scene open in the editor."
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.modulate = Color(1, 1, 1, 0.65)
 	_box.add_child(hint)
@@ -47,7 +48,7 @@ func build() -> void:
 	buttons.add_child(new_btn)
 	var open_btn := Button.new()
 	open_btn.text = "Open..."
-	open_btn.tooltip_text = "Open a sequence file"
+	open_btn.tooltip_text = "Pick one of the sequences in this project"
 	open_btn.pressed.connect(func(): host.open_sequence_dialog())
 	buttons.add_child(open_btn)
 	# Recent sequences in one row (the panel is often short): "Recent:" then a flat button each.
@@ -80,7 +81,7 @@ func refresh() -> void:
 		_recent_box.remove_child(c)
 		c.queue_free()
 	var list: Array = host.recent_sequences() if host != null else []
-	var icon: Texture2D = get_theme_icon(&"Resource", Toolbar.ICON_TYPE) if has_theme_icon(&"Resource", Toolbar.ICON_TYPE) else null
+	var icon := SequenceFiles.icon()
 	var n := 0
 	for e in list:
 		if not e is Dictionary or n >= MAX_LISTED:

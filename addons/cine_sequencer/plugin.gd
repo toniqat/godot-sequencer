@@ -11,6 +11,8 @@ const Updater := preload("res://addons/cine_sequencer/editor/updater.gd")
 const Toolbar := preload("res://addons/cine_sequencer/editor/toolbar.gd")
 const RenderMovie := preload("res://addons/cine_sequencer/editor/render_movie.gd")
 const LiveEditor := preload("res://addons/cine_sequencer/editor/live_editor.gd")
+const SequenceInspector := preload("res://addons/cine_sequencer/editor/sequence_inspector.gd")
+const FileMenu := preload("res://addons/cine_sequencer/editor/file_menu.gd")
 const CameraGizmo := preload("res://addons/cine_sequencer/editor/camera_gizmo.gd")
 
 ## Project metadata section for the floating window state (4.5 only).
@@ -26,6 +28,9 @@ var _dock: Node
 var _float_win: Window
 var _camera_gizmo: EditorNode3DGizmoPlugin
 var _live: EditorDebuggerPlugin
+var _sequence_inspector: SequenceInspector
+## FileSystem dock entries: the context menu and its Create New submenu.
+var _file_menus: Array[FileMenu] = []
 
 
 func _enter_tree() -> void:
@@ -54,6 +59,7 @@ func _enter_tree() -> void:
 	_panel.custom_minimum_size = Vector2(0, 260)
 	_add_panel()
 	_panel.setup_editor()
+	_add_file_entries()
 	# Live link with the game the editor runs (TOOLS 5).
 	_live = LiveEditor.new()
 	add_debugger_plugin(_live)
@@ -69,6 +75,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	_remove_file_entries()
 	if _live != null:
 		remove_debugger_plugin(_live)
 		_live = null
@@ -85,6 +92,31 @@ func _exit_tree() -> void:
 	CineRegistry.clear()
 
 
+# What the editor offers for sequence files outside the panel (DESIGN_EDITOR 2.1).
+func _add_file_entries() -> void:
+	_sequence_inspector = SequenceInspector.new()
+	_sequence_inspector.panel = _panel
+	add_inspector_plugin(_sequence_inspector)
+	for slot in [EditorContextMenuPlugin.CONTEXT_SLOT_FILESYSTEM,
+			EditorContextMenuPlugin.CONTEXT_SLOT_FILESYSTEM_CREATE]:
+		var menu := FileMenu.new()
+		menu.panel = _panel
+		menu.create = slot == EditorContextMenuPlugin.CONTEXT_SLOT_FILESYSTEM_CREATE
+		add_context_menu_plugin(slot, menu)
+		_file_menus.append(menu)
+
+
+func _remove_file_entries() -> void:
+	if _sequence_inspector != null:
+		remove_inspector_plugin(_sequence_inspector)
+		_sequence_inspector.panel = null
+		_sequence_inspector = null
+	for menu in _file_menus:
+		remove_context_menu_plugin(menu)
+		menu.panel = null
+	_file_menus.clear()
+
+
 func _handles(object: Object) -> bool:
 	# The key inspector proxy keeps the panel open while it is inspected.
 	return object is CineSequence or object is CinePlayer \
@@ -95,14 +127,18 @@ func _edit(object: Object) -> void:
 	if _panel == null or object == null:
 		return
 	if object is CineSequence:
-		_panel.open_sequence(object, null)
+		_panel.edit_sequence(object)
 	elif object is CinePlayer:
 		_panel.open_sequence(object.sequence, object)
 
 
 func _make_visible(visible: bool) -> void:
-	if not visible:
-		return
+	if visible:
+		show_panel()
+
+
+## Brings the panel to the front wherever it is (dock, own window, bottom panel).
+func show_panel() -> void:
 	if _dock != null:
 		_dock.call("make_visible")
 	elif _float_win != null:

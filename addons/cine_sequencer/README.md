@@ -68,6 +68,7 @@ player.queue_free()
 | `plugin.cfg`, `plugin.gd` | EditorPlugin entry. Editor only, excluded from export. Godot 4.6+: the panel is an `EditorDock` in the bottom slot that can float; 4.5: legacy bottom panel, and the toolbar "Float" button moves it to its own window (state kept in project metadata). Registers the `CineCamera` gizmo; forwards 3D view input and overlay drawing whatever is selected (the lock's guides and click blocking) |
 | `LICENSE` | MIT, a copy of the repository's, so every way of installing carries it |
 | `icon.svg` | Add-on icon (the Asset Library's is a PNG rendered from it: `.github/assetlib/icon.png`). Not used by the editor; excluded from export ("Export") |
+| `cine_sequence.svg` | Icon of `CineSequence` files in the FileSystem dock, the inspector and the panel. Editor only |
 | `runtime/` | Ships with the game. Every script is `@tool` (the editor preview runs the same code) |
 | `runtime/tracks/` | Built-in tracks |
 | `runtime/camera/` | `CineCamera`, camera state and blending, Camera Cut track, noise / shake / impulse |
@@ -158,6 +159,10 @@ player.queue_free()
 | `key_ops.gd` | Channel and item key helpers (move, insert with every field, remove, interpolation) |
 | `key_inspector.gd` | Inspector proxy for the selected keys / section / marker (track `key_properties` included). `release()` empties it when the plugin exits: the .NET editor keeps every inspected object until after GDScript has shut down, and a lambda left in it crashed the editor on closing |
 | `inspector_keys.gd` | EditorInspectorPlugin for bound nodes: the "Key transform" / "Key property" header, the engine's key icon on tracked properties |
+| `sequence_files.gd` | Sequence files: `is_sequence_file` (reads the header of a `.tres` / `.res`, does not load it), the file dialog filter, the inspector header's summary, the icon |
+| `sequence_picker.gd` | The "Open Sequence" list: every sequence file of the project, recent ones first, with a filter. Not the editor's quick open, which leaves out files without a UID on Godot 4.7 |
+| `sequence_inspector.gd` | EditorInspectorPlugin for `CineSequence`: summary, scene, "Open in Sequencer", "Open with Scene" |
+| `file_menu.gd` | FileSystem dock context menu: "Open in Sequencer" on a sequence file, Create New > "Cine Sequence..." |
 | `camera_gizmo.gd` | 3D view gizmo of `CineCamera`: frustum, up triangle, focus plane; the pick shape |
 | `thumbnails.gd` | Camera Cut thumbnails: renders what a cut's camera sees at a frame (scene at that time) in an offscreen `SubViewport` sharing the edited scene's world, one per editor frame once edits settle, and caches them |
 | `preview.gd` | Editor preview: the player on the edited scene, scrub / play / loop / range, restore before save, new session when the structure changes (`signature`, a child sequence's structure included); a new order alone keeps the session (`order_sig`, `CinePlayer.reorder()`). Focus: while a subsequence is edited the root plays and times / binding ids / captured values go through the focused scope (`set_focus`, `to_root`, `from_root`, `focus_scope`, `pre_of`). Preview nodes (temporary player, spawnables, stand-ins) are owned by the scene root between saves, so the Scene dock lists them |
@@ -226,12 +231,23 @@ View > Condition Flags toggles the flags for the preview. From code: `CineBuilde
 
 ## Editing in the editor
 
-Enable the plugin, open the scene the sequence plays in, then double click a `CineSequence` (`.tres`)
+Enable the plugin, open the scene the sequence plays in, then double click a `CineSequence` (`.tres` or `.res`)
 in the FileSystem dock or select a `CinePlayer` in the scene. The "Sequencer" bottom panel opens and
 previews the sequence on the edited scene. Preview values never reach the scene file: they are put
 back before every save and before running the game, and re-applied after. Spawned cameras and
 stand-ins appear in the Scene dock under `_CinePreview` while the preview runs (select them there,
 in the 3D view or from an outliner row); they are not saved with the scene either.
+
+Sequence files have their own icon, and can be opened from:
+
+- **FileSystem dock**: double click, or right click > "Open in Sequencer". When the scene saved with
+  the sequence is not the edited one, it asks "Open scene" or "Keep scene". Right click a folder >
+  Create New > "Cine Sequence..." makes a new one there.
+- **Inspector**: a selected sequence shows its length, fps, bindings, tracks and scene, with "Open in
+  Sequencer" (on the scene open now) and "Open with Scene".
+- **Panel**: "Open..." lists the sequences of the project only, recent ones first, with a filter.
+
+New sequences are text files (`.tres`, readable diffs) unless the name typed ends in `.res` (binary).
 
 - **Toolbar** (options, as UE: Save, Sequence settings | Auto key | Snap, the snap options menu,
   the fps menu | Pilot, Lock | Stop at gates, Markers): icon buttons (hover for the name). The snap menu
@@ -248,7 +264,8 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   sequences, then "Browse...": with a sequence open, picking one asks "Change" (the sequence is
   previewed in that scene from now on: its `preview_scene`, an undo step) or "Open only". The
   sequence button lists the sequences opened recently in this project (kept in the editor's
-  project metadata, not in the project files), then "Browse...": when the scene saved with the
+  project metadata, not in the project files), then "Open..." (every sequence of the project) and
+  "Browse..." (a file dialog): when the scene saved with the
   one picked (its `preview_scene`, else the scene it was last edited in) is not the edited one, it
   asks "Open scene" or "Keep scene".
 - **Transport** (under the outliner, as UE): to start, previous key, previous frame, play /
@@ -358,7 +375,7 @@ in the 3D view or from an outliner row); they are not saved with the scene eithe
   length); one undo step. A thin line between two keys holding the same value is a key bar: drag
   it to move both keys.
 - **No sequence open**: the timeline area offers "New Sequence..." (saves a new sequence,
-  previewed on the scene open now, and opens it), "Open..." and the recent sequences.
+  previewed on the scene open now, and opens it), "Open..." (every sequence of the project) and the recent sequences.
 - **Look**: colours follow the editor theme (light theme and accent colour included) and sizes
   follow the editor scale. Refusals (a locked track, nothing to key, a wrong file, a save error)
   show in the status line and as an editor toast.

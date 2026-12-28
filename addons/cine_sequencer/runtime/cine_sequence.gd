@@ -1,4 +1,5 @@
 @tool
+@icon("res://addons/cine_sequencer/cine_sequence.svg")
 class_name CineSequence
 extends Resource
 ## A cutscene asset: length, display fps, bindings with their tracks, master tracks and markers.

@@ -14,7 +14,7 @@
 
 ## 1. 개념
 
-- 시퀀스 = 리소스 파일(`.tres`): 바인딩(움직일 대상), 트랙, 구간, 키.
+- 시퀀스 = 리소스 파일(`.tres`, 이름을 `.res`로 쓰면 바이너리): 바인딩(움직일 대상), 트랙, 구간, 키.
 - `CinePlayer` 노드가 시퀀스를 **시간의 순수 함수**로 평가한다: 어느 시간으로 seek 해도 거기까지 재생한 것과 같다.
 - 바인딩 종류: possess(씬에 있는 노드를 경로로 찾음), spawn(재생 시작 때 만들고 끝에 해제), Empty Node(스폰한 노드를 묶는 빈 노드), 프로젝트가 등록한 노드 타입.
   게임에서 코드로 노드를 넣으려면 행 메뉴 > Bind at Runtime 을 켜고 `player.bind(id, node)`.
@@ -50,6 +50,8 @@ player.queue_free()
 
 | 기능 | 위치 |
 |---|---|
+| 시퀀스 파일 열기 | FileSystem 더블클릭 또는 우클릭 > `Open in Sequencer`, 인스펙터의 `Open in Sequencer` / `Open with Scene`, 패널의 `Open...` (시퀀스만 나오는 목록) |
+| 시퀀스 파일 만들기 | 패널 `New Sequence...`, FileSystem 폴더 우클릭 > Create New > `Cine Sequence...` |
 | 구간 분할 / 트림 / 정렬, 시간 삽입 / 삭제, 키 시간 스케일, 리플 | 구간 / 룰러 메뉴, Ctrl+/ , Ctrl+`,` / `.`, 툴바 Ripple |
 | 폴더 | Add > Folder, 행 메뉴 > Folder, 행을 끌어 넣기 / 빼기. 아이콘 더블 클릭: 색 |
 | Empty Node (함께 움직이고 숨기는 묶음) | Add > Empty Node, 스폰한 노드나 카메라를 끌어 넣기. 안의 Transform 키는 Empty Node 기준 |

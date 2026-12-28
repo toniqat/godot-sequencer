@@ -61,6 +61,7 @@ CineTrack -> CineSection -> CineChannel (숫자 키) / items (그 밖의 키)
 | 타임라인 그리기와 마우스 | `editor/timeline_view.gd` |
 | 커브 에디터 | `editor/curve_window.gd`, `editor/curve_view.gd` |
 | 메뉴, 대화 상자, 행 클릭 | `editor/panel.gd` |
+| 시퀀스 파일: 판별, 인스펙터 머리, Open 목록, FileSystem 메뉴 | `editor/sequence_files.gd`, `editor/sequence_inspector.gd`, `editor/sequence_picker.gd`, `editor/file_menu.gd` |
 | 마커 목록과 그룹 | `editor/markers_popup.gd`, `runtime/cine_marker.gd` |
 | 선택 상태 / 단축키 / 색 | `editor/selection.gd` / `editor/shortcuts.gd` / `editor/palette.gd` |
 | 에디터 미리보기, 상태 복구 | `editor/preview.gd` (세션을 새로 시작할 조건은 `signature()`) |
