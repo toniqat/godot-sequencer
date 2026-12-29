@@ -6,7 +6,9 @@ extends RefCounted
 ## the track's key_properties stored in params) or a marker. Every change goes through commands.gd.
 ##
 ## key_properties hint strings may name lists the proxy fills in: "$bindings" (binding ids),
-## "$cameras" (camera binding ids), "$eases" (ease preset names). Editor only, no class_name.
+## "$cameras" (camera binding ids), "$eases" (ease preset names), and from the nodes in the scene
+## "$bones:<param>" (the bones of the binding in that param, RUNTIME 3.11), "$animations", "$states" (of the
+## track's AnimationPlayer / AnimationTree). Editor only, no class_name.
 
 const KeyOps := preload("res://addons/cine_sequencer/editor/key_ops.gd")
 const Commands := preload("res://addons/cine_sequencer/editor/commands.gd")
@@ -23,6 +25,8 @@ var track: CineTrack
 var marker: CineMarker
 ## Called after the proxy moved a key (new selection entries).
 var on_keys_moved: Callable
+## (binding id) -> Node: what a binding is in the preview (null: unknown). Set by the panel.
+var node_of: Callable
 
 
 func setup(commands: Commands, sel) -> void:
@@ -54,6 +58,7 @@ var _layout := 0
 ## (DESIGN_EDITOR 8.2).
 func release() -> void:
 	on_keys_moved = Callable()
+	node_of = Callable()
 	_drop()
 	cmd = null
 	notify_property_list_changed()   # the inspector can still show it when only the plugin is turned off
@@ -146,6 +151,9 @@ func _get_property_list() -> Array[Dictionary]:
 			out.append(_p("marker/group", TYPE_STRING_NAME, PROPERTY_HINT_ENUM_SUGGESTION,
 					",".join(PackedStringArray(cmd.sequence.marker_group_names().filter(func(n): return n != &"")))))
 			out.append(_p("marker/comment", TYPE_STRING, PROPERTY_HINT_MULTILINE_TEXT))
+			if marker.is_gate():
+				# Flags as "a, !b": time passes without open_gate() while they hold (RUNTIME 7.3).
+				out.append(_p("marker/pass_condition", TYPE_STRING, PROPERTY_HINT_PLACEHOLDER_TEXT, "flags: a, !b"))
 			if marker.kind == CineMarker.Kind.LOOP_GATE:
 				out.append(_p("marker/loop_from", TYPE_FLOAT, PROPERTY_HINT_NONE, "suffix:s"))
 	return out
@@ -211,7 +219,33 @@ func _fill_hint(h: String) -> String:
 			for b in cmd.camera_bindings():
 				ids.append(String(b.id))
 			return ",".join(ids)
+	if h.begins_with("$"):
+		return ",".join(_scene_names(h))
 	return h
+
+
+## The names of a "$bones:<param>", "$animations" or "$states" hint, none while the node is not there.
+func _scene_names(h: String) -> PackedStringArray:
+	if section == null or not node_of.is_valid():
+		return []
+	if h.begins_with("$bones:"):
+		var names: PackedStringArray = []
+		var parent: Node = node_of.call(StringName(str(section.params.get(h.trim_prefix("$bones:"), ""))))
+		var sk := CineAttachTrack.skeleton_of(parent, str(section.params.get("socket", "")))
+		if sk != null:
+			for i in sk.get_bone_count():
+				names.append(sk.get_bone_name(i))
+		return names
+	var b := cmd.binding_of_track(track) if track != null else null
+	var node: Node = node_of.call(b.id) if b != null else null
+	if h == "$animations":
+		var ap := CineAnimPlayerTrack.player_of(node)
+		return ap.get_animation_list() if ap != null else PackedStringArray()
+	if h == "$states":
+		var tree := CineAnimTreeTrack.tree_of(node)
+		var machine := str(_item().get("machine", "")) if mode == "item" else ""
+		return CineAnimTreeTrack.states_of(CineAnimTreeTrack.node_at(tree.tree_root, machine)) if tree != null else PackedStringArray()
+	return []
 
 
 func _key_props(item: Variant) -> Array:
@@ -289,6 +323,8 @@ func _get(property: StringName) -> Variant:
 			if p.begins_with("params/"):
 				return section.params.get(p.substr(7))
 		"marker":
+			if p == "marker/pass_condition":
+				return CineCondition.to_text(marker.pass_condition)
 			if p.begins_with("marker/"):
 				return marker.get(p.substr(7))
 	return null
@@ -370,7 +406,7 @@ func _set(property: StringName, value: Variant) -> bool:
 				cmd.begin("Edit marker", UndoRedo.MERGE_ENDS)
 				cmd.touch(marker)
 				cmd.touch(cmd.sequence)
-				marker.set(n, value)
+				marker.set(n, CineCondition.make(str(value)) if n == "pass_condition" else value)
 				if n == "time":
 					cmd.sequence.markers.sort_custom(func(a, b): return a.time < b.time)
 				cmd.commit()

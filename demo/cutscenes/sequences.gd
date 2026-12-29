@@ -21,6 +21,9 @@ extends RefCounted
 ## build_duet(): cutscene B, made with the builder from the start: one camera with a continuous
 ## dolly, poses on two characters, two dialogue lines that wait for the player, a fade in and out.
 ##
+## build_door(): no camera, a thing in the world (DESIGN_RUNTIME 7.3): a door that holds its end state and
+## plays back to close, with a lock as a gate the flag "unlocked" lets it pass.
+##
 ## build_camera(): cutscene C, the camera rigs (DESIGN_CAMERA 4): a rail shot that watches the
 ## hero's head with handheld noise, a hard cut to an orbit around the hero, an arc blend into a
 ## two shot that frames hero and friend wherever they stand, an impulse when the friend waves.
@@ -30,6 +33,7 @@ const AnimationTrack := preload("res://demo/tracks/animation_track.gd")
 const CHARACTER := "res://demo/character/character.tscn"
 
 const WALK_GATE := &"walked"
+const DOOR_LOCK := &"lock"
 const FPS := 30
 ## A timer callback reacts one frame after a sequence event at the same time (see above).
 const CALLBACK_FRAME := 1.0 / FPS
@@ -107,6 +111,11 @@ static func build_duet() -> CineSequence:
 			[3.6, "idle", 0.4], [5.6, "shrug", 0.4], [6.6, "idle", 0.5]])
 	_poses(b.track(hero, "Animation").track, length, [[3.4, "hold_up", 0.35], [4.6, "point", 0.4],
 			[6.2, "idle", 0.5]])
+	# "Let's find the door": the friend looks around. Only the values of its gaze component are keyed, the
+	# component turns the head on top of the pose (DESIGN_RUNTIME 6.5).
+	var gaze := b.possess(&"friend_gaze", {path = "Gaze", parent = friend, name = "Gaze"})
+	b.property(gaze, "weight").key(5.0, 0.0, "smooth").key(5.5, 1.0).key(7.2, 1.0, "smooth").key(7.8, 0.0)
+	b.property(gaze, "yaw").key(5.5, 45.0, "smooth").key(6.4, -40.0)
 
 	var lines := b.track(dialogue, "Dialogue")
 	lines.track.completion = CineTrack.Completion.RESTORE
@@ -133,6 +142,24 @@ static func build_duet() -> CineSequence:
 ## in from it (arc around where both look; a blend from the previous shot cannot freeze it with
 ## lock_prev, the orbit holds its last yaw instead). shots: [rail, orbit, two] from build_camera_shots()
 ## (the demo builder saves them to files first), empty = built here.
+## The door of door_world.tscn: the handle turns, the lock (a gate), the door swings open, the light comes
+## on. HOLD: play() opens it, play_reverse() closes it from wherever it is.
+static func build_door() -> CineSequence:
+	var b := CineBuilder.new(2.0, FPS)
+	b.sequence.end_mode = CineSequence.EndMode.HOLD
+	var turn := func(id: StringName, path: String, property: String, start: float, end: float, from: float, to: float) -> void:
+		var tr := b.track(b.possess(id, {path = path}), "Property")
+		tr.track.property = NodePath(property)
+		var o := {pre = CineSection.Extrap.HOLD, post = CineSection.Extrap.HOLD}
+		tr.section(start, end, o).channel_key(&"value", start, from, "in_out").channel_key(&"value", end, to)
+	turn.call(&"handle", "Pivot/Handle", "rotation_degrees:z", 0.0, 0.3, 0.0, -40.0)
+	turn.call(&"pivot", "Pivot", "rotation_degrees:y", 0.3, 1.6, 0.0, 105.0)
+	turn.call(&"light", "RoomLight", "light_energy", 0.8, 2.0, 0.0, 3.0)
+	b.marker(DOOR_LOCK, 0.3, CineMarker.Kind.GATE, 0.0, "unlocked")
+	b.event(0.35, &"creak", {reverse = true})
+	return b.build()
+
+
 static func build_camera(shots: Array = []) -> CineSequence:
 	if shots.is_empty():
 		shots = build_camera_shots()

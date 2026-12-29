@@ -3,7 +3,7 @@ class_name CineMarker
 extends Resource
 ## A named point in time. label: a name for play_range / seek_marker and snapping. gate: time
 ## cannot pass this point until the gate is opened. loop_gate: until opened, time loops over
-## [loop_from, time].
+## [loop_from, time]. Gates work in both directions of playback (DESIGN_RUNTIME 7.3).
 
 enum Kind { LABEL, GATE, LOOP_GATE }
 
@@ -19,6 +19,9 @@ enum Kind { LABEL, GATE, LOOP_GATE }
 @export var hidden: bool = false
 ## loop_gate only: where the loop jumps back to.
 @export var loop_from: float = 0.0
+## Gates only: while this condition (CineCondition) holds, time passes without open_gate(). {} = none: only
+## open_gate() lets it pass. Its flags are read every time, whatever every_frame says.
+@export var pass_condition: Dictionary = {}
 
 
 static func make(marker_name: StringName, t: float, marker_kind: Kind = Kind.LABEL) -> CineMarker:

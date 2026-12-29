@@ -38,9 +38,17 @@ const SNAP_OPTIONS := [["frames", "Snap to Frames"], ["keys", "Snap to Keys and 
 		["scrub", "Snap while Scrubbing"], ["follow_key", "Playhead Follows the Dragged Key"]]
 ## Frame rates offered by the fps menu (the sequence's own is added when it is not one of them).
 const FPS_VALUES := [12, 15, 24, 25, 30, 48, 50, 60, 120]
-## fps menu ids: show frames / seconds, then FPS_ID + the frame rate.
+## What CineSequence.end_mode does, in the fps menu: [name, tooltip] by EndMode.
+const END_MODES := [
+	["Finish", "The playback ends: spawned nodes go, RESTORE tracks are put back"],
+	["Hold", "Stops at the end state until the game stops it or plays it back (play_reverse)"],
+	["Loop", "Starts again from the beginning"],
+	["Ping Pong", "Plays back to the beginning, then again"],
+]
+## fps menu ids: show frames / seconds, END_ID + the end mode, then FPS_ID + the frame rate.
 const ID_FRAMES := 0
 const ID_SECONDS := 1
+const END_ID := 10
 const FPS_ID := 100
 ## Style boxes made lower by _fit_height().
 const TEXT_STYLES := ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]
@@ -102,7 +110,7 @@ func build() -> void:
 	fps_menu = MenuButton.new()
 	_tag(fps_menu, "", "30 fps")
 	fps_menu.remove_meta(META_ICON)
-	fps_menu.tooltip_text = "Frame rate, and whether times show as frames or seconds (Ctrl+Shift+T)"
+	fps_menu.tooltip_text = "Frame rate, whether times show as frames or seconds (Ctrl+Shift+T), and what the game does at the end"
 	fps_menu.about_to_popup.connect(_fill_fps_menu)
 	fps_menu.get_popup().id_pressed.connect(_on_fps_id)
 	add_child(fps_menu)
@@ -431,7 +439,7 @@ func _set_marker_icon() -> void:
 	markers_btn.set_meta(&"cine_texture", marker_icon(col, _scale()))
 
 
-## The fps menu: frames / seconds (radio), then the frame rates (the sequence's checked).
+## The fps menu: frames / seconds (radio), the frame rates and the end modes (the sequence's checked).
 func _fill_fps_menu() -> void:
 	var pm := fps_menu.get_popup()
 	pm.clear()
@@ -449,6 +457,12 @@ func _fill_fps_menu() -> void:
 	for v in values:
 		pm.add_radio_check_item("%d fps" % v, FPS_ID + int(v))
 		pm.set_item_checked(pm.item_count - 1, int(v) == cur)
+	pm.add_separator("At the End (in the game)")
+	for i in END_MODES.size():
+		pm.add_radio_check_item(END_MODES[i][0], END_ID + i)
+		var at := pm.item_count - 1
+		pm.set_item_checked(at, seq != null and seq.end_mode == i)
+		pm.set_item_tooltip(at, END_MODES[i][1])
 
 
 func _on_fps_id(id: int) -> void:
@@ -460,6 +474,8 @@ func _on_fps_id(id: int) -> void:
 		_:
 			if id > FPS_ID:
 				panel.set_fps(id - FPS_ID)
+			elif id >= END_ID:
+				panel.set_end_mode(id - END_ID)
 
 
 ## The fps menu's text: the sequence's frame rate.

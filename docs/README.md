@@ -40,6 +40,13 @@ UE5 레벨 시퀀스 에디터 / Unity Timeline 방식으로 컷씬을 만드는
 | D13 | **단축키는 EDITOR 13 의 UE 기준 표 그대로**, 패널에 포커스가 있을 때만. `EditorSettings` 등록(재지정)은 8단계. Revised 2026-12-19: the table follows the UE5 Sequencer defaults also where it first differed (1 to 6 interpolation, Home, V / Shift + V), and the mouse follows UE (wheel, right drag, section drag) | 2026-12-18 |
 | D14 | **타임라인은 커스텀 `_draw` 한 장**(룰러, 레인, 키, 구간을 한 Control 이 그리고 히트 테스트). 키마다 노드를 두지 않는다 | 2026-12-18 |
 | D15 | **배포는 세 경로.** 저장소 `addons/` 복사, GitHub Release zip (에디터 업데이터), Godot Asset Library. Release zip 과 Asset Library 는 `cine_sequencer` 만 담는다 (Asset Library 는 `.gitattributes` export-ignore). `cine_tools` 는 저장소 복사로만 | 2026-12-21 |
+| D16 | **끝 동작은 종료 / 유지 / 반복 / 왕복 네 가지.** 기본값은 시퀀스 파일에 저장하고 `CinePlayer`에서 바꿀 수 있다 (RUNTIME 7.3) | 2026-12-28 |
+| D17 | **게이트는 역재생에서도 동작한다.** 이미 열렸거나 통과 조건을 만족한 게이트는 어느 방향이든 바로 지나간다 (RUNTIME 7.3) | 2026-12-28 |
+| D18 | **컴포넌트 규약의 대상은 바인딩된 노드만.** 바인딩되지 않은 자손은 시퀀서가 갱신하지 않는다 (RUNTIME 6.5) | 2026-12-28 |
+| D19 | **이전 프레임에 의존하는 컴포넌트는 seek 때 목표값으로 즉시 수렴**한다. 앞 구간을 다시 계산하지 않는다 (RUNTIME 6.5) | 2026-12-28 |
+| D20 | **컴포넌트의 미리보기에는 `@tool`이 필요하다.** 없으면 건너뛰고 Check 가 경고한다. 대리 객체는 두지 않는다 (RUNTIME 6.5) | 2026-12-28 |
+| D21 | **AnimationTree 트랙은 1/30초마다의 자세를 저장해 다시 쓴다.** 역재생과 스크럽이 가볍고 재생과 같은 자세를 보인다. 대가는 메모리 (RUNTIME 3.9) | 2026-12-28 |
+| D22 | **AnimationTree 트랙은 루트 모션을 적용하지 않는다.** 위치는 Transform / Path 트랙이 맡는다 (RUNTIME 3.9) | 2026-12-28 |
 
 ## 저장소 구성
 
@@ -575,3 +582,66 @@ godot-sequencer/
   - Checked: 4.7 / 4.5 모두 308 시험 4599 검사 0 실패 (새 파일 `test_sequence_files.gd`), 골든 PASS (4.7), headless 에디터 프로브 두
     버전 (더블클릭, 질문의 두 답, 인스펙터 버튼, `.res` 만들기와 저장, 목록, 메뉴 콜백).
     Not checked: 실제 화면과 마우스 (`CHECKLIST.md` F-11).
+- 2026-12-28: 끝 동작, 역재생, 양방향 게이트 설계 (RUNTIME 7.3, 사용자 요청: 설계만). 코드는 바꾸지 않았다.
+  - 계기: UE / Unity 의 카메라 없는 시퀀스(문, 장치, 배경 연출) 검토. 컷이 없는 재생은 이미 되고, 부족한 것은 재생 제어였다.
+  - 사용자 결정: D16, D17. "역방향이면 게이트 무시" 안은 채택하지 않음.
+  - Not checked: 구현과 시험 없음 (`TODO.md`).
+- 2026-12-28: 컴포넌트 규약 설계 (RUNTIME 6.5, 사용자 요청: 설계만). 코드는 바꾸지 않았다.
+  - 계기: UE 처럼 시퀀스는 값만 편집하고 실제 동작은 컴포넌트가 맡는 구조를 여러 프로젝트에서 쓰기 위해.
+  - 사용자 결정: D18, D19, D20.
+  - 발견: 본을 쓴 프레임에는 `BoneAttachment3D`가 이전 위치를 준다. 지금의 Attach 소켓에도 해당한다 (다음 항목에서 고침).
+  - Checked: 4.7 / 4.5 headless 프로브 (트리에 들어갈 때 `_process`가 다시 켜짐). Not checked: 구현과 시험 없음.
+- 2026-12-28: 끝 동작, 역재생, 양방향 게이트 구현 (RUNTIME 7.3, D16, D17, 사용자 요청).
+  - 새 API: `CineSequence.end_mode`, `CineMarker.pass_condition`, `CinePlayer`의 `end_mode`, `play_reverse()`, `reverse()`,
+    `is_reversed()`, `is_holding_end()`, `looped`. `CineBuilder.marker()`에 `pass_when`. 데모 `demo/world/door_world.tscn` (문).
+  - `CinePlayer.advance()`를 다시 썼다: 한 프레임을 게이트와 끝에서 나눠 평가한다. 정방향에서 달라진 것: 한 프레임에 게이트가
+    여럿이면 목록 순서가 아니라 가까운 것에서 멈춘다. 시퀀스의 끝에 있는 루프 게이트도 반복한다. `loop_from`이 자기 시각
+    이후인 루프 게이트는 일반 게이트처럼 멈춘다. `play()`는 멈춘 세션에서 먼저 연 게이트를 다시 닫는다.
+  - 정한 것 (설계에 없던 것, 7.3 에 적음): `looped`의 시점, 길이 0, 한 프레임의 반복 한도, 역방향 `skip()`의 키, 루프 게이트
+    안에서 방향을 바꿀 때, 부르자마자 끝나는 재생의 `finished`는 프레임 끝에.
+  - 발견 (고치지 않음): 정방향에서 자식 구간 끝의 Event 키가 빠진다 (`TODO.md`).
+  - Checked: 4.7 / 4.5 모두 339 시험 5729 검사 0 실패 (새 파일 `test_end_modes.gd`), 골든 PASS (4.7), headless 에디터 프로브 두 버전
+    (fps 메뉴로 끝 동작 바꾸기, 게이트 플래그, Hold 시퀀스의 미리보기), 문 데모 실행과 화면 캡처 (4.7).
+    Not checked: 실제 마우스 / 키 조작과 소리 (`CHECKLIST.md` F-12).
+- 2026-12-28: 본 위의 소켓이 한 프레임 늦던 문제 수정 (RUNTIME 3.5 "본 위의 소켓", 사용자 요청).
+  - Attach 와 카메라 리그의 대상 (Look-at, Orbit, Framing, 컷의 arc). 본에 직접 붙은 카메라는 그대로 (`TODO.md`).
+  - 발견: 처음 생각한 `force_update_all_bone_transforms()`는 부착 노드를 움직이지 않는다. 스켈레톤에 갱신 알림을 보내야 한다.
+  - Checked: 새 시험 `test_sockets.gd` (고치기 전 9개 중 8개 실패), 4.7 / 4.5 모두 348 시험 5744 검사 0 실패 (작업 중이던 RUNTIME 7.3 의
+    코드 포함), 골든 PASS (4.7). Not checked: 실제 캐릭터의 화면.
+- 2026-12-28: AnimationTree 트랙, 클립 블렌드, 본 이름 소켓 설계 (RUNTIME 3.9 ~ 3.11, 사용자 요청: 추후 설계로). 구현하지 않았다.
+  - Checked: 4.7 / 4.5 headless 프로브 (블렌드 트리의 seek 와 섞기, 상태 머신을 처음부터 다시 돌린 결과).
+- 2026-12-28: `TODO.md` "남은 일"에 순번. 자식 시퀀스의 Event 키 경계 수정 (사용자 요청, RUNTIME 5, 7.3).
+  - 정방향에서 자식 구간 끝의 키가 빠지던 것. 프로브에서 나온 셋도 고쳤다 (사용자 결정: 4개 모두): 반복 구간에 들어갈 때 자식
+    끝의 키가 잘못 나옴, 반복하는 자식 안의 자식에서 양 끝의 키가 빠지고 `reverse` 키가 두 번 나옴, 역방향에서 구간을 벗어난
+    프레임에 Repeater 가 한 번 더 나옴.
+  - `_scope_state`의 `leaving` / `wrapped`를 없애고 지나간 시간의 조각 목록(`_scope_steps`)으로 바꿨다. 기존 시퀀스에서도 빠지던
+    키가 나오고 잘못 나오던 키가 안 나온다.
+  - 정한 것: 반복 횟수가 구간에 딱 맞으면 끝에서 다음 회차의 0 은 나오지 않는다. 역방향 시험 하나의 기대값(3회 반복에 0 의 키가
+    4번)을 3번으로 고쳤다. seek 의 `on_scrub` 키도 같은 규칙을 따른다.
+  - 발견 (고치지 않음): `skip()`과 Haptic 키의 같은 종류의 문제 (`TODO.md` 10, 11).
+- 2026-12-28: 컴포넌트 규약 구현 (RUNTIME 6.5, D18 ~ D20, 사용자 요청).
+  - 새 파일 `runtime/cine_components.gd`. Check 의 컴포넌트 항목 (CLI 포함), 데모 `demo/character/gaze.gd` (duet 의 친구가 두리번거림).
+  - 정한 것 (설계에 없던 것, 6.5 에 적음): 트리 밖이거나 준비되지 않은 노드는 부르지 않음, 자식의 `loop` 경계는 `snap`이 아님,
+    갱신된 적 없는 컴포넌트는 끝날 때도 건드리지 않음, 닫는 중의 `stop()`은 무시.
+  - Checked (위 항목 포함): 4.7 / 4.5 모두 364 시험 5886 검사 0 실패 (새 파일 `test_components.gd`), 골든 PASS (4.7, 세 경우), 데모 duet
+    실행 (4.7), headless 에디터 프로브 (4.7: 미리보기에서 고개가 돌고, 저장한 씬에 출력이 없고, 닫으면 돌아옴).
+    Not checked: 실제 화면 (`CHECKLIST.md` F-14), 4.5 에디터, C# 컴포넌트.
+- 2026-12-28: 자식 시퀀스의 `skip()`과 Haptic 키 (`TODO.md` 10, 11, 사용자 요청, RUNTIME 5, 7.1).
+  - `skip()`은 구간이 재생하지 않는 자식 부분(`clip_in` 앞, 구간 끝 뒤)의 `on_skip` 키를 내지 않는다. 반복 구간은 회차마다 낸다
+    (전에는 한 번): 재생한 것과 개수와 순서가 같다. 자식 키의 순서는 그 회차의 루트 시간으로 정한다 (`_step_to_root`).
+  - Haptic 키도 Event 와 같은 조각으로 낸다. 구간 끝과 반복 경계의 키가 빠지지 않는다.
+  - 발견 -> 고침: Haptic 키가 구간과 하위 트랙의 조건(4.9)을 보지 않았다.
+  - Checked: 4.7 / 4.5 모두 366 시험 5937 검사 0 실패, 골든 PASS (4.7, 세 경우). Not checked: 실제 패드의 진동.
+- 2026-12-28: AnimationTree 트랙, 클립 블렌드, 본 이름 소켓, 본 위의 카메라 (`TODO.md` 5 ~ 8, 사용자 요청, RUNTIME 3.5, 3.9 ~ 3.11).
+  - 사용자 결정: D21, D22.
+  - 새 파일 `runtime/cine_anim_pose.gd`, `runtime/tracks/anim_tree_track.gd`. 새 API: `CineBuilder.anim_tree()`, `SectionHandle.travel()` /
+    `oneshot()`, 소켓의 `bone`, `CineAnimPlayerTrack.blend`.
+  - 설계와 달라진 것: 씬의 AnimationTree 를 되감지 않고 같은 `tree_root`로 따로 만든 트리를 돌린다. 블렌드 트리는 seek 때도 메서드
+    트랙을 부르므로 만든 트리에서는 끈다. `RESET`이 없는 값은 0 이 아니라 재생 전의 값과 섞는다.
+  - 8번 확인 결과: 본에 붙은 카메라는 실제로 이전 자리를 읽고 있었다 (고치기 전 코드에서 새 시험이 실패). 고쳤다.
+  - 같이 고친 것: Animation Player 트랙의 RESTORE 와 미리보기 닫기가 자세를 되돌리지 않던 것. Attach 구간의 필드가 인스펙터에 없던
+    것. Check 가 트랙의 검증에 씬의 노드를 넘기지 않아 Bone 트랙의 없는 본 경고 등이 나오지 않던 것.
+  - 발견 (고치지 않음): 트리 리소스를 고친 것은 시퀀스를 다시 열어야 보인다 (`TODO.md` 12).
+  - Checked: 4.7 / 4.5 모두 404 시험 6401 검사 0 실패 (새 파일 `test_anim_blend.gd`, `test_anim_tree.gd`, `test_anim_editor.gd`), 골든 PASS
+    (4.7), headless 에디터 프로브 두 버전 (스크럽, 인스펙터 목록, 저장한 씬에 남는 값 없음, 닫으면 복구).
+    Not checked: 실제 캐릭터의 화면과 마우스 조작 (`CHECKLIST.md` F-15 ~ F-17).

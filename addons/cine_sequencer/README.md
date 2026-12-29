@@ -80,7 +80,7 @@ player.queue_free()
 | File | Class | What it is |
 |---|---|---|
 | `cine_live.gd` | `CineLive` | Live link, game side (stage 8, TOOLS 5): players attach when the editor's debugger is connected; handles `cine:reload` / `seek` / `play` / `pause` / `start` (`on_start`: the project's hook) and sends `cine:state`. Inert in an exported game |
-| `cine_sequence.gd` | `CineSequence` | The asset: length, fps, bindings, master tracks, markers, `format_version`, editor `pins` (outliner rows pinned to the top), `folders` (outliner folders, `CineFolder`; `all_folders`, `folder_of`, `folder_chains`; `migrate()` converts the former dictionaries), `marker_groups` (`marker_group_names`, `shown_markers`) and editor `labels` (colour labels), editor `play_range` / `selection_range`; `time_warp()` (its clock as a subsequence, cached) |
+| `cine_sequence.gd` | `CineSequence` | The asset: length, fps, `end_mode` (finish, hold, loop, ping pong), bindings, master tracks, markers, `format_version`, editor `pins` (outliner rows pinned to the top), `folders` (outliner folders, `CineFolder`; `all_folders`, `folder_of`, `folder_chains`; `migrate()` converts the former dictionaries), `marker_groups` (`marker_group_names`, `shown_markers`) and editor `labels` (colour labels), editor `play_range` / `selection_range`; `time_warp()` (its clock as a subsequence, cached) |
 | `cine_time_warp.gd` | `CineTimeWarp` | A sequence's clock against its time from its Time tracks (scope sequence): `clock_of`, `time_of`, `clock_length`, `scale_of` (at least `MIN_SCALE`), `fingerprint_of` |
 | `cine_folder.gd` | `CineFolder` | An outliner folder: name, colour, `items` (top level bindings, master tracks), `folders` (nested), `enabled` (read by playback: everything in it is off), `locked` (editor) |
 | `cine_binding.gd` | `CineBinding` | Possess (existing node: path / unique / group) or spawn (scene, built-in class or a node type of the project (`spawn_type`); an Empty Node: `is_empty_node`, `EMPTY_CLASSES`), `runtime_bound` (the lookup is for the preview only), adapter, stand-in, enabled / locked for every track below it |
@@ -88,24 +88,26 @@ player.queue_free()
 | `cine_track_handler.gd` | `CineTrackHandler` | Behaviour of a project track type (extension API) |
 | `cine_node_type.gd` | `CineNodeType` | A node type of the project for sequences: name, menu path, icon, how the node is made, default tracks (extension API) |
 | `cine_section.gd` | `CineSection` | Time span: ease in / out, blend type, extrapolation, `clip_in` / `rate`, channels, items, params, `condition` |
-| `cine_condition.gd` | `CineCondition` | Conditions of tracks, sections and rows: `make` / `parse` / `to_text` ("a, !b"), `passes` (through the context's flags), `section_passes`, `row_condition`, `holds` (any flag reader), `flags_of` |
+| `cine_condition.gd` | `CineCondition` | Conditions of tracks, sections and rows: `make` / `parse` / `to_text` ("a, !b"), `passes` (through the context's flags), `section_passes`, `row_condition`, `holds` (any flag reader), `gate_passes` (a gate's `pass_condition`), `flags_of` |
 | `cine_channel.gd` | `CineChannel` | Keys in packed arrays; constant, linear, ease preset and cubic (auto / user / break, weighted). Curve tools: `ease_to_cubic` (an ease segment as the closest weighted cubic), `fit` (few keys within a tolerance of dense samples), `reduce_range` |
 | `cine_curve_filter.gd` | `CineCurveFilter` | Curve filters on the keys between two local times: `unwrap` (whole turns), `euler_filter` (YXZ rotation: turns and the equivalent flipped triple), `smooth` (Gaussian width in seconds, Butterworth cutoff in Hz, zero phase; range ends pinned when keys go on) |
-| `cine_marker.gd` | `CineMarker` | Label, gate, loop gate; colour, an editor comment, editor `group` / `hidden` |
+| `cine_marker.gd` | `CineMarker` | Label, gate, loop gate, a gate's `pass_condition`; colour, an editor comment, editor `group` / `hidden` |
 | `cine_ease.gd` | `CineEase` | Default easing presets |
 | `cine_registry.gd` | `CineRegistry` | Track types, node types, adapters, eases, samplers, time sources; runs the project's register script |
-| `cine_context.gd` | `CineContext` | Per playback state handed to tracks; `bid()` maps a subsequence's binding ids to their scoped / mapped ids (`target`, `adapter` go through it); `nested` / `nest_of` (spawned under an Empty), `folder_nodes` (editor preview); `speed` (the evaluated sequence's time against the wall clock, audio pitch follows it) |
-| `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order (order, depth, index); `read_binding_at` reads one binding at another time. Subsequences: Sub / Shot children flattened under `Scope`s (child time through the child's warp, origin * offset, scoped ids, own captured state), `gate_markers` / `hold_sections` / `skip_events` in root time (recomputed when a child's Time tracks change), `to_root`, cycle refusal |
-| `cine_player.gd` | `CinePlayer` | The player node |
+| `cine_context.gd` | `CineContext` | Per playback state handed to tracks; `bid()` maps a subsequence's binding ids to their scoped / mapped ids (`target`, `adapter` go through it); `nested` / `nest_of` (spawned under an Empty), `folder_nodes` (editor preview); `speed` (the evaluated sequence's time against the wall clock, negative in reverse, audio pitch follows it); `direction` |
+| `cine_evaluator.gd` | `CineEvaluator` | Evaluates every track at a time, in order (order, depth, index); `read_binding_at` reads one binding at another time. Subsequences: Sub / Shot children flattened under `Scope`s (child time through the child's warp, origin * offset, scoped ids, own captured state), `gate_markers` / `hold_sections` / `skip_events` in root time (recomputed when a child's Time tracks change), `to_root`, cycle refusal. Event and Haptic keys of a child, and its `on_skip` keys, fire by the pieces of its time a step passed (`_scope_steps`); `places` (every binding) and `components` for `CineComponents` |
+| `cine_components.gd` | `CineComponents` | The components of one playback: bound nodes with `_cine_update`, updated at their order after the tracks wrote their values; capture, restore, their own processing off meanwhile (see "Components") |
+| `cine_anim_pose.gd` | `CineAnimPose` | The values a set of animations writes (bones, nodes, blend shapes, properties): read, write, mix; makes the `AnimationTree` nodes the animation tracks work with |
+| `cine_player.gd` | `CinePlayer` | The player node: sessions, the clock (`advance()` plays a step in legs up to the next gate or end), direction, end modes, gates |
 | `cine_builder.gd` | `CineBuilder` | Build sequences from code; `timer_seconds()` for porting await chains; `sub()` / `shot()` sections, `sub_on(binding, ...)` (a Sub track on a binding); `path_follow()`; `condition()`, `row_condition()`; `audio()`, `anim_player()` (stage 8) |
 | `tracks/property_track.gd` | `CinePropertyTrack` | Any property / sub property; float, int, bool, String, Vector2/3/4, Color |
 | `tracks/transform_track.gd` | `CineTransformTrack` | Location, rotation (euler, optional quaternion slerp), scale, relative to the player origin |
 | `tracks/visibility_track.gd` | `CineVisibilityTrack` | `visible` |
 | `tracks/spawn_track.gd` | `CineSpawnTrack` | When a spawnable is in the tree |
-| `tracks/attach_track.gd` | `CineAttachTrack` | Follow another binding's node / socket with an offset |
+| `tracks/attach_track.gd` | `CineAttachTrack` | Follow another binding's node / socket / bone (by name) with an offset; `anchor_of()`: the node of a socket; `refresh_bones(node)`: brings a socket on a bone (`BoneAttachment3D`) to this frame's pose before it is read (the camera rigs use it too) |
 | `tracks/bone_track.gd` | `CineBoneTrack` | "Bone (Skeleton)": `bones` of a Skeleton3D, nine channels each (`<bone>/loc.x`, `<bone>/rot.y` YXZ degrees, `<bone>/scale.z`, pose space), made by Bake Animation |
 | `tracks/path_track.gd` | `CinePathTrack` | "Path Follow": move a Node3D along a Path3D binding (`units` ratio / meters, `orient` path / yaw / keep, `face` -z / +z; channels position, offset, turn), the speed along the path written to `speed_property` (times `speed_scale`) for a walk animation |
-| `tracks/event_track.gd` | `CineEventTrack` | Trigger keys and repeater sections; flags on_scrub, on_skip, editor, reverse |
+| `tracks/event_track.gd` | `CineEventTrack` | Trigger keys (`fire_keys`) and repeater sections (`fire_repeaters`); flags on_scrub, on_skip, editor, reverse |
 | `tracks/time_track.gd` | `CineTimeTrack` | Sequence play rate or world time scale (slow motion); in a subsequence it changes only the child's speed |
 | `tracks/reference_track.gd` | `CineReferenceTrack` | Dense recorded samples (Take Recorder output) |
 | `tracks/sub_track.gd` | `CineSubTrack` | Master or binding track: sections play another sequence (`sequence` or `takes` / `take_index`, `loop`, `binding_map`, `offset`, value scales `scale_loc` / `scale_rot` / `scale_scale` / `prop_scales`, clip_in / rate); on a binding the child's first binding plays on it (`template_binding`); `combined_scales`, `sub_tracks_of`; `sequence_of`, `child_time`, `child_clock`, `child_ends` (where the child ends, for the timeline), `has_cycle`, `would_cycle` |
@@ -125,9 +127,10 @@ player.queue_free()
 | `camera/rigs/rig_orbit_track.gd` | `CineRigOrbitTrack` | Rig Orbit: yaw / pitch / distance / height around a centre |
 | `camera/rigs/rig_framing_track.gd` | `CineRigFramingTrack` | Rig Framing: a target group at a screen position and size; damping, dead / soft zones, collide |
 | `camera/rigs/rig_look_at_track.gd` | `CineRigLookAtTrack` | Rig Look-at: turn to a target at a screen position, damping |
-| `tracks/haptic_track.gd` | `CineHapticTrack` | Master: continuous rumble (channels weak, strong) and one-shot pulse keys |
+| `tracks/haptic_track.gd` | `CineHapticTrack` | Master: continuous rumble (channels weak, strong; `rumble`) and one-shot pulse keys (`fire_keys`) |
 | `tracks/audio_track.gd` | `CineAudioTrack` | Stage 8: sound clips (master or binding, sub tracks): `stream`, `bus`, channel `volume_db`, fades by ease; plays through a made `AudioStreamPlayer` or the bound audio player; only while playing (seek stops, pause pauses, end frees) |
-| `tracks/anim_player_track.gd` | `CineAnimPlayerTrack` | Stage 8: an `AnimationPlayer`'s animation per section (`animation`), evaluated with `seek(position, true)` under manual processing; loop wraps, else holds |
+| `tracks/anim_player_track.gd` | `CineAnimPlayerTrack` | Stage 8: an `AnimationPlayer`'s animation per section (`animation`), evaluated by position under manual processing; loop wraps, else holds; overlapping sections mix with `blend` (on in new tracks) |
+| `tracks/anim_tree_track.gd` | `CineAnimTreeTrack` | An `AnimationTree` on the sequence's time: run in fixed steps on a tree of its own, the pose of every step kept (seek == play == reverse); section `start_state`, `preroll_max`, keys `travel` / `machine`, `oneshot` / `request`; parameters come from Property tracks |
 | `cine_haptics.gd` | `CineHaptics` | Haptic output: `haptic_sink`, else the `Haptics` autoload (godot-haptics), else `Input`; throttles continuous rumble |
 
 ### editor/
@@ -135,7 +138,7 @@ player.queue_free()
 | File | What it is |
 |---|---|
 | `panel.gd` | Bottom panel "Sequencer": layout (toolbar on top; left the outliner with "+", the filter and the time field above it and the transport under it; right the timeline with the range bar under it), menus, dialogs, shortcuts, snap options (kept in the editor's project metadata, `cine_sequencer` / `snap`), keying from the scene, auto key, save, reload from disk. Host of the outliner and the timeline. Keeps scene nodes and bindings in step (`_sync_scene_nodes`: lookups follow Scene dock renames / moves; `_sync_preview_names`: preview spawnables / stand-ins carry their binding's name, both ways). No sequence open: the toolbar, the transport, the range bar, "+" and the filter box are dimmed and the empty state shows (`_update_enabled`). `warn()`: status line + editor toast for refusals and errors. Subsequences (stage 7): double click a Sub / Shot section (or its menu "Enter Subsequence") to edit the child in the parent's context (`enter_sub` / `exit_sub`, `root_sequence`; the breadcrumb shows "root > child", the toolbar Back button returns); section menu "Set Sequence..." (cycles refused), "Fit to the Child" (the end where the child's clock ends), Shot takes (New Take, Switch Take, Delete Take); an embedded child is saved with the root. `cut_thumbs()`: the cut thumbnails unless View > Cut Thumbnails is off or a subsequence is edited. Key context menu (Properties, Interpolation, Tangents, Cut / Copy / Paste / Duplicate, Set Key Time... dialog, Snap to Frame, Delete). Sizes times the editor scale (`_editor_scale`: rows, timeline, outliner, outliner column) |
-| `toolbar.gd` | Options only, in UE order: save, sequence settings, auto key, snap toggle + snap menu (frames, keys and sections, markers, playhead, while scrubbing, playhead follows the dragged key), fps menu (show frames / seconds, the sequence's frame rate), Pilot, Lock (one toggle), Simulate (rig damping in the preview), Curves (the curve editor), the View menu (guides, noise and shakes, preview window, the 3D view to lock, Ghost: open / remove a recording, Lock to Reference Camera, Cut Thumbnails), Live (live link with the running game), Check (sequence checks: icon and counts, click for the list), Ripple (deleting / trimming sections moves the later ones of the track), Back (inside a subsequence), stop at gates, the Markers button (`markers_popup.gd`); with the project setting `cine_sequencer/debug_tools` the stage 0 tools (spike menu, Lock A to D list), "Float" (4.5 only), "Update" (hidden until the updater finds a newer release), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons at the editor's button height (editor theme icons, the name is in the tooltip), text where the theme has no icon; the text controls get lower style box margins so the bar is no higher than the icon buttons (`_fit_height`). Static helpers `make_button`, `make_toggle`, `apply_icons` (shared with `transport.gd`). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float, Update and the status line |
+| `toolbar.gd` | Options only, in UE order: save, sequence settings, auto key, snap toggle + snap menu (frames, keys and sections, markers, playhead, while scrubbing, playhead follows the dragged key), fps menu (show frames / seconds, the sequence's frame rate and end mode), Pilot, Lock (one toggle), Simulate (rig damping in the preview), Curves (the curve editor), the View menu (guides, noise and shakes, preview window, the 3D view to lock, Ghost: open / remove a recording, Lock to Reference Camera, Cut Thumbnails), Live (live link with the running game), Check (sequence checks: icon and counts, click for the list), Ripple (deleting / trimming sections moves the later ones of the track), Back (inside a subsequence), stop at gates, the Markers button (`markers_popup.gd`); with the project setting `cine_sequencer/debug_tools` the stage 0 tools (spike menu, Lock A to D list), "Float" (4.5 only), "Update" (hidden until the updater finds a newer release), status messages (cleared after a few seconds), breadcrumb at the right end: a scene button and a sequence button ("scene > sequence *"; the panel's `show_scene_menu` / `show_recent` list recent scenes / sequences and Browse, then confirm; `push_recent`). Flat icon buttons at the editor's button height (editor theme icons, the name is in the tooltip), text where the theme has no icon; the text controls get lower style box margins so the bar is no higher than the icon buttons (`_fit_height`). Static helpers `make_button`, `make_toggle`, `apply_icons` (shared with `transport.gd`). `set_sequence_enabled`: disables / dims all but the breadcrumb, Float, Update and the status line |
 | `markers_popup.gd` | The list under the toolbar's Markers button: marker groups as a tree, an eye per group and marker (editor only, gates keep working), times at the right, rename / group / delete by right click, "New Group" |
 | `transport.gd` | The footer under the outliner (UE order): to start, previous key, previous frame, play / pause, next frame, next key, to end, loop (no Stop button). Owns the current time field and the picked frame (`picked_label`) the panel puts in the outliner's header row. Previous / next key icons are drawn at runtime (`key_nav_icon`, the theme has none). `format_time` / `parse_time` for every time field |
 | `empty_state.gd` | What the timeline area shows while no sequence is open: "No sequence open", "New Sequence..." (the panel's `create_sequence`: a new `CineSequence` previewed on the edited scene, saved and opened), "Open...", the recent sequences in one row |
@@ -145,7 +148,7 @@ player.queue_free()
 | `node_info.gd` | What the inspector shows for an object's properties (class, groups, label; a script category under its `class_name`, not its file name): Property track names, the "Property" menu and the class rows of the outliner (`track_groups`) |
 | `timeline_view.gd` | Ruler (labels at the bottom, minor ticks (`_minor_count`), playhead (a tall pentagon at the top pointing down at its line, the current frame in white beside it, `_draw_playhead`), negative times too, the playback range's green / red handles at the bottom, dragged directly: one undo step; marker flags at the top with the names right of them (`marker_name_rect`); the frame a click picked, a white line; only a drag of the playhead scrubs, `on_playhead`), playback range lines over the lanes, marker strip, key lanes and section bars in one `_draw`; hit testing, drags, box select, snapping (by the snap menu options: `snap_option`, `SNAP_DEFAULTS`; the playhead follows dragged keys), `set_view` / `view_end` / `play_bounds` / `range_value`, UE style mouse (wheel scrolls rows, Shift pans, Ctrl zooms eased; right / middle drag pans, right click menu on release, middle click keys), jump targets (`nav_times`, `next_time`), the view following the playhead (`follow_time`). Look: colours from `palette.gd`, sizes times `set_ui_scale`; key shape by interpolation (`_draw_key`), whole-sequence sections as bands (`is_band`), hover on keys / edges / ease corners / range handles (`_hover`), drag tooltip (`_tip`), hatched locked rows. Binding rows: summary keys (`row_keys`, `_summary_keys`) and the layer bar (`layer_bar`, drag: move / scale through `Commands.retime_live`); key bars between equal keys (`key_bars`). Section drags: Ctrl + edge scales the time, Alt + body slips (`clip_in`). The selection range (`selection_bounds`, `keys_in_time`), marker tooltips (`_get_tooltip`) `ruler_only` / `on_scroll` for the curve window's timeline. |
 | `rows.gd` | Row layout shared by the outliner and the timeline: pinned rows first (they do not scroll), then master tracks (a top level row each, Camera Cut first), folders (stage 8) with what is in them, bindings, then track, channel group, channel and sub track rows; off / frozen flags inherited from bindings; expand / collapse of a row (`row_open` / `toggle_row`), of a subtree or of everything; a collapsed laned track is one row of one lane height (`merged`) that draws `merged_spans` (its clips' time spans joined), nothing to click or drag on it; `tier` (background shade by depth) and `can_pin`; the search filter (`filter`: matches, the rows above them opened for the time of the filter, the rows below them); channels removed by the user left out, `channel_menu` (what the channels "+" lists); key times of a track or of one channel; the row filters (`isolate`, `scene_only` / `scene_bindings`, `only_keyed`, `has_content`), combined with the search text. The Camera Cut track is one row at the top of its level (`THUMB_H`, no sub rows). `lane_name`: a sub track's name. `shown_range`: the rows a view has to draw; `layout_sig`: whether a drag step needs a new `build()`; `serial`: row indices are valid for one build only |
-| `validator.gd` | Sequence checks (stage 8, DESIGN_EDITOR 12): `check(seq, resolve)` -> messages {level, text, binding, track, section, marker, t}, `scene_resolver`, `count`, `format`. Pure, unit tested |
+| `validator.gd` | Sequence checks (stage 8, DESIGN_EDITOR 12): `check(seq, resolve, nodes, also_bound)` -> messages {level, text, binding, track, section, marker, t}, `scene_resolver`, `scene_nodes`, `count`, `format`. Pure, unit tested |
 | `validate_cli.gd` | Headless check: `godot --headless --path . -s res://addons/cine_sequencer/editor/validate_cli.gd -- [dir or file ...]` (default res://), one line per message, exit code 1 on errors |
 | `live_editor.gd` | Live link, editor side (stage 8, TOOLS 5): an `EditorDebuggerPlugin` sending `cine:reload` / `seek` / `play` / `pause` / `start` to the game and receiving `cine:state`; `live_copy` / `save_live_copy` (subsequences copied in) |
 | `render_movie.gd` | Movie render (stage 8): the Movie Maker command line from the project setting `cine_sequencer/render_args_template` (`split_args`, `fill`, `values_for`, `build_args`, `default_output`); View > Render Movie... runs it. Pure, unit tested |
@@ -191,6 +194,12 @@ player.queue_free()
   running while held (`ctx.wall` keeps counting). While time holds at a time t, sections that start
   exactly at t (without pre extrapolation) have not started yet: they begin when the gate opens,
   so they do not overwrite what game code does during the wait. A seek to t evaluates them.
+  Gates hold in reverse too (a loop gate at `loop_from`, a hold section at its start). A gate opened in
+  this pass, or whose `pass_condition` (flags as "a, !b", in the marker's inspector) holds, lets time
+  pass either way; a playback turned around at a closed gate goes back the way it came.
+- **End modes**: at its end a sequence finishes, holds (the session stays open, nothing is evaluated),
+  loops or goes back and forth (`CineSequence.end_mode`, overridden by `CinePlayer.end_mode`). Only
+  the game reads it: the editor preview finishes and has its own Loop button.
 - **Completion**: tracks with completion RESTORE put back the captured value when playback ends.
   Spawnables are freed at the end unless their Spawn track is set to KEEP.
 
@@ -210,9 +219,12 @@ await player.play()                          # finished: end, skip, stop or abor
 | Member | Notes |
 |---|---|
 | `play(from)`, `play_range(a, b)` | Return the `finished` signal |
+| `play_reverse(from)`, `reverse()` | Play towards the start from the current position (without a session from the end); turn around. In an open session the captured state, spawned nodes and opened gates stay. Only Event keys with `reverse` fire, sounds are silent |
+| `end_mode`, `is_holding_end()`, `is_reversed()` | `USE_SEQUENCE` or a `CineSequence.EndMode`. `HOLD`: `finished` comes when the end is reached and the session stays until `stop()`. `LOOP`, `PINGPONG`: `finished` only on stop, skip or abort |
+| `play_rate` | Speed, 0 or more (the direction is not its sign) |
 | `pause()`, `resume()`, `stop()`, `abort()` | stop / abort restore and free spawnables; `finished` is still emitted once |
 | `seek(t)`, `seek_marker(name)` | Only `on_scrub` events fire. Starts a paused session when none is active |
-| `skip()` | Opens every gate, fires the `on_skip` events ahead in order, evaluates the end, finishes |
+| `skip()` | Opens every gate, fires the `on_skip` events ahead in order (a looping subsequence's once a pass), evaluates the end, finishes |
 | `advance(dt)` | Fixed step playback for tests and recording |
 | `output_camera` | Camera that renders; one is created when the sequence has cuts and none is set |
 | `game_camera` | `() -> {transform, fov}` for blending in / out of gameplay. Default: the camera current at play start |
@@ -227,7 +239,17 @@ hold, `!` inverts). Time does not branch: put the sections of each case at the s
 conditions (`rich` / `!rich`). In the editor: the section / track row / sub track menus, "Condition...";
 View > Condition Flags toggles the flags for the preview. From code: `CineBuilder.condition(section,
 "rich, !hurt")`, `CineBuilder.row_condition(track, 1, "hard")`.
-| signals | `started`, `finished`, `event`, `gate_reached`, `cut`, `evaluated(t, ctx)` |
+| signals | `started`, `finished`, `looped` (a pass is over, `LOOP` / `PINGPONG`), `event`, `gate_reached`, `cut`, `evaluated(t, ctx)` |
+
+### A thing in the world (no camera)
+
+A door with end mode Hold (`demo/world/door_world.tscn`):
+
+```gdscript
+player.flags = {&"unlocked": true}   # the lock is a gate with the pass condition "unlocked"
+player.play()                        # opens it and holds
+player.play_reverse()                # closes it from wherever it is
+```
 
 ## Editing in the editor
 
@@ -530,7 +552,22 @@ Shortcuts (while the panel has focus; the UE5 Sequencer defaults, table in `edit
   through the node when it is an AudioStreamPlayer (2D / 3D), else through a player added under it.
   Sounds play only during playback (a seek or a scrub is silent).
 - **Animation Player track** (on a binding to an AnimationPlayer or its parent): a section plays an
-  animation by name, evaluated by time, so scrubbing and seeking show the right pose.
+  animation by name, evaluated by time, so scrubbing and seeking show the right pose. Drag a clip over the
+  one before it on the same sub track and it cross-fades for as long as they overlap (its ease in). On more
+  sub tracks the top one covers the others by its ease. What only one of the clips animates blends with the
+  `RESET` animation, else with the value from before playback (bones: the rest pose). Tracks of files from
+  before this mix only when you turn on the track's `blend`; otherwise the clip with the larger weight shows alone.
+- **Animation Tree track** (on a binding to an AnimationTree or its parent): runs the tree on the sequence's
+  time, so a scrub, a seek and reverse show what playing shows. Key its parameters with Property tracks
+  (`parameters/...`); the keys of this track are the commands: `travel` to a state (`machine`: the path of a
+  nested state machine), `oneshot` a OneShot node with `request` fire / abort / fade_out. Section:
+  `start_state`, `preroll_max` (after a jump over more than that many seconds only the last part is run: close,
+  not exact). The scene's own tree waits meanwhile and goes on in the last state shown. Method and audio
+  tracks of the animations do not fire, and root motion is not applied: use Event / Audio and Transform / Path tracks.
+  From code: `CineBuilder.anim_tree(binding, start, end, {start_state = "idle"}).travel(1.0, "run")`.
+- **Sockets on bones**: an Attach section, and the Look-at, Orbit and Framing rigs, take a `bone` name (the
+  inspector lists them). `socket` is then the path of the Skeleton3D, empty for the first one under the node. No
+  `BoneAttachment3D` is needed in the scene; IK modifiers are included.
 
 ## Camera shake and haptics
 
@@ -671,10 +708,47 @@ Optional: `seeked`, `channels`, `section_label`, `key_properties`, `validate`, `
 
 `key_properties(track, section, key)` lists the fields the editor inspector shows: `key == null`
 for a selected section (stored in `section.params`), the item Dictionary for a selected item key
-(stored in the item). Entries are `{name, type, hint, hint_string}`; the hint strings `$bindings`,
+(stored in the item). Entries are `{name, type, hint, hint_string}`; the hint strings `$bones:<param>` (bones of the binding in that param), `$bindings`,
 `$cameras` and `$eases` are filled in by the editor. Return the same list for both when the track
 has no item keys (a dialogue line is its section): the editor then keys such a track by adding a
 section.
+
+### Components
+
+A sequence can key the **values** of a script and leave what they do to it: a gaze, a breathing, a
+procedural lean. Give the script `_cine_update`, bind its node and key its exported values with Property
+tracks. After the tracks wrote the values the sequencer calls it, so scrubbing, seeking and playing agree.
+No base class and nothing to register; the script also runs in a project without the plugin.
+
+```gdscript
+@tool                                   # needed for the editor preview
+extends Node
+
+@export_range(0.0, 1.0) var weight := 0.0
+
+func _process(delta: float) -> void:    # the game's own update, off while a sequence drives it
+	if not Engine.is_editor_hint():
+		_cine_update(0.0, delta, false)
+
+func _cine_update(time: float, delta: float, snap: bool) -> void:
+	pass                                # make the pose from the values; snap: at once, no smoothing
+
+func _cine_capture() -> Variant:        # what it writes, as it is now
+	return null
+
+func _cine_restore(state: Variant) -> void:
+	pass
+```
+
+- `snap` is true after a jump (the first update, a seek, a skip, a loop of the sequence) and in the preview unless
+  Simulate is on. The result must then depend on `time` and the values only.
+- Calling it twice must give the same result: compute from a base, do not add to what is there.
+- Optional: `_cine_begin()`, `_cine_end()`, `_cine_order() -> int` (default 150: after values and animation,
+  before Attach at 200 and the camera rigs from 250).
+- Only bound nodes are updated. Check lists components that are not `@tool`, that cannot be captured, and those
+  under a bound node without a binding.
+
+Example: `demo/character/gaze.gd`, keyed by the duet.
 
 ### Node types
 

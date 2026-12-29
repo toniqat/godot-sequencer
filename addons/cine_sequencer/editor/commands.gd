@@ -510,6 +510,8 @@ func add_track(binding: CineBinding, type_name: String, opts := {}) -> CineTrack
 		if not cc.is_empty() and tr.value_type == TYPE_FLOAT:
 			tr.property = NodePath(cc[0])
 			tr.value_type = TYPE_COLOR
+	if tr is CineAnimPlayerTrack:
+		tr.blend = true   # overlapping clips mix; off in files from before (RUNTIME 3.10)
 	begin("Add %s track" % type_name)
 	if binding != null:
 		touch(binding)
@@ -524,9 +526,9 @@ func add_track(binding: CineBinding, type_name: String, opts := {}) -> CineTrack
 
 
 ## The section a new track starts with: over the whole sequence, for a track with channels and an
-## event track. A Shake section is one hit: that track starts empty (Enter adds one at the playhead).
+## event or Animation Tree track. A Shake section is one hit: that track starts empty (Enter adds one at the playhead).
 func _add_default_section(tr: CineTrack) -> void:
-	if (tr.channels().is_empty() and not tr is CineEventTrack) or tr is CineShakeTrack:
+	if (tr.channels().is_empty() and not tr is CineEventTrack and not tr is CineAnimTreeTrack) or tr is CineShakeTrack:
 		return
 	var s := CineSection.make(0.0, sequence.length)
 	var defaults: Dictionary = CineRegistry.track_info(tr.type_name()).get("section_defaults", {}).duplicate(true)
@@ -921,14 +923,55 @@ func move_sections_live(secs: Array, dt: float, drow := 0) -> void:
 		var tr := track_of_section(s)
 		if tr != null:
 			touch(tr)
-	revert()
+	var fades := _clip_fades(secs)
 	for s in secs:
 		s.start += dt
 		s.end += dt
 		var tr := track_of_section(s)
 		# The Camera Cut track is one row: its cuts stay on it.
 		s.row = 0 if tr is CineCameraCutTrack else maxi(0, s.row + drow)
+	_fit_clip_fades(fades)
 	live()
+
+
+## For a move or resize inside an open transaction, before it: puts the touched objects back to where the drag
+## began and returns how far each clip of the sections' tracks reaches into the one before it: {track: {clip:
+## seconds}}. Only for Animation Player tracks that mix (RUNTIME 3.10).
+func _clip_fades(secs: Array) -> Dictionary:
+	var out := {}
+	for s in secs:
+		var tr := track_of_section(s) as CineAnimPlayerTrack
+		if tr != null and tr.blend and not out.has(tr):
+			out[tr] = {}
+			for x in tr.sections:
+				touch(x)
+	revert()
+	for tr in out:
+		out[tr] = _overlaps(tr)
+	return out
+
+
+## After it: a clip whose overlap changed fades in over just that.
+func _fit_clip_fades(before: Dictionary) -> void:
+	for tr in before:
+		var now := _overlaps(tr)
+		for s: CineSection in now:
+			if absf(now[s] - before[tr].get(s, 0.0)) > 1e-6:
+				s.ease_in = now[s]
+
+
+## {section: how far it reaches into the one that starts before it in its row}. A clip inside another: 0.
+static func _overlaps(tr: CineTrack) -> Dictionary:
+	var list := tr.sections.filter(func(s): return s != null)
+	list.sort_custom(func(a, b): return a.start < b.start)
+	var out := {}
+	var last := {}   # row -> the section that ends last so far
+	for s: CineSection in list:
+		var prev: CineSection = last.get(s.row)
+		out[s] = maxf(prev.end - s.start, 0.0) if prev != null and s.end > prev.end else 0.0
+		if prev == null or s.end > prev.end:
+			last[s.row] = s
+	return out
 
 
 ## Changes the start of a section keeping its content in place (clip_in follows), or its end.
@@ -936,7 +979,7 @@ func resize_section_live(s: CineSection, edge: int, new_t: float) -> void:
 	if frozen(track_of_section(s)):
 		return
 	touch(s)
-	revert()
+	var fades := _clip_fades([s])
 	if edge < 0:
 		new_t = minf(new_t, s.end - 1e-3)
 		s.clip_in += (new_t - s.start) * s.rate
@@ -945,6 +988,7 @@ func resize_section_live(s: CineSection, edge: int, new_t: float) -> void:
 		s.end = maxf(new_t, s.start + 1e-3)
 	s.ease_in = minf(s.ease_in, s.length())
 	s.ease_out = minf(s.ease_out, s.length())
+	_fit_clip_fades(fades)
 	live()
 
 

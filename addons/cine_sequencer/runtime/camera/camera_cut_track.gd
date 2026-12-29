@@ -151,13 +151,9 @@ func _camera_state(cam_id: StringName, ctx: CineContext, noise := true) -> CineC
 	var rid := ctx.bid(cam_id)
 	if ctx.camera_rig.has(rid):
 		s = (ctx.camera_rig[rid] as CineCameraState).copy()
-	elif node.has_method("state"):
-		s = node.state()
-	elif node is Camera3D:
-		s = CineCameraState.from_camera(node)
-	elif node is Node3D:
-		s = CineCameraState.new()
-		s.transform = node.global_transform if node.is_inside_tree() else node.transform
+	else:
+		CineAttachTrack.refresh_bones(node)   # a camera on a bone
+		s = CineRigTrack.state_of(node)
 	if s != null and noise and ctx.show_shake and ctx.camera_noise.has(rid):
 		s = (ctx.camera_noise[rid] as CineShakeOffset).apply(s)
 	if s != null and noise and ctx.camera_shake.has(rid):

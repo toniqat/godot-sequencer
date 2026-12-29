@@ -2,7 +2,7 @@
 class_name CineRigOrbitTrack
 extends CineRigTrack
 ## Orbit rig (DESIGN_CAMERA 4.2): the camera sits on a sphere around a centre and looks at it.
-## Section params: center (binding id), socket, center_offset (Vector3, world), space ("world":
+## Section params: center (binding id), socket, bone, center_offset (Vector3, world), space ("world":
 ## yaw 0 puts the camera on the centre's +Z side, "target": yaw follows the centre node's
 ## heading, yaw 0 in front of it). Channels (degrees, metres): yaw, pitch (up is positive),
 ## distance, height (raises camera and centre together), look_offset.x / y / z (the point looked
@@ -38,6 +38,7 @@ func key_properties(_section: CineSection, key: Variant) -> Array:
 	return [
 		binding_prop("center"),
 		{"name": "socket", "type": TYPE_STRING},
+		CineAttachTrack.bone_prop("center"),
 		{"name": "center_offset", "type": TYPE_VECTOR3},
 		{"name": "space", "type": TYPE_STRING, "hint": PROPERTY_HINT_ENUM, "hint_string": "world,target"},
 	]
@@ -57,7 +58,8 @@ static func orbit_transform(center: Vector3, yaw_deg: float, pitch_deg: float, d
 func solve(s: CineSection, lt: float, before: CineCameraState, ctx: CineContext) -> CineCameraState:
 	var cid: StringName = s.params.get("center", &"")
 	var off: Vector3 = s.params.get("center_offset", Vector3.ZERO)
-	var c: Variant = target_point(ctx, cid, str(s.params.get("socket", "")), off)
+	var c: Variant = target_point(ctx, cid, str(s.params.get("socket", "")), off, false,
+			str(s.params.get("bone", "")))
 	if c == null:
 		return null
 	var space_yaw := 0.0
@@ -73,7 +75,7 @@ func solve(s: CineSection, lt: float, before: CineCameraState, ctx: CineContext)
 	return out
 
 
-func validate(section: CineSection, _ctx: CineContext) -> Array:
+func validate(section: CineSection, ctx: CineContext) -> Array:
 	if StringName(section.params.get("center", &"")) == &"":
 		return [{"level": "error", "text": "Orbit section has no center binding"}]
-	return []
+	return CineAttachTrack.check_bone(section.params, "center", ctx)

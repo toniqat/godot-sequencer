@@ -292,6 +292,32 @@ func test_duet_seek_equals_play() -> void:
 	p.abort()
 
 
+## The friend's gaze component: only its values are keyed, it turns the head on top of the pose.
+func test_duet_gaze_component() -> void:
+	var w := _world()
+	var gaze: Node = w.friend.get_node("Gaze")
+	var head: Node3D = w.friend.find_child("Head", true, false)
+	var p := _player(w, Sequences.build_duet())
+	p.seek(5.5)
+	var turned := head.quaternion
+	near(gaze.yaw, 45.0, 1e-4, "keyed")
+	near(_angle_deg(turned, Quaternion.IDENTITY), 45.0, 0.5, "the head is turned (the friend stands idle)")
+	p.seek(5.5)
+	near(_angle_deg(head.quaternion, turned), 0.0, 1e-3, "evaluated twice, turned once")
+	p.seek(4.8)
+	near(_angle_deg(head.quaternion, Quaternion.IDENTITY), 0.0, 1e-3, "no weight, no turn")
+	p.stop()
+	ok(gaze.is_processing(), "the component runs by itself again")
+	# In the game, without a sequence, with a lag.
+	w.friend.rig.set_pose(Rig.pose("idle"))
+	gaze.weight = 1.0
+	gaze.yaw = 30.0
+	gaze.lag = 0.2
+	for i in 60:
+		gaze._process(DT)
+	near(_angle_deg(head.quaternion, Quaternion.IDENTITY), 30.0, 0.1, "follows, does not add up")
+
+
 func test_duet_dialogue_holds_and_restores() -> void:
 	var w := _world()
 	var p := _player(w, Sequences.build_duet())
@@ -514,3 +540,34 @@ func test_camera_cutscene_seek_equals_play() -> void:
 		near_xf(cam.global_transform, s[1], 1e-3, "camera at %.3f" % s[0])
 		near(cam.fov, s[2], 1e-3, "fov at %.3f" % s[0])
 	q.abort()
+
+
+func test_door_opens_and_plays_back() -> void:
+	var world: Node3D = load("res://demo/world/door_world.tscn").instantiate()
+	add_node(world, "DoorWorld")
+	world.set_process(false)
+	var p: CinePlayer = world.player
+	p.set_process(false)
+	p.sequence = Sequences.build_door()
+	var pivot: Node3D = world.get_node("Pivot")
+	world.use_door()
+	for i in 30:
+		p.advance(DT)
+	ok(p.is_waiting_at_gate(), "locked: waits at the lock")
+	near(pivot.rotation_degrees.y, 0.0, 1e-4, "still closed")
+	world.toggle_lock()
+	for i in 70:
+		p.advance(DT)
+	ok(p.is_holding_end(), "open, the session stays")
+	near(pivot.rotation_degrees.y, 105.0, 1e-3, "swung open")
+	world.use_door()
+	for i in 20:
+		p.advance(DT)
+	world.use_door()
+	ok(not p.is_reversed(), "turned around midway")
+	world.use_door()
+	for i in 70:
+		p.advance(DT)
+	ok(p.is_holding_end() and p.is_reversed(), "closed")
+	near(pivot.rotation_degrees.y, 0.0, 1e-4, "back where it was")
+	p.stop()

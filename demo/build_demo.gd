@@ -2,6 +2,8 @@ extends SceneTree
 ## Regenerates the demo assets:
 ##   demo/character/character.tscn   the jointed character made of primitive shapes
 ##   demo/world/demo_world.tscn       the demo world (floor, item, friend, cameras, HUD)
+##   demo/world/door_world.tscn       a room door (no cutscene camera)
+##   demo/sequences/door.tres         its sequence
 ##   demo/sequences/pickup.tres       cutscene A, sequence version (cutscenes/sequences.gd)
 ##   demo/sequences/duet.tres         cutscene B
 ##   demo/sequences/camera.tres       cutscene C (camera rigs, three Shot sections)
@@ -13,6 +15,8 @@ const Staging := preload("res://demo/cutscenes/staging.gd")
 const Sequences := preload("res://demo/cutscenes/sequences.gd")
 const CHARACTER_PATH := "res://demo/character/character.tscn"
 const WORLD_PATH := "res://demo/world/demo_world.tscn"
+const DOOR_WORLD_PATH := "res://demo/world/door_world.tscn"
+const DOOR_PATH := "res://demo/sequences/door.tres"
 
 
 func _initialize() -> void:
@@ -23,6 +27,8 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute("res://demo/sequences")
 	ok = _save_seq(Sequences.build_pickup(), "res://demo/sequences/pickup.tres") and ok
 	ok = _save_seq(Sequences.build_duet(), "res://demo/sequences/duet.tres") and ok
+	ok = _save_seq(Sequences.build_door(), DOOR_PATH) and ok
+	ok = _save(_make_door_world(), DOOR_WORLD_PATH) and ok
 	# Cutscene C: the shots in their own files (a shot can get takes), then the root.
 	var shots := Sequences.build_camera_shots()
 	for i in shots.size():
@@ -102,6 +108,10 @@ func _make_character() -> Node3D:
 		_capsule(leg, s + "LegMesh", 0.075, 0.48, Vector3(0, -0.22, 0), dark)
 		var shin := _joint(leg, s + "Shin", Vector3(0, -0.46, 0))
 		_capsule(shin, s + "ShinMesh", 0.065, 0.46, Vector3(0, -0.22, 0), dark)
+	var gaze := Node.new()
+	gaze.name = "Gaze"
+	gaze.set_script(load("res://demo/character/gaze.gd"))
+	root.add_child(gaze)
 	return root
 
 
@@ -211,3 +221,61 @@ func _make_world() -> Node3D:
 	label.offset_bottom = -40
 	hud.add_child(label)
 	return root
+
+
+# --- door ---------------------------------------------------------------------------------------
+
+func _make_door_world() -> Node3D:
+	var root := Node3D.new()
+	root.name = "DoorWorld"
+	root.set_script(load("res://demo/world/door_world.gd"))
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.rotation_degrees = Vector3(-40, 25, 0)
+	sun.light_energy = 0.6
+	root.add_child(sun)
+	var wall := _material(Color(0.5, 0.5, 0.55))
+	_box(root, "Floor", Vector3(8, 0.1, 8), Vector3(0, -0.05, 0), _material(Color(0.35, 0.33, 0.3)))
+	_box(root, "WallL", Vector3(3, 2.6, 0.2), Vector3(-2, 1.3, 0), wall)
+	_box(root, "WallR", Vector3(3, 2.6, 0.2), Vector3(2, 1.3, 0), wall)
+	_box(root, "WallTop", Vector3(1, 0.5, 0.2), Vector3(0, 2.35, 0), wall)
+	var pivot := Node3D.new()
+	pivot.name = "Pivot"
+	pivot.position = Vector3(-0.5, 0, 0)
+	root.add_child(pivot)
+	_box(pivot, "Panel", Vector3(1, 2.1, 0.08), Vector3(0.5, 1.05, 0), _material(Color(0.55, 0.32, 0.18)))
+	_box(pivot, "Handle", Vector3(0.18, 0.04, 0.06), Vector3(0.85, 1.0, 0.08), _material(Color(0.9, 0.8, 0.4)))
+	var light := OmniLight3D.new()
+	light.name = "RoomLight"
+	light.position = Vector3(0, 1.8, -1.5)
+	light.light_color = Color(1.0, 0.85, 0.6)
+	light.light_energy = 0.0
+	root.add_child(light)
+	var cam := Camera3D.new()
+	cam.name = "Camera"
+	cam.transform = Staging.look(Vector3(1.2, 1.7, 3.6), Vector3(0, 1.1, 0))
+	cam.current = true
+	root.add_child(cam)
+	var player := CinePlayer.new()
+	player.name = "DoorPlayer"
+	player.sequence = load(DOOR_PATH)
+	root.add_child(player)
+	var hud := CanvasLayer.new()
+	hud.name = "HUD"
+	root.add_child(hud)
+	var label := Label.new()
+	label.name = "Hint"
+	label.position = Vector2(16, 16)
+	hud.add_child(label)
+	return root
+
+
+func _box(parent: Node, box_name: String, size: Vector3, pos: Vector3, mat: Material) -> void:
+	var m := MeshInstance3D.new()
+	m.name = box_name
+	var bm := BoxMesh.new()
+	bm.size = size
+	m.mesh = bm
+	m.position = pos
+	m.material_override = mat
+	parent.add_child(m)

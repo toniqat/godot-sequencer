@@ -184,6 +184,15 @@ func _speed_holders(n: Node) -> Dictionary:
 	return out
 
 
+## The properties of object that the sections write their speed to.
+func written_to(n: Node, object: Object) -> Array:
+	var out: Array = []
+	for h in _speed_holders(n).values():
+		if h[0] == object:
+			out.append(String(h[1]).get_slice(":", 0))
+	return out
+
+
 ## [object, property NodePath] of "Child/Path:property" when a node is at Child/Path, else the
 ## whole text as a property path of the node itself ("speed", "position:y").
 static func _holder(n: Node, prop: String) -> Array:

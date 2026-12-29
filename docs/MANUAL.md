@@ -19,6 +19,8 @@
 - 바인딩 종류: possess(씬에 있는 노드를 경로로 찾음), spawn(재생 시작 때 만들고 끝에 해제), Empty Node(스폰한 노드를 묶는 빈 노드), 프로젝트가 등록한 노드 타입.
   게임에서 코드로 노드를 넣으려면 행 메뉴 > Bind at Runtime 을 켜고 `player.bind(id, node)`.
 - 게이트 마커: 게임 코드가 `open_gate(name)` 할 때까지 시간을 멈춘다. 이벤트: 시간이 지날 때 게임 코드를 이름으로 부른다.
+- 끝 동작: 툴바 fps 메뉴 > At the End. Finish(끝내기), Hold(끝 상태로 유지), Loop(반복), Ping Pong(왕복). 게임에만 적용되고
+  `CinePlayer.end_mode`로 바꿀 수 있다.
 - 트랙 completion RESTORE 는 재생이 끝나면 원래 값으로 되돌린다.
 
 ## 2. 새 컷씬 만들기 (처음부터 게임에 넣기까지)
@@ -46,6 +48,23 @@ player.queue_free()
 에디터에서 게임을 실행한 동안 툴바 Live 를 켜면 편집이 게임에 바로 반영되고 플레이헤드가 게임을 seek 한다. 게임에서
 `CineLive.on_start` 를 정하면 View > `Live: Start in the Game` 으로 컷씬을 경로로 시작할 수 있다.
 
+### 카메라 없는 시퀀스 (문, 장치, 배경 연출)
+
+끝 동작을 Hold 로 두고 `play()`로 열고 `play_reverse()`로 닫는다. 움직이는 중에 불러도 그 자리에서 돌아간다.
+
+```gdscript
+player.play()            # 연다. 끝 상태로 유지
+player.play_reverse()    # 지금 자리에서 닫는다 (reverse(): 방향만 바꾼다)
+player.stop()            # 유지를 끝낸다 (스폰한 노드 해제)
+```
+
+- 게이트는 역방향에서도 멈춘다. 이번 회차에 연 게이트와 `pass_condition`(마커 인스펙터, 예: `unlocked, !jammed`)이 맞는 게이트는
+  그냥 지나간다. 플래그는 `CinePlayer.flags`.
+- Event 키는 `reverse`를 켠 것만 역방향에서 발동한다. 소리는 역방향에서 나지 않는다.
+- Loop / Ping Pong 은 회차가 끝날 때 `looped`를 내고, `stop()` / `skip()` / `abort()` 때 `finished`를 낸다.
+
+예: `demo/world/door_world.tscn`.
+
 ## 3. 편집 기능 요약 (8단계까지)
 
 | 기능 | 위치 |
@@ -68,6 +87,7 @@ player.queue_free()
 | 가져온 애니메이션 (FBX / glTF) 을 키로 굽기, 뼈 포함 | 바인딩 행 메뉴 > Bake Animation (Reduce Keys 체크) |
 | 경로 따라가기 (Path3D, 비율 / 미터, 속도를 걷기 애니메이션 파라미터로) | 바인딩 행 > Add track > Path Follow, 구간 인스펙터 `path` / `units` / `orient` / `speed_property` |
 | Motion Trail (궤적, 키 점 드래그) | View 메뉴 |
+| 컴포넌트 (값에만 키를 찍고 동작은 노드의 스크립트가) | 스크립트에 `_cine_update(time, delta, snap)`, 그 노드를 바인딩하고 Property 트랙 (애드온 README "Components", 예: `demo/character/gaze.gd`) |
 | 검사 (에러 / 경고 목록) | 툴바 Check, CLI `validate_cli.gd` (에러면 종료 코드 1) |
 | 영상 렌더 (Movie Maker) | View > `Render Movie...`, 프로젝트 설정 `cine_sequencer/render_args_template` |
 | 라이브 링크 | 툴바 Live |
@@ -76,7 +96,11 @@ player.queue_free()
 | 커브 편집, 고스트, 녹화 굽기 | 툴바 Curves, View > Ghost, Reference 트랙 행 메뉴 `Bake to Keys` |
 
 Audio 트랙: 구간 = 소리 (`stream`, `bus`, `volume_db`, ease 페이드). 재생 중에만 소리가 나고 seek / 스크럽은 조용하다.
-Animation Player 트랙: 구간 = 애니메이션 이름, 시간으로 평가하므로 스크럽해도 맞는 포즈가 보인다.
+Animation Player 트랙: 구간 = 애니메이션 이름, 시간으로 평가하므로 스크럽해도 맞는 포즈가 보인다. 구간을 앞 구간 위로 겹치게 끌면
+겹친 만큼 크로스페이드한다 (트랙 속성 `blend`, 이전 파일에서는 꺼져 있음).
+Animation Tree 트랙: `AnimationTree`를 시퀀스의 시간으로 돌린다. 파라미터는 Property 트랙으로 키를 주고, 상태 이동(`travel`)과 OneShot
+(`oneshot`)은 이 트랙의 키로 넣는다. 역재생과 스크럽도 재생과 같은 자세다. 루트 모션은 적용하지 않는다.
+본에 붙이기: Attach 구간과 카메라 리그의 `bone`에서 본 이름을 고른다 (`socket`은 비우거나 `Skeleton3D`의 경로).
 
 ## 4. 코드 컷씬을 시퀀스로 옮기는 절차
 

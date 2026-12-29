@@ -29,6 +29,7 @@ func evaluate(_t: float, active: Array, target: Object, ctx: CineContext) -> voi
 	var b := ctx.current_binding
 	var cur: CineCameraState = ctx.camera_rig.get(b)
 	if cur == null:
+		CineAttachTrack.refresh_bones(target)   # a camera on a bone
 		cur = state_of(target)
 	if cur == null:
 		return
@@ -72,23 +73,26 @@ static func ch(s: CineSection, n: StringName, lt: float, fallback: float) -> flo
 
 ## World position of a target: a binding id, an optional socket and an offset (world units, in
 ## the target's space when `local_offset`). Socket: the adapter's socket_position(name) when it
-## has one (a world position), else a node path under the bound node. null when unresolved.
+## has one (a world position), else a node path under the bound node. bone: a bone name, socket is then
+## the path of its skeleton (CineAttachTrack). null when unresolved.
 static func target_point(ctx: CineContext, binding_id: StringName, socket := "", offset := Vector3.ZERO,
-		local_offset := false) -> Variant:
+		local_offset := false, bone := "") -> Variant:
 	var node := ctx.target(binding_id) as Node3D
 	if node == null:
 		return null
+	CineAttachTrack.refresh_bones(node)
 	var base_xf := node.global_transform if node.is_inside_tree() else node.transform
 	var p := base_xf.origin
-	if socket != "":
+	if socket != "" or bone != "":
 		var ad: Object = ctx.adapter(binding_id)
-		if ad != null and ad != node and ad.has_method("socket_position"):
+		if socket != "" and ad != null and ad != node and ad.has_method("socket_position"):
 			var v: Variant = ad.socket_position(socket)
 			if v is Vector3:
 				p = v
 		else:
-			var sn := node.get_node_or_null(NodePath(socket)) as Node3D
+			var sn := CineAttachTrack.anchor_of(node, socket, bone, ctx) as Node3D
 			if sn != null:
+				CineAttachTrack.refresh_bones(sn)
 				p = sn.global_position if sn.is_inside_tree() else (base_xf * sn.position)
 	if local_offset:
 		return p + base_xf.basis.orthonormalized() * offset

@@ -3,8 +3,8 @@ class_name CineRigLookAtTrack
 extends CineRigTrack
 ## Look-at rig (UE Look at Tracking; DESIGN_CAMERA 4.4). The position comes from the camera's
 ## keys or a position rig evaluated before it; this one turns the camera so the target sits at a
-## screen position, horizon level. Section params: target (binding id), socket, offset (Vector3,
-## world). Channels: screen.x / screen.y (-1..1, x right, y up), roll (degrees), damping (seconds,
+## screen position, horizon level. Section params: target (binding id), socket, bone, offset
+## (Vector3, world). Channels: screen.x / screen.y (-1..1, x right, y up), roll (degrees), damping (seconds,
 ## while playing; 0 = none).
 
 const SCREEN := [&"screen.x", &"screen.y"]
@@ -31,13 +31,14 @@ func key_properties(_section: CineSection, key: Variant) -> Array:
 	return [
 		binding_prop("target"),
 		{"name": "socket", "type": TYPE_STRING},
+		CineAttachTrack.bone_prop("target"),
 		{"name": "offset", "type": TYPE_VECTOR3},
 	]
 
 
 func solve(s: CineSection, lt: float, before: CineCameraState, ctx: CineContext) -> CineCameraState:
 	var p: Variant = target_point(ctx, s.params.get("target", &""), str(s.params.get("socket", "")),
-			s.params.get("offset", Vector3.ZERO))
+			s.params.get("offset", Vector3.ZERO), false, str(s.params.get("bone", "")))
 	if p == null:
 		return null
 	var from := before.transform.origin
@@ -50,7 +51,7 @@ func solve(s: CineSection, lt: float, before: CineCameraState, ctx: CineContext)
 	return out
 
 
-func validate(section: CineSection, _ctx: CineContext) -> Array:
+func validate(section: CineSection, ctx: CineContext) -> Array:
 	if StringName(section.params.get("target", &"")) == &"":
 		return [{"level": "error", "text": "Look-at section has no target binding"}]
-	return []
+	return CineAttachTrack.check_bone(section.params, "target", ctx)

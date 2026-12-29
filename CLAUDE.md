@@ -50,7 +50,11 @@ CineTrack -> CineSection -> CineChannel (숫자 키) / items (그 밖의 키)
 | 하려는 일 | 파일 |
 |---|---|
 | 저장되는 데이터 추가 / 변경 | `runtime/cine_*.gd`, 이전 형식 변환은 `cine_sequence.gd` `migrate()` |
+| 재생 제어: 방향, 끝 동작, 게이트에서 멈춤 | `runtime/cine_player.gd` (`advance`, `_next_stop`), 설계는 RUNTIME 7.3 |
 | 평가 순서, 켜기 / 끄기, 서브시퀀스 | `runtime/cine_evaluator.gd`, `runtime/cine_time_warp.gd` |
+| 컴포넌트 규약 (`_cine_update`) | `runtime/cine_components.gd`, 설계는 RUNTIME 6.5, 예: `demo/character/gaze.gd` |
+| 애니메이션 트랙: 클립 블렌드, AnimationTree, 자세 저장 / 복구 | `runtime/tracks/anim_player_track.gd`, `runtime/tracks/anim_tree_track.gd`, `runtime/cine_anim_pose.gd`, 설계는 RUNTIME 3.9, 3.10 |
+| 소켓과 본 | `runtime/tracks/attach_track.gd` (`anchor_of`, `refresh_bones`), `runtime/cine_context.gd` (`bone_socket`) |
 | 기본 트랙 추가 | `runtime/tracks/` + `runtime/cine_registry.gd` 등록, 아이콘과 색은 `editor/panel.gd` / `editor/timeline_view.gd` |
 | 프로젝트 트랙 (확장 API) | `runtime/cine_track_handler.gd`, 예: `demo/tracks/`, `demo/demo_register.gd` |
 | 프로젝트 전용 노드 (Add 메뉴, 확장 API) | `runtime/cine_node_type.gd`, 예: `demo/nodes/`, `demo/demo_register.gd` |

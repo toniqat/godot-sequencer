@@ -40,7 +40,8 @@ const TRACK_ICONS := {"Transform": "Transform3D", "Visibility": "GuiVisibilityVi
 		"Camera Cut": "Camera3D", "Event": "Signal", "Spawn": "Instance", "Attach": "BoneAttachment3D",
 		"Time": "Timer", "Reference": "Curve", "Noise": "NoiseTexture2D", "Shake": "CameraAttributesPractical",
 		"Haptic": "InputEventJoypadMotion", "Rig Rail": "Path3D", "Rig Orbit": "ToolRotate",
-		"Rig Framing": "Camera3D", "Rig Look-at": "LookAtModifier3D"}
+		"Rig Framing": "Camera3D", "Rig Look-at": "LookAtModifier3D", "Animation Player": "AnimationPlayer",
+		"Animation Tree": "AnimationTree"}
 const TYPE_ICONS := {TYPE_BOOL: "bool", TYPE_INT: "int", TYPE_FLOAT: "float", TYPE_STRING: "String",
 		TYPE_STRING_NAME: "StringName", TYPE_VECTOR2: "Vector2", TYPE_VECTOR3: "Vector3",
 		TYPE_VECTOR4: "Vector4", TYPE_COLOR: "Color"}
@@ -323,6 +324,7 @@ func _ready() -> void:
 		timeline.queue_redraw()
 		outliner.queue_redraw()
 		_curve_win.refresh())
+	proxy.node_of = preview.node_of
 	proxy.on_keys_moved = func(ks):
 		sel.keys = ks
 		timeline.queue_redraw()
@@ -1090,7 +1092,15 @@ func run_checks() -> Array:
 			if not preview.is_ready():
 				return -1
 			return 1 if preview.node_of(b.id) != null else 0
-		checks = Validator.check(sequence, resolve)
+		var nodes := {}
+		var bound: Array = []
+		if preview.is_ready() and preview.context() != null:
+			for b in sequence.all_bindings():
+				var n: Node = preview.node_of(b.id) if b != null else null
+				if n != null:
+					nodes[b] = n
+			bound = preview.context().targets.values().filter(func(n): return is_instance_valid(n))
+		checks = Validator.check(sequence, resolve, nodes, bound)
 	_toolbar.show_checks(Validator.count(checks, Validator.ERROR), Validator.count(checks, Validator.WARNING))
 	return checks
 
@@ -1913,6 +1923,12 @@ func _load_snap() -> void:
 func set_fps(v: int) -> void:
 	if sequence != null and v > 0 and v != sequence.fps:
 		cmd.set_props(sequence, {"fps": v}, "Frame rate")
+
+
+## The fps menu's "At the End": what a CinePlayer does at the sequence's end (the preview has its Loop).
+func set_end_mode(v: int) -> void:
+	if sequence != null and v != sequence.end_mode:
+		cmd.set_props(sequence, {"end_mode": v}, "End mode")
 
 
 ## The range bar's length field.

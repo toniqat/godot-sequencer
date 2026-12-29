@@ -83,6 +83,8 @@ const TRACK_COLORS := {
 	"Noise": Color(0.5, 0.45, 0.7),
 	"Shake": Color(0.75, 0.4, 0.5),
 	"Haptic": Color(0.4, 0.6, 0.75),
+	"Animation Player": Color(0.4, 0.65, 0.6),
+	"Animation Tree": Color(0.5, 0.65, 0.4),
 }
 
 var host: Object

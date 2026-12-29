@@ -7,9 +7,16 @@ extends Resource
 
 const FORMAT_VERSION := 1
 
+## What playback does at its end (DESIGN_RUNTIME 7.3). FINISH: the session closes. HOLD: it stays open at
+## the end state. LOOP: again from the other end. PINGPONG: back and forth.
+enum EndMode { FINISH, HOLD, LOOP, PINGPONG }
+
 @export var format_version: int = FORMAT_VERSION
 @export var length: float = 5.0
 @export var fps: int = 30
+## Used when a CinePlayer plays this sequence (CinePlayer.end_mode can override it). The editor preview
+## and a Sub / Shot section that plays it do not read it.
+@export var end_mode: EndMode = EndMode.FINISH
 @export var bindings: Array[CineBinding] = []
 ## Camera cuts, subsequences, shots, master events, time.
 @export var master_tracks: Array[CineTrack] = []

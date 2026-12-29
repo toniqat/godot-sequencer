@@ -11,6 +11,7 @@ plays three cutscenes. The plugin never references this folder.
 | `character/character.tscn` | A jointed character made of primitive shapes (generated) |
 | `character/demo_character.gd` | Game side character script: `play_pose()` with tweens, `walk_to()` (length depends on the distance), `finish_walk()`, `stop_walk()`. Not `@tool` on purpose |
 | `character/character_rig.gd` | Wrapper on the node tree: named poses, `get_pose()` / `set_pose()`, slerp blend, the sampler, camera rig sockets (`socket_position`: head, chest, hips, feet, or a joint). Not `@tool`; created with `new()` it works in the editor too |
+| `character/gaze.gd` | A component (`_cine_update`): turns the head by `weight`, `yaw`, `pitch` on top of the pose, `lag` smooths it. The duet keys the friend's; the character scene has one at weight 0 |
 | `tracks/animation_track.gd` | Animation (formerly Pose): pose clips on sub tracks. A clip is a section with the param `pose`; its ease in / out is the blend (drag the top corners in the editor). Lower sub tracks are applied first, so the top one wins where clips overlap; on one sub track the later clip is on top and blends in over the one before (`make_clips` builds such a chain). Sections of pose keys (the former format: blend time and ease per key) still play; "Convert keys to clips" in the editor replaces them (`to_clips`). After a seek the captured pose is put back first, so a gap shows it |
 | `tracks/dialogue_track.gd` | Dialogue: one line per section on a Label, types on with section time; with `hold_until_done` the line waits for its gate |
 | `tracks/fade_track.gd` | Fade: channel `alpha` written to `color:a` (or another property) of a ColorRect |
@@ -21,6 +22,7 @@ plays three cutscenes. The plugin never references this folder.
 | `sequences/pickup.tres`, `sequences/duet.tres`, `sequences/camera.tres` | The saved sequences (generated) |
 | `sequences/camera_shot_rail.tres`, `_orbit`, `_two` | Cutscene C's shots, each its own file (generated; the root's Shot sections reference them, a shot can get takes) |
 | `world/demo_world.tscn`, `world/demo_world.gd` | The demo "game": spawns the hero at runtime and binds it, the live link hook (`CineLive.on_start` plays the cutscene of a file), game camera that follows it, item, friend, camera rail, HUD; plays the cutscenes; command line options below |
+| `world/door_world.tscn`, `world/door_world.gd`, `sequences/door.tres` | A sequence without a cutscene camera (generated, `build_door()`): a door with end mode Hold, opened with `play()` and closed with `play_reverse()`, its lock a gate with the pass condition `unlocked`. Enter: open / close, L: lock; `-- --quit` runs through it once |
 | `golden/pickup.golden.json` | Recording of the code version of A (default start, 30 fps). `tests/run_golden.gd` compares the sequence version with it |
 | `golden/camera.golden.json` | Recording of cutscene C (default start, 30 fps), the `camera` case of `tests/run_golden.gd` (a child's Time track among others) |
 | `build_demo.gd` | Regenerates the character, the world scene and the sequences |
@@ -31,6 +33,7 @@ plays three cutscenes. The plugin never references this folder.
 <godot> --headless --path . -s res://demo/build_demo.gd          # after changing the builders
 <godot> --path . res://demo/world/demo_world.tscn                 # watch A, B, C (Enter closes a line)
 <godot> --headless --path . --fixed-fps 30 res://demo/world/demo_world.tscn -- --quit
+<godot> --path . res://demo/world/door_world.tscn                 # the door
 ```
 
 World options (after `--`): `--cutscene=pickup_code|pickup|duet|camera` (comma separated, default

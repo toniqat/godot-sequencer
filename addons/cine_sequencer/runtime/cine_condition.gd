@@ -53,7 +53,16 @@ static func is_empty(cond: Dictionary) -> bool:
 static func passes(cond: Dictionary, ctx: CineContext) -> bool:
 	if ctx == null or is_empty(cond):
 		return true
-	var live: bool = cond.get("every_frame", false)
+	return _all_hold(cond, ctx, cond.get("every_frame", false))
+
+
+## True when a gate's pass_condition lets time pass: there is one and it holds now (the flags are always
+## read live, or a flag set during the wait could not release it).
+static func gate_passes(cond: Dictionary, ctx: CineContext) -> bool:
+	return ctx != null and not is_empty(cond) and _all_hold(cond, ctx, true)
+
+
+static func _all_hold(cond: Dictionary, ctx: CineContext, live: bool) -> bool:
 	for f in cond.get("all", []):
 		var v := ctx.flag(StringName(f.get("flag", &"")), live)
 		if v == bool(f.get("invert", false)):
@@ -95,7 +104,7 @@ static func track_has_any(track: CineTrack) -> bool:
 	return false
 
 
-## Every flag name a sequence's conditions read (its children through Sub / Shot sections too),
+## Every flag name a sequence's conditions and gates read (its children through Sub / Shot sections too),
 ## sorted. The editor lists them to toggle in the preview.
 static func flags_of(seq: CineSequence, stack: Array = []) -> PackedStringArray:
 	var names := {}
@@ -109,6 +118,9 @@ static func _collect(seq: CineSequence, names: Dictionary, stack: Array) -> void
 	if seq == null or stack.has(seq):
 		return
 	stack.append(seq)
+	for m in seq.markers:
+		if m != null and m.is_gate():
+			_names(m.pass_condition, names)
 	var tracks: Array = seq.master_tracks.duplicate()
 	for b in seq.all_bindings():
 		tracks.append_array(b.tracks)

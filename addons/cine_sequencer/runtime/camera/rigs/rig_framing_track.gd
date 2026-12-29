@@ -6,7 +6,7 @@ extends CineRigTrack
 ## the actors stand this time.
 ##
 ## Section params:
-## - targets: [{binding, socket, weight (1), radius (0.5)}]
+## - targets: [{binding, socket, bone, weight (1), radius (0.5)}]
 ## - yaw_space: "world" (yaw 0: camera on the group's +Z side), "target_forward" (yaw 0: in front
 ##   of the first target, facing it), "line" (yaw 0: square to the line from the first target to
 ##   the second, the first on the left)
@@ -71,7 +71,8 @@ static func target_points(s: CineSection, ctx: CineContext) -> Array:
 		if w <= 0.0:
 			continue
 		var id_ := StringName(t.get("binding", &""))
-		var p: Variant = target_point(ctx, id_, str(t.get("socket", "")))
+		var p: Variant = target_point(ctx, id_, str(t.get("socket", "")), Vector3.ZERO, false,
+				str(t.get("bone", "")))
 		if p == null:
 			continue
 		out.append({"p": p, "r": float(t.get("radius", 0.5)), "w": w, "node": ctx.target(id_)})
@@ -191,6 +192,8 @@ func validate(section: CineSection, ctx: CineContext) -> Array:
 	var ts: Array = section.params.get("targets", [])
 	if ts.is_empty():
 		return [{"level": "error", "text": "Framing section has no targets"}]
-	if ctx != null and target_points(section, ctx).is_empty() and not ctx.targets.is_empty():
-		return [{"level": "warning", "text": "Framing targets do not resolve"}]
-	return []
+	var out: Array = []
+	for t in ts:
+		if t is Dictionary:
+			out.append_array(CineAttachTrack.check_bone(t, "binding", ctx))
+	return out

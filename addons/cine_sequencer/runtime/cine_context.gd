@@ -18,13 +18,17 @@ var time := 0.0
 var wall := 0.0
 var prev_time := 0.0
 var dt := 0.0
-## How fast the evaluated sequence's time runs against the wall clock: play_rate, the root's Time
+## Which way playback runs: 1 forward, -1 in reverse. dt and wall count up either way. At a gate
+## prev_time == time, so the two times do not tell it.
+var direction := 1
+## How fast the evaluated sequence's time runs against the wall clock (negative in reverse): play_rate, the root's Time
 ## tracks and, in a subsequence, the sections' rates and the child's Time tracks. Audio pitch
 ## follows it.
 var speed := 1.0
 var mode: Mode = Mode.PLAY
 ## True while time is held at a gate (or at the end of a hold_until_done section) this frame.
-## Sections that start exactly at the held time have not started yet (DESIGN_RUNTIME 4.6).
+## Sections that start exactly at the held time have not started yet (DESIGN_RUNTIME 4.6); in reverse,
+## those that end there.
 var holding := false
 ## Binding of the track being evaluated (&"" for master tracks).
 var current_binding: StringName = &""
@@ -51,7 +55,7 @@ var nest_of: Dictionary = {}
 var folder_nodes: Dictionary = {}
 ## track id -> captured pre-animated state
 var pre: Dictionary = {}
-## Gates opened during this playback.
+## Gates opened during this pass (cleared when a new pass starts).
 var gates_open: Dictionary = {}
 ## Free form flags a project can use.
 var flags: Dictionary = {}
@@ -60,6 +64,8 @@ var condition_cache: Dictionary = {}
 ## Per track runtime objects of this session (stage 8: the Audio track's sound players), keyed by
 ## the track (its own key format).
 var track_state: Dictionary = {}
+## Attachments made for sockets that name a bone: "<skeleton id>/<bone>" -> BoneAttachment3D under the player.
+var bone_sockets: Dictionary = {}
 ## Camera: result of the cut track this frame (null = no cut active) and its camera binding.
 var camera_out: CineCameraState
 var camera_binding: StringName = &""
@@ -93,7 +99,7 @@ var aspect := 16.0 / 9.0
 ## collide option uses it; empty = a physics ray in the player's world (CinePlayer.camera_ray).
 var ray_fn: Callable
 ## Haptic level this frame (pad motors 0..1), summed by the Haptic and Shake tracks. Reset before
-## every evaluation; the player sends it while playing forward.
+## every evaluation; the player sends it while playing.
 var haptic_weak := 0.0
 var haptic_strong := 0.0
 ## Seconds time has held at gates since play started or the last seek. Noise keeps moving on it
@@ -101,7 +107,7 @@ var haptic_strong := 0.0
 var held_time := 0.0
 
 
-## True when rig damping runs this frame: playing forward with a step, and in the editor only
+## True when rig damping runs this frame: playing (either way) with a step, and in the editor only
 ## with the simulation preview on. Otherwise rigs show their converged value.
 func damping_active() -> bool:
 	return mode == Mode.PLAY and dt > 0.0 and (not in_editor or simulate)
@@ -151,6 +157,36 @@ func track_target(track: CineTrack, binding_id: StringName) -> Object:
 	if binding_id == &"":
 		return null
 	return adapter(binding_id) if track.wants_adapter() else target(binding_id)
+
+
+## A node that follows a bone of a skeleton, made once in a session under the player. null without a player in
+## the tree or when the bone does not exist. It moves when the skeleton updates (CineAttachTrack.refresh_bones).
+func bone_socket(skeleton: Skeleton3D, bone: String) -> BoneAttachment3D:
+	if player == null or not player.is_inside_tree() or skeleton == null or not skeleton.is_inside_tree() \
+			or skeleton.find_bone(bone) < 0:
+		return null
+	var key := "%d/%s" % [skeleton.get_instance_id(), bone]
+	var made: Variant = bone_sockets.get(key)
+	if made != null and is_instance_valid(made):
+		if made.get_skeleton() == skeleton:
+			return made
+		made.free()   # the skeleton is at another place in the tree now
+	var a := BoneAttachment3D.new()
+	a.name = "_CineSocket"
+	player.add_child(a, false, Node.INTERNAL_MODE_BACK)
+	a.set_use_external_skeleton(true)
+	a.set_external_skeleton(a.get_path_to(skeleton))
+	a.bone_name = bone
+	bone_sockets[key] = a
+	return a
+
+
+## Session end.
+func free_bone_sockets() -> void:
+	for a in bone_sockets.values():
+		if is_instance_valid(a):
+			a.queue_free()
+	bone_sockets.clear()
 
 
 ## A condition flag (CineCondition): live from the player (CinePlayer.flag_fn, else

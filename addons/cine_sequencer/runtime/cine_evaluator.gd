@@ -59,6 +59,11 @@ var sequence: CineSequence
 ## null}] sorted by order, depth, index.
 var entries: Array = []
 var scopes: Array = []
+## Every binding, with or without tracks: {id: StringName (scoped), chain, folders, scope, depth, idx: a parent
+## before its children}. CineComponents finds the components in it.
+var places: Array = []
+## The components of the session (CinePlayer sets it), updated in their place of the order.
+var components: CineComponents
 
 var _saved: Array = []
 ## The warps the gates and holds were computed with (one per scope), and the holds.
@@ -66,6 +71,8 @@ var _warps: Array = []
 var _holds: Array = []
 ## Child gate marker (root time copy) -> its scope, for the scope's conditions.
 var _gate_scope: Dictionary = {}
+## Child gate marker (root time copy) -> the child's own marker (its pass_condition may be edited).
+var _gate_source: Dictionary = {}
 
 
 func _init(seq: CineSequence = null) -> void:
@@ -77,6 +84,7 @@ func build(seq: CineSequence) -> void:
 	sequence = seq
 	entries.clear()
 	scopes.clear()
+	places.clear()
 	var idx := [0]
 	_add_seq(seq, null, [seq], idx)
 	entries.sort_custom(func(a, b):
@@ -159,6 +167,7 @@ func _sync_warps() -> void:
 		return
 	_warps = now
 	_gate_scope.clear()
+	_gate_source.clear()
 	for sc in scopes:
 		sc.gates.clear()
 		for m in sc.seq.markers:
@@ -175,14 +184,16 @@ func _sync_warps() -> void:
 			g.loop_from = lf if not is_nan(lf) else at
 			sc.gates.append(g)
 			_gate_scope[g] = sc
+			_gate_source[g] = m
 	_holds.clear()
 	for e in entries:
 		for s in e.track.sections:
 			if s == null or not s.hold_until_done or s.hold_gate == &"":
 				continue
 			var end_t: float = s.end if e.scope == null else to_root(e.scope, s.end)
-			if not is_nan(end_t):
-				_holds.append([s, end_t, e])
+			var start_t: float = s.start if e.scope == null else to_root(e.scope, s.start)
+			if not is_nan(end_t) or not is_nan(start_t):
+				_holds.append([s, end_t, e, start_t])
 
 
 func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array, scope: Scope, stack: Array,
@@ -194,6 +205,8 @@ func _add_binding(b: CineBinding, parents: Array, parent_ids: Array, idx: Array,
 	chain.append(b)
 	var ids := parent_ids.duplicate()
 	ids.append(id)
+	places.append({"id": id, "chain": chain, "folders": folders, "scope": scope,
+			"depth": scope.depth if scope != null else 0, "idx": places.size()})
 	for t in b.tracks:
 		if t != null:
 			var e := {"track": t, "binding": id, "chain": chain, "chain_ids": ids, "order": t.get_order(),
@@ -220,8 +233,11 @@ static func scoped_id(scope: Scope, id: StringName) -> StringName:
 ## Sub / Shot track that plays it). Read at evaluation time, so a toggle in the editor shows without
 ## rebuilding.
 static func is_on(e: Dictionary) -> bool:
-	if not e.track.enabled:
-		return false
+	return e.track.enabled and place_on(e)
+
+
+## The same without a track: the binding, what it is in and the Sub / Shot tracks that play it.
+static func place_on(e: Dictionary) -> bool:
 	for b in e.chain:
 		if not b.enabled:
 			return false
@@ -257,6 +273,11 @@ func gate_live(m: CineMarker, ctx: CineContext) -> bool:
 	return sc == null or scope_live(sc, ctx)
 
 
+## True when a gate marker's pass_condition holds now.
+func gate_passes(m: CineMarker, ctx: CineContext) -> bool:
+	return CineCondition.gate_passes((_gate_source.get(m, m) as CineMarker).pass_condition, ctx)
+
+
 ## True when a hold section (from hold_sections) holds time in this playback (its track, row,
 ## section and the scopes above pass their conditions, and the track is on).
 func hold_live(h: Array, ctx: CineContext) -> bool:
@@ -287,9 +308,10 @@ static func linear_local(scope: Scope, t: float) -> float:
 	return scope.seq.time_warp().time_of(scope.section.local_time(pt))
 
 
-## {active, lt, lprev, wrapped, origin, speed} of a scope at root time t (prev: the root's
-## prev_time, speed: how fast the root's time runs against the wall clock). The section's local
-## time is the child's clock; the child's warp turns it into the child's time.
+## {active, lt, lprev, origin, speed} of a scope at root time t (prev: the root's prev_time, speed:
+## how fast the root's time runs against the wall clock). The section's local time is the child's
+## clock; the child's warp turns it into the child's time. Event keys do not go by lprev but by
+## _scope_steps.
 func _scope_state(scope: Scope, t: float, prev: float, origin: Transform3D, speed: float, cache: Dictionary) -> Dictionary:
 	if cache.has(scope):
 		return cache[scope]
@@ -315,25 +337,135 @@ func _scope_state(scope: Scope, t: float, prev: float, origin: Transform3D, spee
 	var w := scope.seq.time_warp()
 	var lt := w.time_of(CineSubTrack.child_clock(s, scope.seq, raw, w))
 	var rawp := s.local_time(pp)
-	var cprev := rawp
-	var wrapped := false
+	var cprev := minf(rawp, w.clock_length())
 	var span := w.clock_length()
 	if s.params.get("loop", false) and span > 1e-6:
 		var cyc := floorf(raw / span)
-		var cycp := floorf(rawp / span)
-		if raw > rawp and cyc > cycp:
-			wrapped = true
-			cprev = fposmod(rawp, span)
-		else:
-			cprev = rawp - cyc * span
-	else:
-		cprev = minf(rawp, span)
-	var offset: Variant = s.params.get("offset")
+		var passed := cyc > floorf(rawp / span) if prev <= t else cyc < floorf(rawp / span)
+		cprev = fposmod(rawp, span) if passed else rawp - cyc * span
 	var child_speed := sp * s.rate * (1.0 if w.identity else CineTimeWarp.scale_of(scope.seq, lt))
-	var st := {"active": true, "lt": lt, "lprev": w.time_of(cprev), "wrapped": wrapped,
-			"origin": po * offset if offset is Transform3D else po, "speed": child_speed}
+	var st := {"active": true, "lt": lt, "lprev": w.time_of(cprev), "origin": _offset_origin(scope, po),
+			"speed": child_speed}
 	cache[scope] = st
 	return st
+
+
+static func _offset_origin(scope: Scope, parent_origin: Transform3D) -> Transform3D:
+	var offset: Variant = scope.section.params.get("offset")
+	return parent_origin * offset if offset is Transform3D else parent_origin
+
+
+static func _scope_origin(scope: Scope, root_origin: Transform3D) -> Transform3D:
+	return _offset_origin(scope, _scope_origin(scope.parent, root_origin) if scope.parent != null else root_origin)
+
+
+## What a step of the root from prev to t passes of a scope's child, in order: [[from, to, inclusive, back], ...]
+## in the child's time, one piece per pass of a loop. Only what the section plays is in it, also when the step
+## enters or leaves the section or jumps over it. inclusive: from itself is passed too (the child is entered
+## there). back: the child's time runs backwards. Event and Haptic keys fire by these. After those four, for
+## _step_to_root: the step above it came from, the clock its pass starts at, the cycle of the section's
+## extrapolation, mirrored.
+func _scope_steps(scope: Scope, t: float, prev: float, cache: Dictionary) -> Array:
+	if cache.has(scope):
+		return cache[scope]
+	var out: Array = []
+	cache[scope] = out
+	var s := scope.section
+	if absf(s.rate) < 1e-9:
+		return out
+	var above: Array = [[prev, t, false, t < prev]]
+	if scope.parent != null:
+		above = _scope_steps(scope.parent, t, prev, cache)
+	var w := scope.seq.time_warp()
+	var span := w.clock_length()
+	var loops: bool = s.params.get("loop", false) and span > 1e-6
+	var ends := [s.local_time(s.start), s.local_time(s.end)]
+	for step in above:
+		for c in _section_steps(s, step):
+			for k in _cycles(c, 0.0, span, loops, loops):
+				# A pass the section only touches with its edge is not played.
+				if loops and minf(ends.max(), (k + 1) * span) - maxf(ends.min(), k * span) < 1e-6:
+					continue
+				var p := _clip(c, k * span, (k + 1) * span)
+				if not p.is_empty():
+					out.append([w.time_of(_snap(p[0] - k * span, span)), w.time_of(_snap(p[1] - k * span, span)), p[2], p[3],
+							step, k * span, c[4], c[5]])
+	return out
+
+
+## The pieces of a step that a section plays, in its local time. More than one only with LOOP / PINGPONG
+## extrapolation.
+static func _section_steps(s: CineSection, step: Array) -> Array:
+	var out: Array = []
+	var turns := [CineSection.Extrap.LOOP, CineSection.Extrap.PINGPONG]
+	var length := s.end - s.start
+	for j in _cycles(step, s.start, length, s.pre in turns, s.post in turns):
+		var p := _clip(step, s.start + j * length, s.end if j == 0 else s.start + (j + 1) * length)
+		if p.is_empty():
+			continue
+		var mirrored: bool = (s.pre if j < 0 else s.post) == CineSection.Extrap.PINGPONG and posmod(j, 2) == 1
+		for i in 2:
+			var x: float = p[i] - j * length
+			p[i] = s.local_time(s.start + s.end - x if mirrored else x)
+		p[3] = p[3] != (mirrored != (s.rate < 0.0))
+		p.append_array([j, mirrored])
+		out.append(p)
+	return out
+
+
+## Root time of the child's time x in one of the scope's steps: in the pass the step is in.
+static func _step_to_root(scope: Scope, step: Array, x: float) -> float:
+	var s := scope.section
+	var pt := s.start + (scope.seq.time_warp().clock_of(x) + float(step[5]) - s.clip_in) / s.rate
+	if step[7]:
+		pt = s.start + s.end - pt
+	pt += int(step[6]) * (s.end - s.start)
+	return _step_to_root(scope.parent, step[4], pt) if scope.parent != null else pt
+
+
+## Where the keys of a step count from: a little before it when the start itself is passed.
+static func _step_from(step: Array) -> float:
+	if not step[2]:
+		return step[0]
+	return step[0] + (1e-6 if step[3] else -1e-6)
+
+
+## The cycles of `length` from `start` on that a step touches, in the order it passes them. Cycle 0 always;
+## the ones before and after it only when asked for. A very long step keeps its last 64.
+static func _cycles(step: Array, start: float, length: float, before: bool, after: bool) -> Array:
+	if length <= 1e-6 or not (before or after):
+		return [0]
+	var a := int(floorf((minf(step[0], step[1]) - start) / length)) - 1
+	var b := int(floorf((maxf(step[0], step[1]) - start) / length)) + 1
+	if not before:
+		a = maxi(a, 0)
+	if not after:
+		b = mini(b, 0)
+	if step[3]:
+		return range(mini(b, a + 63), a - 1, -1)
+	return range(maxi(a, b - 63), b + 1)
+
+
+## The part of a step between lo and hi, [] when it does not pass it. Coming in from outside, the edge counts.
+static func _clip(step: Array, lo: float, hi: float) -> Array:
+	var from: float = step[0]
+	var to: float = step[1]
+	var back: bool = step[3]
+	var inclusive: bool = step[2]
+	if from > hi if back else from < lo:
+		from = hi if back else lo
+		inclusive = true
+	to = maxf(to, lo) if back else minf(to, hi)
+	if (to > from if back else to < from) or (to == from and not inclusive):
+		return []
+	return [from, to, inclusive, back]
+
+
+## A child clock next to an end of the child is that end (rounding in the section's times).
+static func _snap(c: float, span: float) -> float:
+	if absf(c - span) < 1e-7:
+		return span
+	return 0.0 if absf(c) < 1e-7 else c
 
 
 # --- evaluation -----------------------------------------------------------------------------------
@@ -350,10 +482,15 @@ func evaluate(t: float, ctx: CineContext) -> void:
 	var root_origin := ctx.origin
 	var root_pre := ctx.pre
 	var rate: Variant = ctx.player.get("play_rate") if ctx.player != null else null
-	var root_speed := time_scale_at(t) * (float(rate) if rate != null else 1.0)
+	var root_speed := ctx.direction * time_scale_at(t) * (maxf(float(rate), 0.0) if rate != null else 1.0)
 	ctx.speed = root_speed
 	var cache := {}
+	var steps := {}
+	var waiting: Array = components.items.duplicate() if components != null else []
+	waiting.reverse()
 	for e in entries:
+		while not waiting.is_empty() and waiting.back().order < e.order:
+			_run_component(waiting.pop_back(), t, root_prev, root_speed, cache, ctx)
 		var track: CineTrack = e.track
 		if not is_on(e) or track.is_missing():
 			continue
@@ -368,6 +505,15 @@ func evaluate(t: float, ctx: CineContext) -> void:
 		if track is CineCameraCutTrack and not sc.cuts:
 			continue
 		var st := _scope_state(sc, t, root_prev, root_origin, root_speed, cache)
+		if track is CineEventTrack or track is CineHapticTrack:
+			_run_keys(e, st, _scope_steps(sc, t, root_prev, steps), ctx)
+			ctx.time = t
+			ctx.prev_time = root_prev
+			ctx.origin = root_origin
+			ctx.speed = root_speed
+			ctx.id_map = {}
+			ctx.pre = root_pre
+			continue
 		if not st.active:
 			continue
 		ctx.origin = st.origin
@@ -377,14 +523,7 @@ func evaluate(t: float, ctx: CineContext) -> void:
 		ctx.value_scale = sc.scales
 		var saved_cam := ctx.camera_out
 		var saved_cam_id := ctx.camera_binding
-		if st.wrapped and track is CineEventTrack:
-			# Both sides of the loop wrap: to the end, then from the start.
-			ctx.prev_time = st.lprev
-			ctx.time = sc.seq.length
-			_run(e, sc.seq.length, ctx)
-			ctx.prev_time = -1e-6
-		else:
-			ctx.prev_time = st.lprev
+		ctx.prev_time = st.lprev
 		ctx.time = st.lt
 		_run(e, st.lt, ctx)
 		if track is CineCameraCutTrack and ctx.camera_out == null:
@@ -398,7 +537,60 @@ func evaluate(t: float, ctx: CineContext) -> void:
 		ctx.id_map = {}
 		ctx.pre = root_pre
 		ctx.value_scale = {}
+	while not waiting.is_empty():
+		_run_component(waiting.pop_back(), t, root_prev, root_speed, cache, ctx)
 	ctx.current_binding = &""
+
+
+## Updates a component (CineComponents) unless its binding is off or its subsequence does not play now.
+func _run_component(c: Dictionary, t: float, prev: float, speed: float, cache: Dictionary, ctx: CineContext) -> void:
+	var sc: Scope = c.scope
+	var live := place_on(c) and (sc == null or scope_live(sc, ctx))
+	if live and sc != null:
+		var st := _scope_state(sc, t, prev, ctx.origin, speed, cache)
+		live = st.active
+		if live:
+			t = st.lt
+			speed = st.speed
+	if live:
+		components.update(c, t, speed, ctx)
+	else:
+		c.snap = true
+
+
+## An Event or Haptic track of a subsequence: repeaters and rumble while the section is active, the keys in every piece of the
+## child's time the step passed (also when it left the section). The caller puts the context back.
+func _run_keys(e: Dictionary, st: Dictionary, steps: Array, ctx: CineContext) -> void:
+	if not st.active and steps.is_empty():
+		return
+	var sc: Scope = e.scope
+	var track: CineTrack = e.track
+	ctx.origin = _scope_origin(sc, ctx.origin)
+	ctx.id_map = sc.id_map
+	ctx.pre = sc.pre
+	ctx.current_binding = e.binding
+	var target: Object = null
+	if e.binding != &"":
+		target = ctx.track_target(track, e.binding)
+	if st.active:
+		ctx.speed = st.speed
+		ctx.time = st.lt
+		ctx.prev_time = st.lprev
+		if track is CineEventTrack:
+			track.fire_repeaters(st.lt, target, ctx)
+		else:
+			(track as CineHapticTrack).rumble(_active_sections(track, st.lt, ctx), ctx)
+	for p in steps:
+		ctx.prev_time = _step_from(p)
+		ctx.time = p[1]
+		track.call(&"fire_keys", p[1], target, ctx)
+
+
+static func _active_sections(track: CineTrack, t: float, ctx: CineContext) -> Array:
+	var active := live_active(track, track.active_at(t), ctx)
+	if ctx.holding and not active.is_empty():
+		active = not_started_at_hold(active, t, ctx.direction)
+	return active
 
 
 func _run(e: Dictionary, t: float, ctx: CineContext) -> void:
@@ -408,9 +600,7 @@ func _run(e: Dictionary, t: float, ctx: CineContext) -> void:
 		target = ctx.track_target(track, e.binding)
 		if target == null and track.wants_target():
 			return
-	var active := live_active(track, track.active_at(t), ctx)
-	if ctx.holding and not active.is_empty():
-		active = not_started_at_hold(active, t)
+	var active := _active_sections(track, t, ctx)
 	if active.is_empty() and not track.always_evaluate():
 		return
 	ctx.current_binding = e.binding
@@ -495,6 +685,13 @@ func _eval_entries(picked: Array, ids: Dictionary, t: float, ctx: CineContext) -
 		ctx.camera_rig.erase(id_)
 		ctx.camera_noise.erase(id_)
 		ctx.camera_shake.erase(id_)
+	run_entries(picked, t, ctx)
+
+
+## Evaluates some entries at another time, without events. The caller keeps and puts back what it changes in the
+## context (time, mode, current_binding) and in the targets.
+func run_entries(picked: Array, t: float, ctx: CineContext) -> void:
+	ctx.time = t
 	for e in picked:
 		var track: CineTrack = e.track
 		if track is CineEventTrack or not is_on(e) or track.is_missing() or not conditions_pass(e, ctx):
@@ -513,15 +710,20 @@ func _eval_entries(picked: Array, ids: Dictionary, t: float, ctx: CineContext) -
 
 ## While time holds at t (a gate), a section starting exactly at t has not started: it begins
 ## when the gate opens, so it does not overwrite what game code does during the wait. Sections
-## with pre extrapolation are active before their start anyway and stay.
-static func not_started_at_hold(active: Array, t: float) -> Array:
+## with pre extrapolation are active before their start anyway and stay. In reverse the same goes for
+## a section that ends exactly at t (without post extrapolation).
+static func not_started_at_hold(active: Array, t: float, direction := 1) -> Array:
 	return active.filter(func(a: Dictionary) -> bool:
 		var s: CineSection = a.section
+		if direction < 0:
+			return not (s.post == CineSection.Extrap.NONE and absf(s.end - t) < 1e-9)
 		return not (s.pre == CineSection.Extrap.NONE and absf(s.start - t) < 1e-9))
 
 
 ## Calls seeked() on every track (after a discontinuous jump).
 func notify_seeked(ctx: CineContext) -> void:
+	if components != null:
+		components.snap_all()
 	for e in entries:
 		enter_scope(e, ctx)
 		var target: Object = ctx.track_target(e.track, e.binding)
@@ -578,16 +780,20 @@ func gate_markers() -> Array:
 	return out
 
 
-## Sections that hold time at their end until their gate opens: [[section, end in root time]].
+## Sections that hold time at their end (in reverse at their start) until their gate opens: [[section, end in
+## root time, entry, start in root time]]. A time the child's section does not reach is NAN.
 func hold_sections() -> Array:
 	_sync_warps()
 	return _holds
 
 
 ## Event items with on_skip between root times from and to: [[root time, item, target], ...] by
-## time.
+## time. In reverse (to < from) only those with the reverse flag, latest first. Of a subsequence the keys
+## playing would pass, once a pass of a loop.
 func skip_events(from: float, to: float, ctx: CineContext) -> Array:
 	var pending: Array = []
+	var back := to < from
+	var cache := {}
 	for e in entries:
 		if not e.track is CineEventTrack or not is_on(e) or not conditions_pass(e, ctx):
 			continue
@@ -595,14 +801,14 @@ func skip_events(from: float, to: float, ctx: CineContext) -> Array:
 		var sc: Scope = e.scope
 		if sc == null:
 			for p in e.track.skip_items(from, to, ctx):
-				pending.append([p[0], p[1], target])
+				pending.append([p[0], p[1], target, pending.size()])
 			continue
-		var a := clampf(linear_local(sc, from), 0.0, sc.seq.length)
-		var b := clampf(linear_local(sc, to), 0.0, sc.seq.length)
-		if b <= a:
-			continue
-		for p in e.track.skip_items(a, b, ctx):
-			var rt := to_root(sc, float(p[0]))
-			pending.append([rt if not is_nan(rt) else to, p[1], target])
-	pending.sort_custom(func(x, y): return x[0] < y[0])
+		for step in _scope_steps(sc, to, from, cache):
+			for p in e.track.skip_items(_step_from(step), step[1], ctx):
+				pending.append([_step_to_root(sc, step, p[0]), p[1], target, pending.size()])
+	# At the same time (the end of a pass and the start of the next one) in the order found.
+	pending.sort_custom(func(x, y):
+		if absf(x[0] - y[0]) > 1e-7:
+			return x[0] > y[0] if back else x[0] < y[0]
+		return x[3] < y[3])
 	return pending

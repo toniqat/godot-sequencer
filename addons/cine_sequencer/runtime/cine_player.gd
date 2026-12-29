@@ -6,11 +6,18 @@ extends Node
 ##
 ## await player.play()           # resumes when the sequence ends (finished, skipped, stopped
 ##                               # or aborted: finished is always emitted once per playback)
+##
+## End modes and reverse (DESIGN_RUNTIME 7.3), a door with end_mode HOLD:
+##   player.play()               # opens it and keeps the session at the end state
+##   player.play_reverse()       # closes it from where it is
 
 signal started
 signal finished
 signal event(event_name: StringName, args: Array)
 signal gate_reached(gate_name: StringName)
+## LOOP, PINGPONG: a pass is over and the next one starts. The scene still shows the end of the pass, so
+## stop() from here leaves it there.
+signal looped
 signal cut(camera_binding_id: StringName)
 ## After every evaluation. Tools (recorder, ghosts) read results here; free when unconnected.
 signal evaluated(t: float, ctx: CineContext)
@@ -25,7 +32,11 @@ signal evaluated(t: float, ctx: CineContext)
 @export var output_camera: Camera3D
 ## Origin node, followed every frame. Overridden by setting origin from code.
 @export var origin_node: Node3D
+## Speed, 0 or more. The direction is play() / play_reverse() / reverse(), not the sign.
 @export var play_rate := 1.0
+## What happens at the end: USE_SEQUENCE (the sequence's own end_mode) or a CineSequence.EndMode. The
+## editor preview always finishes (it has its own Loop button).
+@export_enum("Use Sequence:-1", "Finish:0", "Hold:1", "Loop:2", "Ping Pong:3") var end_mode: int = USE_SEQUENCE
 ## Name of a time source registered with CineRegistry.register_time_source ("" = process delta).
 @export var time_source_name: StringName = &""
 ## 0..1 scale for Shake and Impulse (a "screen shake" game setting). Noise follows it only when
@@ -81,8 +92,27 @@ var _overrides: Dictionary = {}
 var _prepared: Dictionary = {}
 var _playing := false
 var _paused := false
+## play_range bounds, -1: the sequence's.
+var _range_start := -1.0
 var _range_end := -1.0
+var _direction := 1
+## The direction a pass starts in: PINGPONG starts a new pass when it turns to it.
+var _pass_direction := 1
+## HOLD: stopped at the end with the session open.
+var _holding_end := false
+## The session is being closed: a stop() from a component's last update or a track's ended() does nothing.
+var _ending := false
+var _finish_sent := false
+var _finish_deferred := false
+## Goes up with every call that changes the course of playback, so advance() stops its step when a signal
+## handler made one.
+var _course := 0
+var _rate_warned := false
+## Gates time waits at: name -> {dir: the direction they were reached in, a, b: the times they hold
+## between (the same for a plain gate)}.
 var _waiting: Dictionary = {}
+## Loop gates whose range the time is in: _loop_key() -> the direction it came in by.
+var _loop_entry: Dictionary = {}
 var _gate_queue: Array[StringName] = []
 var _made_camera := false
 var _prev_camera: Camera3D
@@ -95,7 +125,11 @@ var _prev_attributes: CameraAttributes
 var _impulses: Array = []
 var _haptic_state: Dictionary = {}
 
+const USE_SEQUENCE := -1
 const _EPS := 1e-6
+## Jumps (loop wraps, turns, loop gates) in one advance() at most: what is left of a very long step over a
+## very short loop is dropped.
+const _MAX_JUMPS := 32
 
 
 func _ready() -> void:
@@ -178,29 +212,114 @@ func refresh_conditions() -> void:
 		_ctx.condition_cache.clear()
 
 
-## Starts playback at `from` seconds. Returns the finished signal (awaitable).
+## Reverse playback (running, paused or held at its start).
+func is_reversed() -> bool:
+	return _ctx != null and _direction < 0
+
+
+## True when playback reached the end with end_mode HOLD: stopped there, the session still open.
+func is_holding_end() -> bool:
+	return _holding_end
+
+
+## Starts playback at `from` seconds. Returns the finished signal (awaitable). After a HOLD it goes on in
+## the same session (the captured state and the spawned nodes stay).
 func play(from := 0.0) -> Signal:
-	return _start(from, -1.0)
+	return _start(from, -1.0, -1.0)
 
 
-func _start(from: float, range_end: float) -> Signal:
+func _start(from: float, range_start: float, range_end: float) -> Signal:
 	if _ctx != null and _playing:
 		_end(false)
-	_range_end = range_end
-	# A paused session opened by seek() is reused (its captured state stays valid).
+	# A session opened by seek() or held at its end is reused (its captured state stays valid).
 	if _ctx == null and not _begin():
 		finished.emit.call_deferred()
 		return finished
-	_waiting.clear()
-	time = clampf(from, 0.0, sequence.length)
-	_playing = true
-	_paused = false
-	_eval(time - _EPS, time, CineContext.Mode.PLAY)
-	started.emit()
-	if not _playing:
-		return finished
-	_check_end()
+	_range_start = range_start
+	_range_end = range_end
+	_direction = 1
+	_pass_direction = 1
+	_run_from(clampf(from, 0.0, sequence.length), true)
 	return finished
+
+
+## Plays towards the start. from -1: the current position, or the end without a session. An open session
+## is kept, running or not: gates opened in it stay open. A play_range keeps its range.
+func play_reverse(from := -1.0) -> Signal:
+	var fresh := _ctx == null
+	if fresh:
+		if not _begin():
+			finished.emit.call_deferred()
+			return finished
+		_range_start = -1.0
+		_range_end = -1.0
+	var was_running := _playing
+	_direction = -1
+	if not was_running:
+		_pass_direction = -1
+	var t := from
+	if from < 0.0:
+		t = _bound(1) if fresh else time
+	t = clampf(t, _bound(-1), _bound(1))
+	if was_running and from < 0.0 and t < _bound(1) - _EPS:
+		# Only a turn: the keys at this time have fired.
+		_course += 1
+		if _paused:
+			resume()
+		return finished
+	# Called again where a hold already is at the start: its keys have fired.
+	var at_goal := _holding_end and from < 0.0 and t <= _bound(-1) + _EPS
+	_run_from(t, false, not at_goal)
+	return finished
+
+
+## Turns the running (or paused, or held) playback around. Nothing without one.
+func reverse() -> void:
+	if _ctx == null or not (_playing or _holding_end):
+		return
+	_course += 1
+	_direction = -_direction
+	if _holding_end:
+		_pass_direction = _direction
+	if _holding_end or (not _paused and absf(time - _bound(-_direction)) <= _EPS):
+		_run_from(time, false)
+
+
+## Runs from t in _direction, in the open session. new_pass: closes the gates again. keys: the keys at t
+## count.
+func _run_from(t: float, new_pass: bool, keys := true) -> void:
+	_course += 1
+	var course := _course
+	var jumped := absf(t - time) > _EPS
+	var was_playing := _playing
+	if new_pass:
+		_ctx.gates_open.clear()
+	if new_pass or jumped:
+		_waiting.clear()
+		_loop_entry.clear()
+	was_skipped = false
+	was_aborted = false
+	_finish_sent = false
+	if _holding_end or _paused:
+		_evaluator.notify_paused(_ctx, false)
+	_holding_end = false
+	_paused = false
+	_playing = true
+	time = t
+	if jumped:
+		_evaluator.notify_seeked(_ctx)
+	_eval(t - _direction * _EPS if keys else t, t, CineContext.Mode.PLAY)
+	if _ctx == null:
+		return
+	_track_gates()
+	if not was_playing:
+		started.emit()
+	if course != _course or _turns_at_end():
+		return
+	# Already at the end: finished comes after the caller got the signal to await.
+	_finish_deferred = true
+	_check_end()
+	_finish_deferred = false
 
 
 ## Plays between two label markers.
@@ -211,10 +330,13 @@ func play_range(from_marker: StringName, to_marker: StringName) -> Signal:
 		push_error("CinePlayer.play_range: unknown marker")
 		finished.emit.call_deferred()
 		return finished
-	return _start(a.time, b.time)
+	return _start(a.time, a.time, b.time)
 
 
 func pause() -> void:
+	if _holding_end:
+		return   # already still, resume() must not wake its sounds
+	_course += 1
 	if _ctx != null and not _paused:
 		_evaluator.notify_paused(_ctx, true)
 	_paused = true
@@ -222,6 +344,8 @@ func pause() -> void:
 
 
 func resume() -> void:
+	if _holding_end:
+		return
 	if _ctx != null and _paused:
 		_evaluator.notify_paused(_ctx, false)
 	_paused = false
@@ -241,14 +365,23 @@ func seek(t: float) -> void:
 		if not _begin():
 			return
 		_playing = false
+		_direction = 1
+		_range_start = -1.0
+		_range_end = -1.0
+	_course += 1
 	t = clampf(t, 0.0, sequence.length)
-	if t < time:
+	if t != time:
 		_waiting.clear()
+		_loop_entry.clear()
 	var prev := time
 	time = t
 	_ctx.mode = CineContext.Mode.SEEK
 	_ctx.held_time = 0.0
 	_evaluator.notify_seeked(_ctx)
+	if _holding_end:
+		# From here on a paused session, as one opened by seek().
+		_holding_end = false
+		_evaluator.notify_paused(_ctx, false)
 	_eval(prev, t, CineContext.Mode.SEEK)
 
 
@@ -269,25 +402,30 @@ func is_waiting_at_gate() -> bool:
 	return not _waiting.is_empty()
 
 
-## Jumps to the end: opens every gate, fires the on_skip events ahead in time order, evaluates
-## the end state once and finishes (DESIGN_RUNTIME 7.1).
+## Jumps to the end playback runs towards: opens every gate, fires the on_skip events ahead in time order,
+## evaluates the end state once and finishes, whatever loops (DESIGN_RUNTIME 7.1). HOLD holds there.
 func skip() -> void:
-	if _ctx == null or sequence == null:
+	if _ctx == null or sequence == null or _holding_end:
 		return
+	_course += 1
 	was_skipped = true
 	for m in _evaluator.gate_markers():
 		_ctx.gates_open[m.name] = true
 	for h in _evaluator.hold_sections():
 		_ctx.gates_open[h[0].hold_gate] = true
 	_waiting.clear()
-	var end_t := sequence.length if _range_end < 0.0 else _range_end
+	_loop_entry.clear()
+	var end_t := _bound(_direction)
 	for p in _evaluator.skip_events(time, end_t, _ctx):
 		_ctx.fire(p[1], p[2])
 	time = end_t
 	_ctx.mode = CineContext.Mode.SKIP
 	_evaluator.notify_seeked(_ctx)
 	_eval(end_t, end_t, CineContext.Mode.SKIP)
-	_end(false)
+	if _mode_at_end() == CineSequence.EndMode.HOLD:
+		_hold_end()
+	else:
+		_end(false)
 
 
 ## Immediate stop for scene changes and cancelled flows: no events, restore, free spawnables,
@@ -299,7 +437,7 @@ func abort() -> void:
 	_end(true)
 
 
-## Swaps in an edited sequence, keeping the current time (live link, editor).
+## Swaps in an edited sequence, keeping the current time, direction and hold (live link, editor).
 func reload(new_sequence: CineSequence) -> void:
 	if _ctx == null:
 		sequence = new_sequence
@@ -307,12 +445,18 @@ func reload(new_sequence: CineSequence) -> void:
 	var t := time
 	var was_playing := _playing
 	var was_paused := _paused
+	var was_holding := _holding_end
+	var sent := _finish_sent
 	_end_silent()
 	sequence = new_sequence
 	if not _begin():
 		return
 	_playing = was_playing
 	_paused = was_paused
+	_finish_sent = sent
+	if was_holding:
+		_holding_end = true
+		t = _bound(_direction)   # the edit may have moved the end
 	time = t
 	_evaluator.notify_seeked(_ctx)
 	_eval(t, t, CineContext.Mode.SEEK)
@@ -331,6 +475,8 @@ func reorder() -> void:
 	for sc in ev.scopes:
 		if old.has(sc.prefix):
 			sc.pre = old[sc.prefix].pre
+	ev.components = _evaluator.components
+	ev.components.move_to(ev, _ctx)
 	_evaluator = ev
 	_ctx.evaluator = ev
 	_order_spawned()
@@ -364,6 +510,7 @@ func _order_spawned() -> void:
 func restore_all_captured() -> void:
 	if _ctx == null:
 		return
+	_evaluator.components.restore()
 	for i in range(_evaluator.entries.size() - 1, -1, -1):
 		var e: Dictionary = _evaluator.entries[i]
 		_evaluator.enter_scope(e, _ctx)
@@ -386,77 +533,236 @@ func _restore_entry(e: Dictionary, only_restore: bool) -> void:
 
 
 ## Advances the clock by dt seconds and evaluates. Called from _process; call it directly for
-## fixed step playback (tests, recording).
+## fixed step playback (tests, recording). dt is positive in reverse too.
+##
+## The step is played in legs: up to the first gate or end on the way, then, where time jumps or turns
+## there (a loop gate, LOOP, PINGPONG), on with what is left of dt.
 func advance(dt: float) -> void:
 	if _ctx == null or not _playing or _paused:
 		return
-	_ctx.dt = dt
 	_ctx.wall += dt
-	var from := time
-	var to := from + dt * play_rate * _evaluator.time_scale_at(from)
-	var end_t := sequence.length if _range_end < 0.0 else _range_end
-	if to > end_t:
-		to = end_t
+	var left := dt
 	var held := false
-	var gates_active := not in_editor or stop_at_gates
-	if gates_active and to > from:
-		for m: CineMarker in _evaluator.gate_markers():
-			if _ctx.is_gate_open(m.name) or not _evaluator.gate_live(m, _ctx):
-				continue
-			if m.kind == CineMarker.Kind.GATE:
-				if m.time >= from and m.time <= to:
-					to = m.time
-					held = true
-					_reach_gate(m.name)
-					break
-			elif from <= m.time and to > m.time:
-				# Loop gate: play up to it, then wrap back to loop_from.
-				time = m.time
-				_eval(from, m.time, CineContext.Mode.PLAY)
-				_reach_gate(m.name)
-				var span := m.time - m.loop_from
-				var over := to - m.time
-				from = m.loop_from
-				to = m.loop_from + (fmod(over, span) if span > _EPS else 0.0)
-				time = to
-				_evaluator.notify_seeked(_ctx)
-				_eval(from - _EPS, to, CineContext.Mode.PLAY)
+	var jumped := false   # the leg starts after a jump or a turn: the keys at its start count
+	for jump in _MAX_JUMPS + 1:
+		if jump == _MAX_JUMPS:
+			left = 0.0
+		var from := time
+		var want := from + _direction * left * _rate() * _evaluator.time_scale_at(from)
+		var stop := _next_stop(from, want)
+		var to: float = stop.time
+		var rest := 0.0
+		if stop.kind in ["loop", "turn"] and want != from:
+			rest = left * clampf(1.0 - (to - from) / (want - from), 0.0, 1.0)
+		held = stop.kind == "gate"
+		for g in stop.gates:
+			_reach_gate(g, to, to)
+		_ctx.dt = left - rest
+		_ctx.holding = held
+		if held:
+			_ctx.held_time += left
+		time = to
+		if to != from or jumped or rest <= 0.0:
+			var course := _course
+			_eval(from - _direction * _EPS if jumped else from, to, CineContext.Mode.PLAY)
+			if course != _course:
 				_flush_gates()
 				return
-		for h in _evaluator.hold_sections():
-			var s: CineSection = h[0]
-			var end_at: float = h[1]
-			if _ctx.is_gate_open(s.hold_gate) or not _evaluator.hold_live(h, _ctx):
-				continue
-			if end_at >= from and end_at <= to:
-				to = end_at
-				held = true
-				_reach_gate(s.hold_gate)
-	time = to
-	_ctx.holding = held
-	if held:
-		_ctx.held_time += dt
-	_eval(from, to, CineContext.Mode.PLAY)
-	_ctx.holding = false
+		_ctx.holding = false
+		_track_gates()
+		left = rest
+		jumped = false
+		if stop.kind == "loop":
+			var m: CineMarker = stop.marker
+			_reach_gate(m.name, m.loop_from, m.time)
+			time = m.loop_from if _direction > 0 else m.time
+			_evaluator.notify_seeked(_ctx)
+			jumped = true
+		elif stop.kind == "turn" and rest > 0.0:
+			if not _next_pass():
+				_flush_gates()
+				return
+			jumped = true
+		if not jumped:
+			break
+	var before := _course
 	_flush_gates()
-	if not held:
+	if before == _course and not held and not _turns_at_end():
 		_check_end()
 
 
 # --- internals ----------------------------------------------------------------------------------
 
+## The time playback runs to in a direction: the end or start of the sequence, or of play_range.
+func _bound(direction: int) -> float:
+	if direction > 0:
+		return sequence.length if _range_end < 0.0 else _range_end
+	return maxf(_range_start, 0.0)
+
+
+func _rate() -> float:
+	if play_rate < 0.0 and not _rate_warned:
+		_rate_warned = true
+		push_warning("CinePlayer: a negative play_rate counts as 0, use play_reverse()")
+	return maxf(play_rate, 0.0)
+
+
+func _mode_at_end() -> int:
+	if in_editor:
+		return CineSequence.EndMode.FINISH
+	return sequence.end_mode if end_mode == USE_SEQUENCE else end_mode
+
+
+## LOOP or PINGPONG (over nothing there is nothing to repeat: it finishes).
+func _turns_at_end() -> bool:
+	return _ctx != null and _mode_at_end() in [CineSequence.EndMode.LOOP, CineSequence.EndMode.PINGPONG] \
+			and _bound(1) - _bound(-1) > _EPS
+
+
+## Where a leg from `from` towards `want` stops: {time, kind, gates: [names to wait at], marker}. kind: "gate"
+## (time holds there), "loop" (a closed loop gate, marker), "turn" (the end, LOOP or PINGPONG) or "" (nothing
+## in the way, or the end).
+func _next_stop(from: float, want: float) -> Dictionary:
+	var d := _direction
+	var bound := _bound(d)
+	var out := {"time": want, "kind": "", "gates": [], "marker": null}
+	if (want - bound) * d >= -_EPS:
+		out.time = bound
+		if _turns_at_end():
+			out.kind = "turn"
+	if in_editor and not stop_at_gates:
+		return out
+	if from == want:
+		# No time passes (dt or play_rate 0). Only a gate it is waiting at still holds.
+		if not _waiting_here():
+			return out
+	for m: CineMarker in _evaluator.gate_markers():
+		var loops := m.kind == CineMarker.Kind.LOOP_GATE and m.time - m.loop_from > _EPS
+		var at := m.loop_from if loops and d < 0 else m.time
+		if not _on_the_way(from, at, out, loops) or _ctx.is_gate_open(m.name) or not _evaluator.gate_live(m, _ctx):
+			continue
+		if loops:
+			if _loop_entry.get(_loop_key(m), d) != d:
+				continue   # out by the side it came in
+			if _evaluator.gate_passes(m, _ctx):
+				continue
+			out.merge({"time": at, "kind": "loop", "gates": [], "marker": m}, true)
+		elif not _leaves_gate(m.name, from, at) and not _evaluator.gate_passes(m, _ctx):
+			_stop_at(out, at, m.name)
+	for h in _evaluator.hold_sections():
+		var gate: StringName = h[0].hold_gate
+		var at: float = h[1] if d > 0 else h[3]
+		if is_nan(at) or not _on_the_way(from, at, out, false) or _ctx.is_gate_open(gate) \
+				or _leaves_gate(gate, from, at) or not _evaluator.hold_live(h, _ctx):
+			continue
+		_stop_at(out, at, gate)
+	return out
+
+
+## True when `at` is between from and the stop found so far. At the same time a gate that holds goes before
+## a loop gate.
+func _on_the_way(from: float, at: float, out: Dictionary, loops: bool) -> bool:
+	if (at - from) * _direction < 0.0 or (at - float(out.time)) * _direction > 0.0:
+		return false
+	return not (loops and at == out.time and out.kind in ["gate", "loop"])
+
+
+func _stop_at(out: Dictionary, at: float, gate_name: StringName) -> void:
+	if out.kind != "gate" or out.time != at:
+		out.merge({"time": at, "kind": "gate", "gates": [], "marker": null}, true)
+	if not out.gates.has(gate_name):
+		out.gates.append(gate_name)
+
+
+## True when playback turned around while it waited at this gate: it goes back the way it came.
+func _leaves_gate(gate_name: StringName, from: float, at: float) -> bool:
+	var w: Dictionary = _waiting.get(gate_name, {})
+	return not w.is_empty() and from == at and w.a == at and w.dir != _direction
+
+
+## True when a plain gate or hold holds the current time.
+func _waiting_here() -> bool:
+	for w in _waiting.values():
+		if w.a == w.b and w.a == time and w.dir == _direction:
+			return true
+	return false
+
+
+static func _loop_key(m: CineMarker) -> String:
+	return "%s@%.6f" % [m.name, m.time]
+
+
+## After a move: forgets the gates time went away from, and notes by which side it came into the range of a
+## loop gate.
+func _track_gates() -> void:
+	for n in _waiting.keys():
+		var w: Dictionary = _waiting[n]
+		if time < w.a - _EPS or time > w.b + _EPS:
+			_waiting.erase(n)
+	for m: CineMarker in _evaluator.gate_markers():
+		if m.kind != CineMarker.Kind.LOOP_GATE:
+			continue
+		var key := _loop_key(m)
+		if time < m.loop_from - _EPS or time > m.time + _EPS:
+			_loop_entry.erase(key)
+		elif not _loop_entry.has(key):
+			_loop_entry[key] = _direction
+
+
+## LOOP, PINGPONG at an end: jumps to the other one or turns. False when a looped handler took over.
+func _next_pass() -> bool:
+	var loops := _mode_at_end() == CineSequence.EndMode.LOOP
+	if not loops:
+		_direction = -_direction
+	if loops or _direction == _pass_direction:
+		_ctx.gates_open.clear()
+		_waiting.clear()
+		_loop_entry.clear()
+		var course := _course
+		looped.emit()
+		if course != _course:
+			return false
+	if loops:
+		time = _bound(-_direction)
+		_evaluator.notify_seeked(_ctx)
+	return true
+
+
+## FINISH, HOLD: ends the playback when time is at the end.
 func _check_end() -> void:
-	if not _playing:
+	if not _playing or (time - _bound(_direction)) * _direction < -_EPS:
 		return
-	var end_t := sequence.length if _range_end < 0.0 else _range_end
-	if time >= end_t - _EPS:
+	if _mode_at_end() == CineSequence.EndMode.HOLD:
+		_hold_end()
+	else:
 		_end(false)
 
 
-func _reach_gate(gate_name: StringName) -> void:
+## Stops at the end with the session open: nothing is evaluated, sounds and haptics are still.
+func _hold_end() -> void:
+	_playing = false
+	_paused = false
+	_holding_end = true
+	_course += 1
+	_evaluator.notify_paused(_ctx, true)
+	CineHaptics.stop(self, _haptic_state)
+	_impulses.clear()
+	_send_finished()
+
+
+func _send_finished() -> void:
+	if not _finish_sent:
+		_finish_sent = true
+		if _finish_deferred:
+			finished.emit.call_deferred()
+		else:
+			finished.emit()
+
+
+func _reach_gate(gate_name: StringName, a: float, b: float) -> void:
 	if _waiting.has(gate_name):
 		return
-	_waiting[gate_name] = true
+	_waiting[gate_name] = {"dir": _direction, "a": a, "b": b}
 	# Emitted after this frame's evaluation, so handlers see the state at the gate.
 	_gate_queue.append(gate_name)
 
@@ -469,6 +775,7 @@ func _flush_gates() -> void:
 func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 	_ctx.prev_time = prev
 	_ctx.mode = mode
+	_ctx.direction = _direction
 	_update_origin()
 	_ctx.camera_noise.clear()
 	_ctx.camera_shake.clear()
@@ -478,7 +785,10 @@ func _eval(prev: float, t: float, mode: CineContext.Mode) -> void:
 	_ctx.aspect = _output_aspect()
 	_ctx.haptic_weak = 0.0
 	_ctx.haptic_strong = 0.0
+	var ctx := _ctx
 	_evaluator.evaluate(t, _ctx)
+	if _ctx != ctx:
+		return   # an event handler ended the session
 	if _ctx.camera_out != null:
 		_ctx.haptic_weak += _ctx.camera_out.haptic.x
 		_ctx.haptic_strong += _ctx.camera_out.haptic.y
@@ -530,7 +840,11 @@ func _begin() -> bool:
 	sequence.ensure_ids()
 	was_skipped = false
 	was_aborted = false
+	_finish_sent = false
+	_holding_end = false
+	_rate_warned = false
 	_waiting.clear()
+	_loop_entry.clear()
 	_last_cut = &""
 	_camera_taken = false
 	_ctx = CineContext.new()
@@ -544,6 +858,7 @@ func _begin() -> bool:
 	_update_origin()
 	_evaluator = CineEvaluator.new(sequence)
 	_ctx.evaluator = _evaluator
+	_evaluator.components = CineComponents.new()
 	if in_editor:
 		_make_folder_nodes(sequence.folders, _spawn_base())
 	var ok := true
@@ -570,6 +885,8 @@ func _begin() -> bool:
 			_ctx.pre[track.id] = st
 		_evaluator.leave_scope(_ctx)
 	_ctx.current_binding = &""
+	_evaluator.components.find(_evaluator, _ctx)
+	_evaluator.components.begin()
 	var vp := get_viewport() if is_inside_tree() else null
 	var cur: Camera3D = vp.get_camera_3d() if vp != null else null
 	if cur != null and cur != output_camera:
@@ -775,17 +1092,23 @@ func _release_adapters() -> void:
 
 ## Ends the playback session. `forced`: stop / abort (spawnables always freed).
 func _end(forced: bool) -> void:
-	if _ctx == null:
+	if _ctx == null or _ending:
 		return
 	_end_silent(not forced)
-	finished.emit()
+	_send_finished()
 
 
 func _end_silent(finishing := false) -> void:
+	_ending = true
+	_course += 1
 	_playing = false
 	_paused = false
+	_holding_end = false
 	_evaluator.notify_ended(_ctx)
+	_evaluator.components.restore()
 	_restore_tracks()
+	_evaluator.components.finish(not was_aborted)
+	_ctx.free_bone_sockets()
 	_release_adapters()
 	_free_spawned(finishing)
 	if time_scale_sink.is_valid() and not in_editor:
@@ -795,11 +1118,12 @@ func _end_silent(finishing := false) -> void:
 	_impulses.clear()
 	_release_camera()
 	_ctx = null
+	_ending = false
 
 
 ## CineImpulse delivers impulses here while this player has a session.
 func receive_impulse(imp: Dictionary) -> void:
-	if _ctx == null or imp.is_empty():
+	if _ctx == null or _holding_end or imp.is_empty():
 		return
 	_impulses.append({"imp": imp, "at": _ctx.wall})
 

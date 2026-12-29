@@ -26,6 +26,7 @@ const BUILTIN_TRACKS := {
 	"Shot": "res://addons/cine_sequencer/runtime/tracks/shot_track.gd",
 	"Audio": "res://addons/cine_sequencer/runtime/tracks/audio_track.gd",
 	"Animation Player": "res://addons/cine_sequencer/runtime/tracks/anim_player_track.gd",
+	"Animation Tree": "res://addons/cine_sequencer/runtime/tracks/anim_tree_track.gd",
 	"Path": "res://addons/cine_sequencer/runtime/tracks/path_track.gd",
 	"Bone": "res://addons/cine_sequencer/runtime/tracks/bone_track.gd",
 }
@@ -58,7 +59,9 @@ const BUILTIN_INFO := {
 	"Shot": {"menu": "Shot", "order": -500, "master": true},
 	# Stage 8: sound clips (master or on a binding), an AnimationPlayer's animations.
 	"Audio": {"menu": "Audio", "order": 900, "master_ok": true, "lanes": true},
-	"Animation Player": {"menu": "Animation Player", "order": 100},
+	"Animation Player": {"menu": "Animation Player", "order": 100, "lanes": true},
+	# After what writes its parameters, before components (150) and Attach.
+	"Animation Tree": {"menu": "Animation Tree", "order": 120, "section_defaults": {"preroll_max": 10.0}},
 	# After Transform (it may start from the keys), before project tracks (a walk animation reads
 	# the speed it writes) and Attach.
 	# Bone poses of a Skeleton3D (made by baking an imported animation), right after Transform.

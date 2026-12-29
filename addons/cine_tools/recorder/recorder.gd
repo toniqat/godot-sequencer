@@ -140,7 +140,8 @@ func _finish() -> RefCounted:
 
 
 ## Records a CinePlayer playback: begins now (call it right before play()), marks every event
-## and every gate reached ("gate:<name>"), ends when the player finishes.
+## and every gate reached ("gate:<name>"), ends when the player finishes. The player finishes at its end
+## during it, whatever its end mode (a loop would never end).
 func record_player(player: CinePlayer, recording_name: String, sources: Array, opts := {}) -> bool:
 	if not begin(recording_name, sources, opts):
 		return false
@@ -148,9 +149,12 @@ func record_player(player: CinePlayer, recording_name: String, sources: Array, o
 		mark(String(event_name))
 	var on_gate := func(gate_name: StringName) -> void:
 		mark("gate:" + String(gate_name))
+	var end_mode := player.end_mode
+	player.end_mode = CineSequence.EndMode.FINISH
 	player.event.connect(on_event)
 	player.gate_reached.connect(on_gate)
 	player.finished.connect(func() -> void:
+		player.end_mode = end_mode
 		player.event.disconnect(on_event)
 		player.gate_reached.disconnect(on_gate)
 		end(), CONNECT_ONE_SHOT)

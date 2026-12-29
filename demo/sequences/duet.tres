@@ -119,6 +119,73 @@ adapter = &"character"
 tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_dccwh"), SubResource("Resource_g58ge")])
 
 [sub_resource type="Resource" id="Resource_675h2"]
+script = ExtResource("6_1g718")
+times = PackedFloat64Array(5, 5.5, 7.2, 7.8)
+values = PackedFloat64Array(0, 1, 1, 0)
+strings = PackedStringArray()
+interps = PackedByteArray(2, 1, 2, 1)
+eases = PackedStringArray("smooth", "", "smooth", "")
+tangent_modes = PackedByteArray(0, 0, 0, 0)
+tan_in = PackedFloat64Array(0, 0, 0, 0)
+tan_out = PackedFloat64Array(0, 0, 0, 0)
+weight_in = PackedFloat64Array(0, 0, 0, 0)
+weight_out = PackedFloat64Array(0, 0, 0, 0)
+
+[sub_resource type="Resource" id="Resource_e7hut"]
+script = ExtResource("5_ekuuo")
+end = 8.2
+pre = 1
+post = 1
+channels = {
+&"value": SubResource("Resource_675h2")
+}
+
+[sub_resource type="Resource" id="Resource_dtl0q"]
+script = ExtResource("7_67dml")
+property = NodePath("weight")
+id = &"t4"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_e7hut")])
+removed_channels = PackedStringArray()
+
+[sub_resource type="Resource" id="Resource_7v6ox"]
+script = ExtResource("6_1g718")
+times = PackedFloat64Array(5.5, 6.4)
+values = PackedFloat64Array(45, -40)
+strings = PackedStringArray()
+interps = PackedByteArray(2, 1)
+eases = PackedStringArray("smooth", "")
+tangent_modes = PackedByteArray(0, 0)
+tan_in = PackedFloat64Array(0, 0)
+tan_out = PackedFloat64Array(0, 0)
+weight_in = PackedFloat64Array(0, 0)
+weight_out = PackedFloat64Array(0, 0)
+
+[sub_resource type="Resource" id="Resource_uf3s1"]
+script = ExtResource("5_ekuuo")
+end = 8.2
+pre = 1
+post = 1
+channels = {
+&"value": SubResource("Resource_7v6ox")
+}
+
+[sub_resource type="Resource" id="Resource_esmwm"]
+script = ExtResource("7_67dml")
+property = NodePath("yaw")
+id = &"t5"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_uf3s1")])
+removed_channels = PackedStringArray()
+
+[sub_resource type="Resource" id="Resource_jsiti"]
+script = ExtResource("1_b8i1u")
+id = &"friend_gaze"
+name = "Gaze"
+lookup = {
+"path": "Gaze"
+}
+tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_dtl0q"), SubResource("Resource_esmwm")])
+
+[sub_resource type="Resource" id="Resource_jjxfe"]
 script = ExtResource("5_ekuuo")
 start = 0.6
 end = 1.7
@@ -128,7 +195,7 @@ params = {
 "pose": "wave"
 }
 
-[sub_resource type="Resource" id="Resource_e7hut"]
+[sub_resource type="Resource" id="Resource_rxbpd"]
 script = ExtResource("5_ekuuo")
 start = 1.4
 end = 4.0
@@ -138,7 +205,7 @@ params = {
 "pose": "talk"
 }
 
-[sub_resource type="Resource" id="Resource_dtl0q"]
+[sub_resource type="Resource" id="Resource_6i8lw"]
 script = ExtResource("5_ekuuo")
 start = 3.6
 end = 6.0
@@ -148,7 +215,7 @@ params = {
 "pose": "idle"
 }
 
-[sub_resource type="Resource" id="Resource_7v6ox"]
+[sub_resource type="Resource" id="Resource_1s7xc"]
 script = ExtResource("5_ekuuo")
 start = 5.6
 end = 7.1
@@ -158,7 +225,7 @@ params = {
 "pose": "shrug"
 }
 
-[sub_resource type="Resource" id="Resource_uf3s1"]
+[sub_resource type="Resource" id="Resource_ri410"]
 script = ExtResource("5_ekuuo")
 start = 6.6
 end = 8.2
@@ -168,14 +235,14 @@ params = {
 "pose": "idle"
 }
 
-[sub_resource type="Resource" id="Resource_esmwm"]
+[sub_resource type="Resource" id="Resource_luopt"]
 script = ExtResource("3_xgveb")
 type = "Animation"
 id = &"t3"
-sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_675h2"), SubResource("Resource_e7hut"), SubResource("Resource_dtl0q"), SubResource("Resource_7v6ox"), SubResource("Resource_uf3s1")])
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_jjxfe"), SubResource("Resource_rxbpd"), SubResource("Resource_6i8lw"), SubResource("Resource_1s7xc"), SubResource("Resource_ri410")])
 removed_channels = PackedStringArray()
 
-[sub_resource type="Resource" id="Resource_jsiti"]
+[sub_resource type="Resource" id="Resource_5ebut"]
 script = ExtResource("1_b8i1u")
 id = &"friend"
 name = "Friend"
@@ -183,9 +250,10 @@ lookup = {
 "path": "Friend"
 }
 adapter = &"character"
-tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_esmwm")])
+tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_luopt")])
+children = [SubResource("Resource_jsiti")]
 
-[sub_resource type="Resource" id="Resource_jjxfe"]
+[sub_resource type="Resource" id="Resource_4snvp"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0, 0.8, 7.4, 8.2)
 values = PackedFloat64Array(1, 0, 0, 1)
@@ -198,33 +266,33 @@ tan_out = PackedFloat64Array(0, 0, 0, 0)
 weight_in = PackedFloat64Array(0, 0, 0, 0)
 weight_out = PackedFloat64Array(0, 0, 0, 0)
 
-[sub_resource type="Resource" id="Resource_rxbpd"]
+[sub_resource type="Resource" id="Resource_xwbpc"]
 script = ExtResource("5_ekuuo")
 end = 8.2
 pre = 1
 post = 1
 channels = {
-&"alpha": SubResource("Resource_jjxfe")
+&"alpha": SubResource("Resource_4snvp")
 }
 
-[sub_resource type="Resource" id="Resource_6i8lw"]
+[sub_resource type="Resource" id="Resource_x6cvm"]
 script = ExtResource("3_xgveb")
 type = "Fade"
-id = &"t4"
-sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_rxbpd")])
+id = &"t6"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_xwbpc")])
 completion = 1
 removed_channels = PackedStringArray()
 
-[sub_resource type="Resource" id="Resource_1s7xc"]
+[sub_resource type="Resource" id="Resource_4w18x"]
 script = ExtResource("1_b8i1u")
 id = &"fade"
 name = "fade"
 lookup = {
 "path": "HUD/Fade"
 }
-tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_6i8lw")])
+tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_x6cvm")])
 
-[sub_resource type="Resource" id="Resource_ri410"]
+[sub_resource type="Resource" id="Resource_24pbf"]
 script = ExtResource("5_ekuuo")
 start = 1.0
 end = 3.0
@@ -235,7 +303,7 @@ params = {
 &"text": "Found something?"
 }
 
-[sub_resource type="Resource" id="Resource_luopt"]
+[sub_resource type="Resource" id="Resource_x2brh"]
 script = ExtResource("5_ekuuo")
 start = 3.4
 end = 5.4
@@ -246,24 +314,24 @@ params = {
 &"text": "An old key. Let's find the door."
 }
 
-[sub_resource type="Resource" id="Resource_5ebut"]
+[sub_resource type="Resource" id="Resource_jeecn"]
 script = ExtResource("3_xgveb")
 type = "Dialogue"
-id = &"t5"
-sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_ri410"), SubResource("Resource_luopt")])
+id = &"t7"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_24pbf"), SubResource("Resource_x2brh")])
 completion = 1
 removed_channels = PackedStringArray()
 
-[sub_resource type="Resource" id="Resource_4snvp"]
+[sub_resource type="Resource" id="Resource_13q2n"]
 script = ExtResource("1_b8i1u")
 id = &"dialogue"
 name = "dialogue"
 lookup = {
 "path": "HUD/Dialogue"
 }
-tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_5ebut")])
+tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_jeecn")])
 
-[sub_resource type="Resource" id="Resource_xwbpc"]
+[sub_resource type="Resource" id="Resource_c2xes"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0)
 values = PackedFloat64Array(40)
@@ -276,23 +344,23 @@ tan_out = PackedFloat64Array(0)
 weight_in = PackedFloat64Array(0)
 weight_out = PackedFloat64Array(0)
 
-[sub_resource type="Resource" id="Resource_x6cvm"]
+[sub_resource type="Resource" id="Resource_4gvm4"]
 script = ExtResource("5_ekuuo")
 end = 8.2
 pre = 1
 post = 1
 channels = {
-&"value": SubResource("Resource_xwbpc")
+&"value": SubResource("Resource_c2xes")
 }
 
-[sub_resource type="Resource" id="Resource_4w18x"]
+[sub_resource type="Resource" id="Resource_ogitl"]
 script = ExtResource("7_67dml")
 property = NodePath("fov")
-id = &"t6"
-sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_x6cvm")])
+id = &"t8"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_4gvm4")])
 removed_channels = PackedStringArray()
 
-[sub_resource type="Resource" id="Resource_24pbf"]
+[sub_resource type="Resource" id="Resource_ikrlm"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0, 8.2)
 values = PackedFloat64Array(0.6, 3.6)
@@ -305,7 +373,7 @@ tan_out = PackedFloat64Array(0, 0)
 weight_in = PackedFloat64Array(0, 0)
 weight_out = PackedFloat64Array(0, 0)
 
-[sub_resource type="Resource" id="Resource_x2brh"]
+[sub_resource type="Resource" id="Resource_kbhrl"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0, 8.2)
 values = PackedFloat64Array(1.5, 1.7)
@@ -318,7 +386,7 @@ tan_out = PackedFloat64Array(0, 0)
 weight_in = PackedFloat64Array(0, 0)
 weight_out = PackedFloat64Array(0, 0)
 
-[sub_resource type="Resource" id="Resource_jeecn"]
+[sub_resource type="Resource" id="Resource_t571m"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0, 8.2)
 values = PackedFloat64Array(2.9, 2.6)
@@ -331,7 +399,7 @@ tan_out = PackedFloat64Array(0, 0)
 weight_in = PackedFloat64Array(0, 0)
 weight_out = PackedFloat64Array(0, 0)
 
-[sub_resource type="Resource" id="Resource_13q2n"]
+[sub_resource type="Resource" id="Resource_jhw1w"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0, 8.2)
 values = PackedFloat64Array(-3.8245974, -8.088987)
@@ -344,7 +412,7 @@ tan_out = PackedFloat64Array(0, 0)
 weight_in = PackedFloat64Array(0, 0)
 weight_out = PackedFloat64Array(0, 0)
 
-[sub_resource type="Resource" id="Resource_c2xes"]
+[sub_resource type="Resource" id="Resource_chkbr"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0, 8.2)
 values = PackedFloat64Array(-29.649866, 21.297352)
@@ -357,7 +425,7 @@ tan_out = PackedFloat64Array(0, 0)
 weight_in = PackedFloat64Array(0, 0)
 weight_out = PackedFloat64Array(0, 0)
 
-[sub_resource type="Resource" id="Resource_4gvm4"]
+[sub_resource type="Resource" id="Resource_rqxtw"]
 script = ExtResource("6_1g718")
 times = PackedFloat64Array(0, 8.2)
 values = PackedFloat64Array(0, 0)
@@ -370,51 +438,51 @@ tan_out = PackedFloat64Array(0, 0)
 weight_in = PackedFloat64Array(0, 0)
 weight_out = PackedFloat64Array(0, 0)
 
-[sub_resource type="Resource" id="Resource_ogitl"]
+[sub_resource type="Resource" id="Resource_7gmdm"]
 script = ExtResource("5_ekuuo")
 end = 8.2
 pre = 1
 post = 1
 channels = {
-&"loc.x": SubResource("Resource_24pbf"),
-&"loc.y": SubResource("Resource_x2brh"),
-&"loc.z": SubResource("Resource_jeecn"),
-&"rot.x": SubResource("Resource_13q2n"),
-&"rot.y": SubResource("Resource_c2xes"),
-&"rot.z": SubResource("Resource_4gvm4")
+&"loc.x": SubResource("Resource_ikrlm"),
+&"loc.y": SubResource("Resource_kbhrl"),
+&"loc.z": SubResource("Resource_t571m"),
+&"rot.x": SubResource("Resource_jhw1w"),
+&"rot.y": SubResource("Resource_chkbr"),
+&"rot.z": SubResource("Resource_rqxtw")
 }
 params = {
 "quat_interp": true
 }
 
-[sub_resource type="Resource" id="Resource_ikrlm"]
+[sub_resource type="Resource" id="Resource_ut8np"]
 script = ExtResource("4_olsgb")
-id = &"t7"
-sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_ogitl")])
+id = &"t9"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_7gmdm")])
 removed_channels = PackedStringArray()
 
-[sub_resource type="Resource" id="Resource_kbhrl"]
+[sub_resource type="Resource" id="Resource_ndlyy"]
 script = ExtResource("1_b8i1u")
 id = &"cam_dolly"
 name = "cam_dolly"
 kind = 1
 spawn_class = &"CineCamera"
-tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_4w18x"), SubResource("Resource_ikrlm")])
+tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_ogitl"), SubResource("Resource_ut8np")])
 
-[sub_resource type="Resource" id="Resource_t571m"]
+[sub_resource type="Resource" id="Resource_46gw6"]
 script = ExtResource("5_ekuuo")
 end = 8.2
 params = {
 "camera": &"cam_dolly"
 }
 
-[sub_resource type="Resource" id="Resource_jhw1w"]
+[sub_resource type="Resource" id="Resource_q6d38"]
 script = ExtResource("9_watv1")
-id = &"t8"
-sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_t571m")])
+id = &"t10"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_46gw6")])
 removed_channels = PackedStringArray()
 
-[sub_resource type="Resource" id="Resource_chkbr"]
+[sub_resource type="Resource" id="Resource_erip0"]
 script = ExtResource("5_ekuuo")
 end = 8.2
 items = Array[Dictionary]([{
@@ -423,14 +491,14 @@ items = Array[Dictionary]([{
 "t": 5.4
 }])
 
-[sub_resource type="Resource" id="Resource_rqxtw"]
+[sub_resource type="Resource" id="Resource_xkbeo"]
 script = ExtResource("10_5cth5")
-id = &"t9"
-sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_chkbr")])
+id = &"t11"
+sections = Array[ExtResource("5_ekuuo")]([SubResource("Resource_erip0")])
 removed_channels = PackedStringArray()
 
 [resource]
 script = ExtResource("11_ouln8")
 length = 8.2
-bindings = Array[ExtResource("1_b8i1u")]([SubResource("Resource_ciie5"), SubResource("Resource_jsiti"), SubResource("Resource_1s7xc"), SubResource("Resource_4snvp"), SubResource("Resource_kbhrl")])
-master_tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_jhw1w"), SubResource("Resource_rqxtw")])
+bindings = Array[ExtResource("1_b8i1u")]([SubResource("Resource_ciie5"), SubResource("Resource_5ebut"), SubResource("Resource_4w18x"), SubResource("Resource_13q2n"), SubResource("Resource_ndlyy")])
+master_tracks = Array[ExtResource("3_xgveb")]([SubResource("Resource_q6d38"), SubResource("Resource_xkbeo")])

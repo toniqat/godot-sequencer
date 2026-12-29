@@ -33,13 +33,18 @@ func _initialize() -> void:
 			continue
 		checked += 1
 		var resolve := Callable()
+		var nodes := {}
+		var others: Array = []
 		var scene_root: Node = null
 		if seq.preview_scene != "" and ResourceLoader.exists(seq.preview_scene):
 			var ps := load(seq.preview_scene) as PackedScene
 			if ps != null:
 				scene_root = ps.instantiate()
 				resolve = Validator.scene_resolver(seq, scene_root)
-		var msgs := Validator.check(seq, resolve)
+				nodes = Validator.scene_nodes(seq, scene_root)
+				for sc in CineEvaluator.new(seq).scopes:
+					others.append_array(Validator.scene_nodes(sc.seq, scene_root).values())
+		var msgs := Validator.check(seq, resolve, nodes, others)
 		if scene_root != null:
 			scene_root.free()
 		for line in Validator.format(msgs):

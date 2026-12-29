@@ -150,15 +150,15 @@ As built. Where this differs from 4.1 to 4.4 above, this section wins.
   rigged camera looks through `_CineRigView` (an owner-less camera the preview updates with the
   rig result).
 - Sockets: the binding's adapter `socket_position(name) -> Vector3` (world) when it has one, else a
-  node path under the bound node.
+  node path under the bound node, or with `bone` a bone name (RUNTIME 3.11; `socket` is then the skeleton).
 - Rail: params `path` (binding of a Path3D), `units` ratio / meters, `orient` path / keys (no
   `look_at` mode: add a Look-at track). Channels `position`, `offset.x/y/z` (rail frame), `roll`.
-- Orbit: params `center`, `socket`, `center_offset`, `space` world / target (yaw 0 in front of the
+- Orbit: params `center`, `socket`, `bone`, `center_offset`, `space` world / target (yaw 0 in front of the
   target). Channels `yaw`, `pitch`, `distance`, `height`, `look_offset.x/y/z`, `roll`.
-- Look-at: params `target`, `socket`, `offset`. Channels `screen.x/y`, `roll`, `damping`. The
+- Look-at: params `target`, `socket`, `bone`, `offset`. Channels `screen.x/y`, `roll`, `damping`. The
   aim is solved with a level horizon (a few yaw / pitch steps), vertical fov, aspect
   `ctx.aspect` (the output viewport; the editor uses the project window size).
-- Framing: params `targets` [{binding, socket, weight, radius}], `yaw_space` world /
+- Framing: params `targets` [{binding, socket, bone, weight, radius}], `yaw_space` world /
   target_forward / line, `fit` distance / fov, `dead_zone`, `soft_zone` (Vector2, screen units),
   `collide`, `collide_margin`. Channels `screen.x/y`, `size`, `yaw`, `pitch`, `distance` (fit
   fov), `damping`. Size is measured at the view depth of the group centre.
@@ -238,7 +238,8 @@ Separate output, optional link to shakes (decision 2026-12-19):
 
 - **Haptic track** (master, order 460): `weak` / `strong` channels for a continuous rumble,
   item keys for one-shot pulses (`{kind}` such as `heavy`, or `{weak, strong, ms}`). For
-  vibration without a shake (heartbeat, footsteps).
+  vibration without a shake (heartbeat, footsteps). In a subsequence the pulses fire by the same
+  pieces of time as Event keys (RUNTIME 5), once a pass.
 - **Shake link**: a Shake section's `haptic` (0..1, default 0) drives the motors with
   `pattern.haptic_weak / haptic_strong * envelope * haptic`. The level is part of the camera state
   (`CineCameraState.haptic`), so it fades with cut blends and is zero while another camera shows. Impulses always do (falloff applied).

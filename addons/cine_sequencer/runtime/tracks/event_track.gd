@@ -63,12 +63,26 @@ static func item_time(s: CineSection, item: Dictionary) -> float:
 func evaluate(t: float, _active: Array, target: Object, ctx: CineContext) -> void:
 	if not enabled:
 		return
+	fire_repeaters(t, target, ctx)
+	fire_keys(t, target, ctx)
+
+
+## The Repeater sections at t (played frames only).
+func fire_repeaters(t: float, target: Object, ctx: CineContext) -> void:
+	if ctx.mode != CineContext.Mode.PLAY:
+		return
+	for s in live_sections(ctx):
+		if s.params.get("repeater", false) and t >= s.start and t <= s.end:
+			ctx.fire(s.params, target, [s.local_time(t), ctx.dt])
+
+
+## The trigger keys between ctx.prev_time and t. In a subsequence the evaluator calls it once for every
+## piece of the child's time a step passed.
+func fire_keys(t: float, target: Object, ctx: CineContext) -> void:
 	var prev := ctx.prev_time
 	var fired: Array = []
 	for s in live_sections(ctx):
 		if s.params.get("repeater", false):
-			if ctx.mode == CineContext.Mode.PLAY and t >= s.start and t <= s.end:
-				ctx.fire(s.params, target, [s.local_time(t), ctx.dt])
 			continue
 		for item in s.items:
 			var st := item_time(s, item)
@@ -86,14 +100,20 @@ func evaluate(t: float, _active: Array, target: Object, ctx: CineContext) -> voi
 						hit = (prev < st and st <= t) or (t <= st and st < prev)
 			if hit:
 				fired.append([st, item])
-	fired.sort_custom(func(a, b): return a[0] < b[0])
+	# In the order time passes them.
+	if t < prev:
+		fired.sort_custom(func(a, b): return a[0] > b[0])
+	else:
+		fired.sort_custom(func(a, b): return a[0] < b[0])
 	for f in fired:
 		ctx.fire(f[1], target)
 
 
-## Items with on_skip in (from, to], as [[time, item], ...] sorted by time.
+## Items with on_skip in (from, to], as [[time, item], ...] sorted by time. In reverse (to < from): the ones
+## in [to, from) that also have the reverse flag, latest first.
 func skip_items(from: float, to: float, ctx: CineContext = null) -> Array:
 	var out: Array = []
+	var back := to < from
 	for s in live_sections(ctx):
 		if s.params.get("repeater", false):
 			continue
@@ -101,7 +121,11 @@ func skip_items(from: float, to: float, ctx: CineContext = null) -> Array:
 			if not item.get("on_skip", false):
 				continue
 			var st := item_time(s, item)
-			if not is_nan(st) and st > from and st <= to:
+			if is_nan(st):
+				continue
+			if back and item.get("reverse", false) and st >= to and st < from:
 				out.append([st, item])
-	out.sort_custom(func(a, b): return a[0] < b[0])
+			elif not back and st > from and st <= to:
+				out.append([st, item])
+	out.sort_custom(func(a, b): return a[0] > b[0] if back else a[0] < b[0])
 	return out

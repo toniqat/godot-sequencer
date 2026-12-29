@@ -299,10 +299,12 @@ static func row_condition(track: CineTrack, row: int, flags: String, every_frame
 	return track
 
 
+## pass_when: a gate's pass_condition as flags "a, !b" ("": only open_gate() lets time pass).
 func marker(name: StringName, t: float, kind: CineMarker.Kind = CineMarker.Kind.LABEL,
-		loop_from := 0.0) -> CineMarker:
+		loop_from := 0.0, pass_when := "") -> CineMarker:
 	var m := CineMarker.make(name, t, kind)
 	m.loop_from = loop_from
+	m.pass_condition = CineCondition.make(pass_when)
 	return sequence.add_marker(m)
 
 
@@ -391,7 +393,7 @@ func look_at(camera: CineBinding, target: CineBinding, start: float, end: float,
 	return rig(camera, "Rig Look-at", start, end, o)
 
 
-## Framing rig over targets: CineBinding or {binding: CineBinding or id, socket, weight, radius}.
+## Framing rig over targets: CineBinding or {binding: CineBinding or id, socket, bone, weight, radius}.
 func framing(camera: CineBinding, targets: Array, start: float, end: float, params := {}) -> SectionHandle:
 	var ts: Array = []
 	for t in targets:
@@ -460,7 +462,7 @@ func audio(binding: CineBinding, start: float, end: float, stream: AudioStream, 
 
 
 ## An AnimationPlayer animation from start to end on the binding's Animation Player track (stage 8).
-## opts: clip_in, rate, ease_in / ease_out, row.
+## opts: clip_in, rate, ease_in / ease_out, row. A track made here mixes overlapping sections (blend).
 func anim_player(binding: CineBinding, start: float, end: float, animation: StringName, opts := {}) -> SectionHandle:
 	var tr: CineTrack
 	for t in binding.tracks:
@@ -468,9 +470,22 @@ func anim_player(binding: CineBinding, start: float, end: float, animation: Stri
 			tr = t
 	if tr == null:
 		tr = track(binding, "Animation Player").track
+		tr.blend = true
 	var o := opts.duplicate()
 	o["animation"] = animation
 	return TrackHandle.new(self, tr).section(start, end, o)
+
+
+## An AnimationTree run from start to end on the binding's Animation Tree track (RUNTIME 3.9). opts: start_state,
+## preroll_max, clip_in, rate, ease_in / ease_out. Commands: travel() and oneshot() on the result.
+func anim_tree(binding: CineBinding, start: float, end: float, opts := {}) -> SectionHandle:
+	var tr: CineTrack
+	for t in binding.tracks:
+		if t is CineAnimTreeTrack:
+			tr = t
+	if tr == null:
+		tr = track(binding, "Animation Tree").track
+	return TrackHandle.new(self, tr).section(start, end, opts)
 
 
 func _master(type_name: String) -> CineTrack:
@@ -561,6 +576,16 @@ class SectionHandle:
 	## A numeric key on a channel at absolute time t.
 	func channel_key(channel_name: StringName, t: float, value: float, ease_name := "") -> SectionHandle:
 		CineBuilder.add_key(section.ensure_channel(channel_name), section.local_time(t), value, ease_name)
+		return self
+
+	## Animation Tree track: travel to a state at absolute time t (machine: path of a nested state machine).
+	func travel(t: float, state: String, machine := "") -> SectionHandle:
+		section.add_item({"t": section.local_time(t), "travel": state, "machine": machine})
+		return self
+
+	## Animation Tree track: a request ("fire", "abort", "fade_out") to a OneShot node at absolute time t.
+	func oneshot(t: float, node: String, request := "fire") -> SectionHandle:
+		section.add_item({"t": section.local_time(t), "oneshot": node, "request": request})
 		return self
 
 	func param(name: String, value: Variant) -> SectionHandle:

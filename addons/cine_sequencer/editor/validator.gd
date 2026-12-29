@@ -21,12 +21,17 @@ static func _msg(level: String, text: String, extra := {}) -> Dictionary:
 
 ## Every check of a sequence. resolve: (CineBinding) -> int, how a possess binding resolves in the
 ## scene: 1 found, 0 not found, -1 unknown (no scene: the check is left out). Default: unknown.
-static func check(seq: CineSequence, resolve: Callable = Callable()) -> Array:
+## nodes: {CineBinding: Node}, the nodes found, for the component checks (RUNTIME 6.5) and the tracks' own
+## (CineContext.target). also_bound: other
+## bound nodes (those of the subsequences).
+static func check(seq: CineSequence, resolve: Callable = Callable(), nodes: Dictionary = {}, also_bound: Array = []) -> Array:
 	var out: Array = []
 	if seq == null:
 		return out
 	var ctx := CineContext.new()
 	ctx.sequence = seq
+	for b in nodes:
+		ctx.targets[b.id] = nodes[b]
 	var eps := 1e-4
 	# Bindings.
 	for b in seq.all_bindings():
@@ -44,6 +49,7 @@ static func check(seq: CineSequence, resolve: Callable = Callable()) -> Array:
 			out.append(_msg(ERROR, "Spawnable '%s' has no scene or class to spawn" % _bname(b), bx))
 		if b.kind == CineBinding.Kind.SPAWN and b.template == null and b.spawn_type != "" and CineRegistry.node_type(b.spawn_type) == null:
 			out.append(_msg(WARNING, "Node type '%s' of '%s' is not registered (its data is kept, nothing is spawned)" % [b.spawn_type, _bname(b)], bx))
+	_check_components(nodes, also_bound, out)
 	# Tracks and sections.
 	for tr in _all_tracks(seq):
 		var b := _binding_of(seq, tr)
@@ -87,6 +93,7 @@ static func check(seq: CineSequence, resolve: Callable = Callable()) -> Array:
 					out.append(_msg(WARNING, "%s: the child has no binding to play on '%s'" % [_tname(tr), b.name], sx))
 				elif b != null and child.bindings.size() > 1:
 					out.append(_msg(INFO, "%s: only the child's first binding plays on '%s', the others on their own" % [_tname(tr), b.name], sx))
+			ctx.current_binding = b.id if b != null else &""
 			for m in tr.validate(s, ctx):
 				out.append(_msg(str(m.get("level", WARNING)), "%s: %s" % [_tname(tr), str(m.get("text", ""))], sx))
 	# Markers.
@@ -97,8 +104,39 @@ static func check(seq: CineSequence, resolve: Callable = Callable()) -> Array:
 		if m.time > seq.length + eps or m.time < -eps:
 			out.append(_msg(WARNING, "Marker '%s' at %.2f s is outside the sequence" % [m.name, m.time], mx))
 		if m.kind != CineMarker.Kind.LABEL and not _gate_held(seq, m):
-			out.append(_msg(INFO, "Gate '%s' at %.2f s waits until the game opens it (CinePlayer.open_gate)" % [m.name, m.time], mx))
+			var text := "Gate '%s' at %.2f s waits until the game opens it (CinePlayer.open_gate)" % [m.name, m.time]
+			if not CineCondition.is_empty(m.pass_condition):
+				text += " or its pass condition holds (%s)" % CineCondition.to_text(m.pass_condition)
+			out.append(_msg(INFO, text, mx))
 	return out
+
+
+## The components among the bound nodes, and those under them that nothing binds.
+static func _check_components(nodes: Dictionary, also_bound: Array, out: Array) -> void:
+	var seen := {}
+	for n in nodes.values() + also_bound:
+		seen[n] = true
+	var told := {}
+	for b: CineBinding in nodes:
+		var node: Node = nodes[b]
+		if node == null:
+			continue
+		var bx := {"binding": b}
+		if CineComponents.script_has(node, &"_cine_update") and not told.has(node):
+			told[node] = true
+			if not CineComponents.runs_in_editor(node):
+				out.append(_msg(WARNING, "Component '%s' is not @tool: the preview does not show it" % _bname(b), bx))
+			if not (CineComponents.script_has(node, &"_cine_capture") and CineComponents.script_has(node, &"_cine_restore")):
+				out.append(_msg(WARNING, "Component '%s' has no _cine_capture / _cine_restore: what the preview changes may be saved with the scene" % _bname(b), bx))
+		var stack: Array = node.get_children()
+		while not stack.is_empty():
+			var c: Node = stack.pop_back()
+			if seen.has(c):
+				continue   # bound itself: what is under it is looked at there
+			seen[c] = true
+			if CineComponents.script_has(c, &"_cine_update"):
+				out.append(_msg(INFO, "'%s' under '%s' is a component without a binding: the sequencer does not update it" % [c.name, _bname(b)], bx))
+			stack.append_array(c.get_children())
 
 
 ## True when a section opens the gate itself (hold_until_done / hold_gate at the gate's time).
@@ -120,11 +158,19 @@ static func _gate_held(seq: CineSequence, m: CineMarker) -> bool:
 static func scene_resolver(seq: CineSequence, root: Node) -> Callable:
 	var found := {}
 	for b in seq.bindings:
-		_resolve_into(b, root, root, found)
+		_resolve_into(b, root, root, found, {})
 	return func(b: CineBinding) -> int: return int(found.get(b, -1))
 
 
-static func _resolve_into(b: CineBinding, base: Node, root: Node, found: Dictionary) -> void:
+## The nodes of the bindings in a scene instance, for check(): {CineBinding: Node}.
+static func scene_nodes(seq: CineSequence, root: Node) -> Dictionary:
+	var nodes := {}
+	for b in seq.bindings:
+		_resolve_into(b, root, root, {}, nodes)
+	return nodes
+
+
+static func _resolve_into(b: CineBinding, base: Node, root: Node, found: Dictionary, nodes: Dictionary) -> void:
 	if b == null:
 		return
 	var node: Node = null
@@ -136,8 +182,10 @@ static func _resolve_into(b: CineBinding, base: Node, root: Node, found: Diction
 		elif b.lookup.has("group") and root.is_inside_tree():
 			node = root.get_tree().get_first_node_in_group(StringName(str(b.lookup.group)))
 		found[b] = 1 if node != null else 0
+		if node != null:
+			nodes[b] = node
 	for c in b.children:
-		_resolve_into(c, node, root, found)
+		_resolve_into(c, node, root, found, nodes)
 
 
 static func count(msgs: Array, level: String) -> int:

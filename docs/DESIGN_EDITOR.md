@@ -117,7 +117,8 @@ Layout as UE5 Sequencer (UX review stage U2):
   "Playhead Follows the Dragged Key" (UE "snap playhead to dragged key", default on). All default
   on; kept per project in the editor's project metadata (`cine_sequencer` / `snap`), not in the
   sequence. The fps menu ("30 fps") switches frames / seconds (Ctrl + Shift + T) and sets
-  `CineSequence.fps` (an undo step; key times are seconds and stay). Stop at gates stays a toggle
+  `CineSequence.fps` (an undo step; key times are seconds and stay) and, under "At the End",
+  `CineSequence.end_mode` (RUNTIME 7.3; the preview always finishes and has its own Loop). Stop at gates stays a toggle
   until Playback Options has a second entry. The Markers list (UX review E12, `markers_popup.gd`) is
   a tree: marker groups, "(Default)" first, with their markers in time order (an eye, the colour as the
   icon, the kind, the comment as the tooltip, the time right aligned and dim); picking one selects it and moves the playhead to it.
@@ -438,7 +439,8 @@ Implemented (stage 8, `commands.gd` time editing):
 - **키 / 구간 인스펙터**: 타임라인에서 키, 구간, 마커를 고르면 프록시 객체가 인스펙터에 올라가 시간, 값, 보간 모드,
   이징 프리셋, 트랙별 속성(`key_properties`)을 편집한다. 프로젝트 트랙(포즈 이름 enum 등)도 별도 UI 없이 편집된다.
   `key_properties(track, section, key)`: key 가 null 이면 구간 필드(`params`에 저장), 아이템이면 그 키의 필드.
-  hint_string `$bindings` / `$cameras` / `$eases`는 에디터가 목록으로 채운다. 두 경우에 같은 목록을 돌려주는 트랙
+  hint_string `$bindings` / `$cameras` / `$eases`는 에디터가 목록으로 채운다. `$bones:<바인딩 param>`, `$animations`, `$states`는
+  미리보기의 노드에서 읽는다 (RUNTIME 3.9 ~ 3.11). 두 경우에 같은 목록을 돌려주는 트랙
   (대사 한 줄 = 구간)은 Enter 로 키를 넣으면 구간이 생긴다. 바인딩 / 트랙 / 시퀀스 자체는 리소스를 그대로
   인스펙터에 올린다 (그 편집도 Undo 에 들어가고, 패널은 `property_edited`로 변경 표시와 미리보기 갱신을 한다).
 - Enter = 선택 트랙에 현재 값으로 키, 숫자 1 / 2 / 3 / 4 = 선택 키 보간 모드(cubic auto / linear / constant / ease).
@@ -715,6 +717,8 @@ As built. Where this differs from 9.1 / 9.2 above, this section wins.
 | 알 수 없는 트랙 종류 (스크립트 없음) | 경고 |
 | 등록되지 않은 이징 프리셋 이름 | 오류 |
 | 게이트가 있는데 그 이름을 여는 주체가 표시되지 않음 (`hold_until_done` 구간도 없음) | 정보 |
+| 바인딩된 컴포넌트(RUNTIME 6.5)가 `@tool`이 아님, `_cine_capture` / `_cine_restore`가 없음 | 경고 |
+| 바인딩된 노드의 자손에 바인딩되지 않은 컴포넌트가 있음 | 정보 |
 | 트랙별 `validate()` 결과 (예: 오래된 nav 베이크, 없는 포즈 이름, 없는 대사 id) | 트랙이 정함 |
 
 headless 실행도 지원한다: `-s res://addons/cine_sequencer/editor/validate_cli.gd -- <dir>` (모든 시퀀스 검사, 오류

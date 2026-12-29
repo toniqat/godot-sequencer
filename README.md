@@ -12,7 +12,7 @@ it. Timeline editor (stage 4): outliner, timeline with keys, sections and marker
 inspector and auto key, undo / redo, save. Camera tools (stage 5): viewport pilot and lock, rigs,
 noise, guides. Curve editor (stage 6). Subsequences, shots and takes (stage 7). Polish (stage 8):
 time editing, folders, motion trail, checks, movie render, live link, rebindable shortcuts, audio
-and AnimationPlayer tracks, copy / paste. What is left is checking the editor by hand on a real
+and AnimationPlayer / AnimationTree tracks, copy / paste. What is left is checking the editor by hand on a real
 screen (`docs/CHECKLIST.md`); planned work and candidate features are in `docs/TODO.md`.
 
 Requires Godot 4.5 or later (developed on 4.7). MIT license.

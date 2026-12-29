@@ -41,11 +41,13 @@ addons/cine_sequencer/
     cine_registry.gd             CineRegistry (트랙 / 어댑터 / 샘플러 / 이징 등록)
     cine_context.gd              CineContext (평가 중 전달되는 상태: 바인딩 해석 결과, origin, 플래그)
     cine_evaluator.gd            순수 평가기 (시간 -> 상태)
+    cine_components.gd           CineComponents (한 세션의 컴포넌트, 6.5)
+    cine_anim_pose.gd            CineAnimPose (애니메이션이 쓰는 값의 저장 / 복구, 트랙용 AnimationTree, 3.9)
     cine_player.gd               CinePlayer
     cine_builder.gd              CineBuilder (코드로 시퀀스를 만드는 API, 7장)
     camera/                      DESIGN_CAMERA 참고
     tracks/                      기본 트랙 (property, transform, event, spawn, visibility, attach, time,
-                                 camera_cut, shake, sub, shot, audio, anim_player)
+                                 camera_cut, shake, sub, shot, audio, anim_player, anim_tree)
   editor/                        에디터 전용 (export 제외, class_name 금지)
 ```
 
@@ -77,6 +79,7 @@ addons/cine_sequencer/
 | `bindings` | Array[CineBinding] | |
 | `master_tracks` | Array[CineTrack] | 카메라 컷, 서브시퀀스, 샷, 마스터 이벤트, 시간, 페이드 |
 | `markers` | Array[CineMarker] | 4.6 |
+| `end_mode` | EndMode | 끝 동작 (7.3). 기본 `FINISH` |
 | `marker_groups` | Array | 에디터 마커 그룹 `{name, visible}`. 런타임은 읽지 않는다 |
 | `play_range` | Vector2 | 에디터 재생 범위 (저장은 하지만 런타임은 무시) |
 | `folders` | Array | 아웃라이너 폴더 (`CineFolder`, 중첩 가능). 런타임은 `enabled` 만 읽는다 (끄면 안의 트랙 전부 꺼짐) |
@@ -151,13 +154,14 @@ addons/cine_sequencer/
 | Transform | Node3D | 위치 3 + 회전 3(오일러, 보간은 쿼터니언 옵션) + 스케일 3 채널 | origin 적용 대상 |
 | Visibility | Node3D / CanvasItem | bool 채널 | |
 | Spawn | spawn 바인딩 | bool 채널: 존재 여부 | 4.2 순서 1 |
-| Attach | Node3D | 구간 = 부모 바인딩 id + 소켓 경로 + 오프셋 | 구간 동안 그 노드의 전역 transform 을 따라감. 구간 경계에서 전역 위치 유지 옵션 |
+| Attach | Node3D | 구간 = 부모 바인딩 id + 소켓 경로 또는 본 이름 (3.11) + 오프셋 | 구간 동안 그 노드의 전역 transform 을 따라감. 구간 경계에서 전역 위치 유지 옵션 |
 | Event | 바인딩 또는 마스터 | Trigger 키, Repeater 구간 | 4.5 |
 | Time | 마스터 | 채널 `scale` | 4.7 |
 | Camera Cut (마스터), Noise, Shake, Rig | 마스터 / 카메라 | DESIGN_CAMERA | |
 | Sub, Shot | 마스터 | 5장 | |
 | Audio | 바인딩(3D) 또는 마스터 | 구간 = AudioStream, 볼륨 채널 | 8단계. seek 시 재생 위치 맞춤 |
-| AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 8단계. `seek(local_t, true)` 로 평가 |
+| AnimationPlayer | AnimationPlayer | 구간 = 애니메이션 이름 | 8단계. `seek(local_t, true)` 로 평가. 겹친 구간은 섞음 (3.10) |
+| Animation Tree | AnimationTree | 구간 + 명령 키 (`travel`, `oneshot`) | 3.9 (2026-12-28) |
 | Path Follow | Node3D | 구간 = Path3D 바인딩, `position` 채널 | 3.7 (2026-12-21) |
 | Bone | Skeleton3D | `bones` 목록, 뼈마다 위치 / 회전 / 스케일 9 채널 | 3.8 (2026-12-21). 애니메이션 굽기가 만든다 |
 
@@ -173,12 +177,22 @@ Implemented (stage 8):
 - Animation Player (`tracks/anim_player_track.gd`, `CineAnimPlayerTrack`): param `animation`; the bound
   `AnimationPlayer` (or the bound node's first one) is switched to manual processing during the session and evaluated
   with `seek(position, true)` (seek equals play); a looping animation wraps, another holds its end; overlapping
-  sections: the larger ease weight wins. At the end its processing mode comes back; KEEP leaves it paused on the last
-  pose, RESTORE puts back the animation and position it had.
+  sections mix (3.10; without `blend` the larger ease weight wins). At the end its processing mode comes back; KEEP leaves it paused on the last
+  pose, RESTORE puts back the animation, position and pose it had.
 - New track hooks for them: `CineTrack.paused(target, ctx, on)` and `ended(target, ctx)` (CinePlayer pause / resume
   and the end of a session, through `CineEvaluator.notify_paused` / `notify_ended`); `CineContext.track_state` for
   per session objects. Builder: `audio(binding_or_null, start, end, stream, opts)`, `anim_player(binding, start, end,
   animation, opts)`.
+
+본 위의 소켓 (2026-12-28): `BoneAttachment3D`는 스켈레톤이 갱신되는 프레임 끝에야 움직인다. 그래서 본을 움직인 프레임에 소켓을
+읽으면 지난 프레임의 위치가 나왔다 (재생은 한 프레임 늦고, seek 하면 틀린 자리에 멈춤).
+
+- `CineAttachTrack.refresh_bones(node)`: 노드가 `BoneAttachment3D`이거나 그 아래면 그 스켈레톤에 `NOTIFICATION_UPDATE_SKELETON`을 보낸다.
+  스켈레톤이 다른 본에 매달려 있으면 바깥 것부터. Attach 와 `CineRigTrack.target_point()`가 위치를 읽기 전에 부른다.
+- `SkeletonModifier3D`(IK)의 결과도 들어간다. 추가로 도는 modifier 가 받는 delta 는 0 이라 스프링이 두 번 흐르지 않는다 (확인함).
+  modifier 는 소켓을 읽을 때마다 한 번 더 돈다.
+- 본에 붙은 카메라도 같다: `CineRigTrack.evaluate()`와 `CineCameraCutTrack`이 카메라 자신의 위치를 읽기 전에 부른다 (2026-12-28).
+- `force_update_all_bone_transforms()`로는 부착 노드가 움직이지 않는다 (4.5 / 4.7).
 
 ### 3.6 CineChannel 과 키 보간
 
@@ -268,6 +282,77 @@ Bone 트랙 (`CineBoneTrack`, 등록 이름 `Bone`, 순서 -190: Transform 바�
 - 서브시퀀스의 값 배율 (5.1) 을 Transform 트랙처럼 받는다. 에디터의 오일러 필터가 뼈 회전도 다룬다.
 - 검증: 스켈레톤에 없는 뼈 이름은 경고.
 
+### 3.9 AnimationTree 트랙 (2026-12-28)
+
+`AnimationTree`(블렌드 트리, 상태 머신)를 시퀀스의 시간으로 돌린다. Property 트랙으로 파라미터만 쓰면 트리는 자기 `_process`로
+흘러서, 스크럽하면 자세가 시간과 맞지 않는다.
+
+- `CineAnimTreeTrack`, 등록 이름 `Animation Tree`, 대상은 `AnimationTree` 노드 (아니면 첫 자식). 순서 120: 파라미터를 쓰는
+  트랙(Property, Path, 프로젝트 트랙) 뒤, 컴포넌트(150)와 Attach(200) 앞. 파라미터 키는 같은 바인딩의 Property 트랙이 맡는다.
+- 구간 params: `start_state` (루트 상태 머신의 시작 상태), `preroll_max` (초, 기본 10).
+- 구간의 아이템 키: `{t, travel: 상태, machine: 중첩된 상태 머신의 경로}`, `{t, oneshot: 노드, request: fire / abort / fade_out}`.
+  파라미터 값이 아니라 "명령"이라 Property 트랙으로는 쓸 수 없다.
+
+**시간**: 트리의 상태는 지나온 과정에 달렸으므로 시각 하나로 바로 갈 수 없다. 구간의 내용이 시작하는 곳(로컬 시간 0)부터 고정
+간격(1/30초)으로 돌리고, 간격마다 나온 자세를 저장해 둔다 (사용자 결정, D21). 화면에는 앞뒤 두 자세의 사이를 보인다.
+
+- 재생, seek, 역재생이 같은 자세를 쓰므로 결과가 같다. 한 번 지나간 곳은 다시 돌리지 않는다.
+- 각 간격에서 파라미터를 쓰는 트랙(`_inputs`)을 그 시각으로 평가해 넣고, 지나간 명령 키를 낸다. 평가가 끝나면 씬의 트리와
+  경로를 따라가는 노드를 지금 시각의 값으로 되돌린다. 같은 시퀀스의 트랙만 본다 (부모 시퀀스가 쓰는 파라미터는 지금 값 그대로).
+- 한 번에 돌릴 길이가 `preroll_max`를 넘으면 뒤쪽 `preroll_max`초만 돌린다 (정확하지 않음. Check 가 정보로 알린다). 그 전에 간
+  상태(마지막 `travel`)에서 시작한다. 앞쪽 절반은 자리를 잡는 구간으로 보고 보여 주지 않는다. 저장하는 자세는 `preroll_max`의 3배까지.
+- 앞 구간을 다시 계산하지 않는다는 D19 는 컴포넌트에 대한 결정이다. 트리에는 "수렴한 값"이 없어 이 방법을 쓴다.
+- 에디터에서는 키를 고쳐도 세션이 이어지므로, seek 때 구간과 입력 트랙의 해시를 비교해 달라졌으면 다시 돌린다. 트리 리소스 자체를
+  고친 것은 알아채지 못한다 (`TODO.md`).
+
+**따로 만든 트리** (설계와 달라진 것): 씬의 트리는 돌리지 않고, 같은 `tree_root`를 쓰는 `AnimationTree`를 플레이어 아래에 만들어
+돌린다 (`CineAnimPose.make_tree`). 상태는 리소스가 아니라 노드에 있어서 새로 만들면 항상 처음부터다 (4.5 / 4.7 확인, 블렌드 트리의
+OneShot 포함). 처음 설계한 `playback.start(상태, true)`로는 블렌드 트리를 초기화할 수 없다. 그 결과:
+
+- 시퀀스 동안 씬 트리의 `playback`은 움직이지 않는다. KEEP 으로 끝나면 마지막에 보인 상태에서 (그 상태의 처음부터) 시작시킨다.
+- 메서드, 오디오, 애니메이션 재생 트랙은 끈다. 다시 돌릴 때마다 불리면 안 되고, 시퀀스에는 자기 Event / Audio 트랙이 있다.
+
+**가중치**: 모자란 만큼은 재생 전에 담은 자세로 채운다 (Transform 트랙과 같음).
+
+**루트 모션**: 적용하지 않는다 (사용자 결정, D22). 위치는 Transform / Path 트랙이 맡고, 트리에 `root_motion_track`이 있으면 Check 가
+정보로 알린다.
+
+**복구** (`CineAnimPose`): 처리 모드, `parameters/*`, 그리고 애니메이션의 트랙 경로가 가리키는 값(본, 노드 transform, 블렌드 셰이프,
+속성)을 담는다. Animation Player 트랙도 같이 쓴다: 전에는 `stop()`만 불러 자세가 남았다.
+
+비용 (4.7, 본 60개, 위치와 회전 트랙): 재생 60Hz 한 프레임 0.14ms, 저장된 곳을 거꾸로 스크럽 0.11ms, 10초를 건너뛰는 seek 19ms.
+
+### 3.10 애니메이션 클립 블렌드 (2026-12-28)
+
+Animation Player 트랙의 겹친 구간을 크로스페이드한다 (UE 의 애니메이션 구간과 같음).
+
+- **방법**: `AnimationPlayer`는 두 위치를 지정해 섞을 수 없으므로, 플레이어 아래에 `AnimationTree`를 하나 만든다 (3.9 와 같은
+  `make_tree`). 구간마다 `AnimationNodeAnimation` -> `AnimationNodeTimeSeek`, 이들을 `AnimationNodeBlend2`로 차례로 잇는다.
+  매 평가에 각 `seek_request`와 `blend_amount`를 넣고 `advance(0)`. 과정에 의존하지 않으므로 3.9 처럼 다시 돌릴 필요가 없다.
+- **가중치**: 아래 줄부터, 같은 줄에서는 먼저 시작한 구간부터 쌓고, 위의 구간이 자기 ease 가중치만큼 덮는다 (데모의 Animation 트랙과
+  같은 규칙). 맨 아래 구간은 가중치와 상관없이 전부 보인다.
+- 겹친 구간이 하나도 없는 트랙은 `seek()` 경로를 그대로 쓴다. 하나라도 있으면 트랙 전체가 만든 트리로 돈다.
+- **한쪽에만 있는 트랙**: 모자란 만큼은 `RESET`의 값, 없으면 재생 전의 값으로 채운다. 본은 rest. Godot 의 기본은 `RESET`이 없으면 0
+  이라서 (확인함), 담아 둔 값으로 `RESET`을 만들어 준다. 트랙이 쓰는 애니메이션에 없는 경로는 건드리지 않는다.
+- **메서드 트랙**: 블렌드 트리는 seek 때도 메서드를 부른다 (4.5 / 4.7 확인, 예상과 달랐음). 만든 트리에서는 끈다.
+- **이전 파일**: 트랙 속성 `blend` (기본 거짓). 에디터와 `CineBuilder`가 새로 만드는 트랙에만 켠다. 꺼져 있으면 가중치가 큰 쪽 하나만.
+- 에디터: `lanes`로 등록. 구간을 옮기거나 길이를 바꿔 같은 줄의 앞 구간과 겹친 길이가 달라지면 뒤 구간의 `ease_in`을 그 길이로
+  맞춘다. 겹친 길이가 그대로면 손으로 정한 ease 를 둔다.
+
+### 3.11 본 이름 소켓 (2026-12-28)
+
+`BoneAttachment3D`를 씬에 미리 만들지 않고 본 이름으로 붙인다 (UE 의 소켓 선택).
+
+- 구간 param `bone` (기본 빈 값). 있으면 `socket`은 `Skeleton3D`의 경로가 되고, 비어 있으면 노드 자신이나 첫 `Skeleton3D` 자손을
+  쓴다. `bone`이 없는 이전 파일은 그대로다.
+- 대상: Attach, 리그의 Look-at / Orbit, Framing 의 대상마다. `socket`이 있고 어댑터에 `socket_position()`이 있으면 그것이 먼저다.
+- **방법**: 세션 동안 플레이어 아래에 `BoneAttachment3D`를 만든다 (`CineContext.bone_socket`, 외부 스켈레톤 모드, owner 없음,
+  스켈레톤과 본마다 하나, 끝나면 지운다). 읽기는 `CineAttachTrack.refresh_bones()`를 그대로 쓴다.
+- `get_bone_global_pose()`로 계산하지 않는 이유: 그 값에는 `SkeletonModifier3D`(IK)의 결과가 없다 (4.5 / 4.7 확인).
+- 에디터: 힌트 `$bones:<바인딩 param>`이 본 목록을 보여 준다. Attach 구간의 필드(`parent`, `socket`, `bone`, `offset`)가 인스펙터에
+  나온다 (전에는 없었다). 검증: 없는 본 이름, 스켈레톤을 못 찾음은 경고.
+- 빌더: 구간 opts 의 `{bone = "hand_r"}`.
+
 ## 4. 평가
 
 ### 4.1 원칙
@@ -287,6 +372,7 @@ Bone 트랙 (`CineBoneTrack`, 등록 이름 `Bone`, 순서 -190: Transform 바�
 2. Spawn 상태 (없던 것을 만들고, 있던 것을 숨김 / 해제).
 3. Attach 이외의 Transform, Property, Visibility.
 4. 프로젝트 트랙 (등록 순서. 트랙 종류가 `order`를 선언할 수 있음: 기본 0, Pose 다음 Look 같은 의존에 사용).
+   컴포넌트 갱신은 이 뒤, Attach 앞 (6.5).
 5. Attach (부모의 이번 프레임 결과를 봐야 하므로 뒤).
 6. 카메라: 리그 평가 -> 컷 선택 + 블렌드 -> 노이즈 / 쉐이크 / 임펄스 더하기 -> `output_camera`에 쓰기.
 7. 이벤트 발동.
@@ -356,6 +442,7 @@ Transform 의 "현재 위치에서 시작해 상대 이동"은 `from_current` �
 Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호작용(`await f._use(t)`)이나 nav 걷기는 길이가 고정이
 아니다. 시퀀스 시간은 결정적이어야 하므로 "가변 길이"를 시간 흐름이 아니라 **정지**로 표현한다.
 
+- 역방향의 게이트와 통과 조건은 7.3.
 - 게이트는 이름을 가진다. `CinePlayer.open_gate(name)`으로 푼다. 게이트에 도달하면 `gate_reached(name)` 시그널.
 - 트랙이 게이트를 대신 쥘 수도 있다: 구간 옵션 `hold_until_done`. 프로젝트의 대사 트랙이 이걸 쓰면, 대사 구간 끝에
   도달했는데 플레이어가 아직 넘기지 않았으면 시간을 멈춘다.
@@ -443,8 +530,11 @@ Gate 가 필요한 이유: 대사는 플레이어 입력을 기다리고, 상호
 - `CineSubTrack` 구간 = 다른 `CineSequence` 참조 + `clip_in` + `rate` + 루프. 자식의 시간 = 구간 로컬 시간.
 - 평가는 재귀. 자식의 바인딩은 (a) 자식 것 그대로, (b) 부모가 `binding_map`(자식 id -> 부모 id)으로 오버라이드.
 - 자식의 `origin`은 부모 origin * 구간의 `offset` Transform.
-- 자식의 Event 는 부모 시계 기준으로 "지나감"을 판정한다 (구간 경계에서 누락 / 중복 없게 `prev` / `now`를 자식 시간으로
-  변환해 넘김). 자식의 Gate 는 부모 시간을 멈춘다.
+- 자식의 Event 는 부모 시계 기준으로 "지나감"을 판정한다. 한 프레임이 지나간 자식의 시간을 조각 목록으로 만들고
+  (`CineEvaluator._scope_steps`, 중첩되면 위의 조각을 다시 나눔) 조각마다 키를 낸다. 구간이 재생하는 부분만 들어가고, 구간에
+  들어가는 / 나가는 / 통째로 건너뛰는 프레임, 반복의 회차마다 양 끝의 키가 정확히 한 번 나온다 (정방향과 역방향이 대칭, 프레임
+  간격과 무관). 구간 끝이 회차 경계와 같으면 다음 회차의 0 은 나오지 않는다. Repeater 는 구간 안의 프레임에서만 낸다.
+  `skip()`의 `on_skip` 키와 Haptic 트랙의 키(정방향만)도 같은 조각을 쓴다. 자식의 Gate 는 부모 시간을 멈춘다.
 - `CineShotTrack` = 서브시퀀스 구간 + 그 구간 동안 자식의 카메라 컷을 부모 출력으로 올림. 샷 리스트로 짜인
   컷씬이 이 형태에 맞다.
 - **Takes**: 샷 구간은 `takes: Array[CineSequence]`와 `take_index`를 가진다. 에디터에서 "새 테이크"는 현재 테이크를
@@ -569,6 +659,136 @@ CineRegistry.register_time_source(name: StringName, source: Callable)   # 7장
 
 파일에는 이름만 저장한다 (D11). 스폰, 해제, Empty Node 에 넣기는 다른 스폰 바인딩과 같다. 예: `demo/nodes/`.
 
+### 6.5 컴포넌트 규약 (2026-12-28)
+
+UE 처럼 시퀀스는 컴포넌트의 **값**만 편집하고, 그 값으로 자세나 좌표를 만드는 일은 컴포넌트가 한다. Godot 에서 컴포넌트는
+스크립트를 붙인 자식 노드다. 값에 키를 찍는 것은 지금도 된다 (자식 바인딩 + Property 트랙). 이 규약은 시퀀서가 값을 쓴
+**뒤에** 컴포넌트를 제때 갱신시켜, 미리보기, seek, 재생이 같은 결과를 내게 한다. 구현: `runtime/cine_components.gd`
+(`CineComponents`). 부르는 자리는 `CineEvaluator`, 세션의 시작과 끝은 `CinePlayer`.
+
+```gdscript
+@tool                      # needed for the editor preview
+extends Node               # any class: no base class, no registration
+
+@export_range(0.0, 1.0) var weight := 0.0    # keyed by a Property track
+@export var yaw := 0.0
+
+func _process(delta: float) -> void:         # the game's own update, off while a sequence drives it
+	_cine_update(0.0, delta, false)
+
+func _cine_update(time: float, delta: float, snap: bool) -> void:
+	...                    # write the outputs from the inputs; snap: no smoothing
+
+func _cine_capture() -> Variant: ...         # the outputs as they are now
+func _cine_restore(state: Variant) -> void: ...
+```
+
+플러그인의 클래스를 쓰지 않으므로 컴포넌트는 플러그인이 없는 프로젝트에서도 그대로 돈다. 시퀀스 파일에 저장하는 것이 없어
+형식 변환도 없다 (D11).
+
+**메서드** (`_cine_update`가 있는 노드가 컴포넌트다. 나머지는 선택)
+
+| 메서드 | 부르는 때 |
+|---|---|
+| `_cine_update(time, delta, snap)` | 평가마다 한 번 |
+| `_cine_begin()` / `_cine_end()` | 세션의 시작 / 끝 |
+| `_cine_capture() -> Variant` / `_cine_restore(state)` | 시작 때 출력(본 자세 등)을 담고, 끝날 때와 미리보기를 거둘 때 되돌린다 |
+| `_cine_order() -> int` | 세션 시작 때. 갱신 순서, 기본 150 |
+
+| 인자 | 뜻 |
+|---|---|
+| `time` | 바인딩이 속한 시퀀스의 시간 (서브시퀀스면 자식 시간) |
+| `delta` | `ctx.dt * absf(ctx.speed)`: 슬로우 모션을 따르고 항상 0 이상. 게이트에서 멈춰도 흐른다 (숨쉬기가 얼지 않는다). `snap`이면 0 |
+| `snap` | 참이면 평활 없이 목표값으로 바로 맞추고 내부 상태를 지운다 (D19) |
+
+`snap`이 참인 때: 세션의 첫 갱신, seek / skip / 루프 뒤의 첫 갱신, 서브시퀀스 구간에 새로 들어온 때, `ctx.damping_active()`가
+거짓인 때 (에디터에서 Simulate 가 꺼져 있으면 재생 중에도. 리그 댐핑과 같은 기준).
+
+**대상** (D18)
+
+- 바인딩된 노드만 (자식 바인딩, 스폰, 대역, `bind()` 포함). 바인딩되지 않은 자손은 부르지 않고 `_process`도 건드리지 않는다.
+- 트랙이 없거나 활성 구간이 없어도 부른다. 꺼진 바인딩 / 폴더와, 활성 구간 밖의 서브시퀀스에 속한 것은 부르지 않는다.
+- 노드가 트리 안에 있고 `_ready`가 끝난 뒤에만 부른다 (Spawn 트랙이 뺀 동안은 부르지 않는다). 다시 들어오면 첫 갱신은 `snap`.
+- 자식 시퀀스의 `loop` 회차 경계는 `snap`이 아니다 (리그 댐핑과 같다). 꺼졌다 켜진 바인딩의 첫 갱신은 `snap`이다.
+- 한 번도 갱신하지 않은 컴포넌트(재생되지 않은 서브시퀀스)는 끝날 때 되돌리거나 갱신하지 않는다. `_process`도 켜진 채로 둔다.
+- 어댑터가 있어도 노드에서 찾는다. 같은 노드가 여러 바인딩에 있으면 루트에 가까운 것 하나로 한 번만 부른다.
+
+**순서**
+
+컴포넌트는 평가 순서(4.2)의 한 자리를 차지한다. 기본 150 은 값과 애니메이션 뒤, 그 결과를 읽는 것들 앞이다.
+
+| order | 내용 |
+|---|---|
+| -200 ~ 100 | Transform, Property, Bone, Path, 프로젝트 트랙 (기본 0), Animation Player |
+| **150** | **컴포넌트**. 같은 값이면 부모 바인딩 먼저, 그다음 바인딩 순서 |
+| 200 | Attach |
+| 250 ~ 400 | 카메라 리그, 노이즈, 쉐이크, 컷 |
+| 1000 | Event |
+
+- 트랙과 order 가 같으면 트랙이 먼저다.
+- Attach 로 옮겨진 자리를 읽어야 하는 컴포넌트는 `_cine_order()`로 200 과 250 사이를 준다.
+- Event 가 부른 메서드의 효과는 다음 프레임의 갱신에 나타난다.
+
+**스켈레톤 갱신** (구현됨): Attach 와 리그가 이번 프레임의 본을 읽는 방법은 3.5 의 "본 위의 소켓". 컴포넌트가 다른 노드의 부착
+위치를 읽을 때도 `CineAttachTrack.refresh_bones(node)`를 먼저 부르거나 스켈레톤에 같은 알림을 보낸다.
+
+**세션**
+
+1. 시작: 바인딩 해석 -> 트랙 `capture` -> `_cine_capture()` -> `_cine_begin()` -> 첫 평가.
+2. 세션 동안 플레이어가 `_process` / `_physics_process`를 끄고 끝나면 원래 값으로 되돌린다 (두 번 갱신되는 것을 막는다).
+   첫 갱신 직전, 노드가 트리 안에 있을 때 끈다: 트리에 들어가기 전에 끄면 `_ready` 때 엔진이 다시 켠다 (4.5 / 4.7 확인).
+3. 끝: `_cine_restore()` -> 트랙 복구 (completion 대로) -> 되돌아온 값으로 `_cine_update(time, 0, true)` 한 번 ->
+   `_cine_end()` -> `_process` 복구. 마지막 갱신 덕분에 출력이 KEEP / RESTORE 를 따로 알지 않아도 입력을 따라간다.
+4. `abort()`는 마지막 갱신을 생략한다 (노드가 사라지는 중일 수 있다).
+5. 에디터가 상태를 거둘 때(`restore_all_captured()`: 저장, 닫기)는 `_cine_restore()`와 트랙 전부 복구만 한다. 씬이 시작 전과
+   같아야 하므로 마지막 갱신은 하지 않는다.
+
+세션을 닫는 중에 컴포넌트가 부른 `stop()` / `abort()`는 무시한다. 갱신 중에 부르면 세션이 끝나고 그 프레임의 나머지 갱신은 버린다.
+
+일시정지와 `HOLD`(7.3) 중에는 평가가 없으므로 컴포넌트도 멈춘다.
+
+**컴포넌트가 지킬 것**
+
+- `snap`이 참이면 결과는 `time`과 입력만의 함수다 (4.1). 랜덤은 시드 고정 (4.8).
+- 같은 인자로 두 번 불러도 결과가 같아야 한다. 지금 값에 더하는 방식(`rotation.y += yaw`)은 부를 때마다 쌓인다. 캡처한 기준이나
+  애니메이션이 이번 프레임에 쓴 값에서 계산한다. 애니메이션 구간이 없는 때도 생각해야 한다.
+- 출력을 트랙과 같은 속성에 쓰지 않는다.
+
+**에디터** (D20)
+
+`@tool`이 아닌 컴포넌트는 미리보기에서 건너뛴다 (`get_script().is_tool()`). 게임에서는 정상 동작한다. Check 가 알리는 것:
+
+| 수준 | 상황 |
+|---|---|
+| 경고 | 바인딩된 컴포넌트가 `@tool`이 아님 (미리보기에 나오지 않음) |
+| 경고 | `_cine_capture` / `_cine_restore` 중 하나라도 없음 (미리보기의 출력이 씬에 저장될 수 있음) |
+| 정보 | 바인딩된 노드의 자손에 `_cine_update`가 있는데 바인딩되지 않음 (시퀀서가 갱신하지 않음) |
+
+**트랙 핸들러와 고르기**
+
+| 쓰는 것 | 맞는 경우 |
+|---|---|
+| 컴포넌트 규약 | 값 몇 개로 움직이는 기능. 게임플레이에서도 같은 컴포넌트를 쓴다 |
+| `CineTrackHandler` (6.3) | 클립, 대사처럼 전용 키와 구간이 필요한 것 |
+| 어댑터 (6.2) | 고칠 수 없는 기존 객체를 감쌀 때 |
+
+**한계**
+
+- 다른 시각을 읽는 기능(`read_binding_at`: 컷의 lock_prev)은 컴포넌트를 부르지 않는다. 컴포넌트가 움직인 결과는 반영되지 않는다.
+- 두 `CinePlayer`가 같은 컴포넌트를 동시에 쥐면 먼저 시작한 쪽만 부르고 경고한다.
+
+**구현과 시험** (`test_components.gd`, 데모: `demo/character/gaze.gd`를 `build_duet()`이 쓴다)
+
+1. `CineEvaluator`에 컴포넌트 목록과 호출, `CinePlayer`의 세션 처리.
+2. Check, 플러그인 README / MANUAL.
+3. 데모: 캐릭터의 시선 컴포넌트.
+
+- 같은 시각을 seek / 재생 / 두 번 평가한 결과가 같다 (`snap` 기준).
+- `snap`이 참이 되는 조건마다 하나씩, `delta` (슬로우 모션, 게이트).
+- 순서: Property 다음, Attach 앞. `_cine_order()`. 소켓이 같은 프레임에 맞다.
+- 복구: KEEP / RESTORE, `stop()` / `abort()`, 스폰된 컴포넌트, `_process` 원래 값.
+- 미리보기 뒤 저장한 씬에 출력이 남지 않는다. `@tool`이 아닌 것은 건너뛴다 (headless 에디터 프로브).
+
 ## 7. CinePlayer
 
 ```gdscript
@@ -604,7 +824,8 @@ signal cut(camera_binding_id: StringName)   # camera cut changed (HUD, audio lis
 ### 7.1 skip
 
 1. 모든 게이트를 연다.
-2. 현재 시각부터 끝까지의 Event 중 `on_skip` 플래그가 있는 것만 시간 순서로 발동.
+2. 현재 시각부터 끝까지의 Event 중 `on_skip` 플래그가 있는 것만 시간 순서로 발동. 자식 시퀀스는 재생했으면 지나갔을 키만, 반복이면 회차마다
+   낸다 (5장 `_scope_steps`).
 3. 끝 시각으로 seek 해 평가 1회 (끝 상태가 정확히 나온다. 순수 평가 덕분).
 4. 게임플레이 블렌드 아웃은 생략하거나 짧게 (`skip_blend`, 기본 0).
 5. `finished`.
@@ -613,6 +834,125 @@ signal cut(camera_binding_id: StringName)   # camera cut changed (HUD, audio lis
 
 재생 도중 게임을 끝내거나 씬을 전환할 때 부른다. 이벤트 없이 즉시 중단, restore 트랙 복구, 스포너블 해제,
 `output_camera` 손 뗌. `CinePlayer`가 트리에서 나갈 때(`_exit_tree`)도 자동으로 수행한다.
+
+### 7.3 끝 동작, 역재생, 양방향 게이트 (2026-12-28)
+
+카메라 컷이 없는 시퀀스(문, 장치, 배경 연출)를 위한 재생 제어. 시험은 `tests/unit/test_end_modes.gd`, 예는 `demo/world/door_world.tscn`.
+
+```gdscript
+# CineSequence
+enum EndMode { FINISH, HOLD, LOOP, PINGPONG }
+@export var end_mode: EndMode = EndMode.FINISH
+# CineMarker
+@export var pass_condition: Dictionary = {}  # CineCondition form (4.9)
+# CinePlayer
+@export var end_mode                         # USE_SEQUENCE (-1, default) or one of EndMode
+func play_reverse(from := -1.0) -> Signal    # -1: the current position, the end without a session
+func reverse() -> void                       # turns the direction of the running playback
+func is_reversed() -> bool
+func is_holding_end() -> bool
+signal looped                                # a new pass starts (LOOP, PINGPONG)
+```
+
+```gdscript
+player.play()                  # opens the door (HOLD)
+player.play_reverse()          # closes it from where it is
+```
+
+**끝 동작**
+
+"끝"은 진행 방향의 끝이다: 정방향은 길이 (`play_range`면 뒤 마커), 역방향은 0 (`play_range`면 앞 마커).
+
+| `end_mode` | 끝에 닿으면 | `finished` |
+|---|---|---|
+| `FINISH` | 세션을 닫는다 (지금 동작) | 닫을 때 |
+| `HOLD` | 끝 상태로 멈추고 세션을 유지한다 | 닿을 때. 그 뒤의 `stop()` / `abort()`는 다시 내지 않는다 |
+| `LOOP` | 반대쪽 끝으로 가서 같은 방향으로 계속한다. 넘친 시간은 다음 회차로 넘긴다 | `stop()` / `skip()` / `abort()` 때 |
+| `PINGPONG` | 방향을 바꾼다. 갔다가 돌아오는 것이 한 회차 | `LOOP`와 같음 |
+
+- `HOLD`가 필요한 이유: 세션을 닫으면 시작 전 상태(`ctx.pre`)와 스폰한 노드가 사라진다. 닫은 뒤의 `play_reverse()`는 새
+  세션이라 끝난 상태를 기준으로 잡으므로, `pre`를 쓰는 트랙은 원래 자리로 돌아가지 않을 수 있다.
+- `HOLD` 중에는 매 프레임 평가하지 않는다 (소리와 햅틱도 멈춤). 노이즈가 계속 움직이거나 움직이는 origin 을 따라가야 하면
+  끝에 닫힌 게이트를 둔다. 카메라 컷이 있으면 `stop()`까지 출력 카메라를 놓지 않는다.
+- restore 와 스포너블 해제는 회차마다가 아니라 세션을 닫을 때 한 번.
+- `LOOP`에서 반대쪽 끝으로 갈 때는 불연속이므로 `seeked`를 알린다. `PINGPONG`의 방향 전환은 연속이라 알리지 않는다.
+- `skip()`은 진행 방향의 끝으로 간다. `HOLD`면 거기서 유지하고, 나머지는 세션을 닫는다 (반복도 끝난다).
+- 다음은 `end_mode`를 무시하고 `FINISH`로 재생한다: 에디터 미리보기(자체 Loop 버튼이 있음), `cine_tools`의 녹화와 골든
+  비교(끝나지 않으면 멈춘다). 서브시퀀스의 자식은 지금처럼 구간의 `loop`를 따른다.
+- 기본값이 `FINISH`이므로 이전 파일은 변환이 필요 없다.
+- `looped`는 회차의 끝 상태가 보이는 동안(다음 회차로 가기 전에) 낸다. 여기서 `stop()`하면 끝 상태로 남는다.
+- 길이(또는 `play_range`)가 0 이면 `LOOP` / `PINGPONG`도 `FINISH`처럼 끝난다. 한 `advance()`에서 건너뛰는 횟수는 32번까지고
+  남은 시간은 버린다.
+- `HOLD` 중의 `pause()` / `resume()`은 아무것도 하지 않는다. `seek()`는 유지를 풀고 멈춘 세션으로 만든다.
+- 부르자마자 끝나는 재생(이미 닫힌 문의 `play_reverse()`)은 `finished`를 프레임 끝에 낸다. 바로 내면 `await`가 놓친다.
+
+**방향**
+
+- 방향은 플레이어의 상태(+1 / -1)이고 `play_rate`는 크기로만 쓴다. 지금은 음수 `play_rate`가 0 아래로 계속 내려가고 끝나지
+  않는다: 음수는 0 으로 자르고 경고한다.
+- 시간 진행: `to = from + direction * dt * play_rate * time_scale_at(from)`. `ctx.dt`와 `ctx.wall`은 항상 양수.
+  `ctx.speed`에는 방향의 부호가 들어간다. `ctx.direction`을 새로 둔다 (게이트에서 멈추면 `prev_time == time`이라 두 값으로는
+  방향을 알 수 없다).
+- 세션이 있을 때 `play_reverse()`는 세션을 그대로 쓴다. `reload()`는 방향을 유지한다.
+
+| 대상 | 역방향 |
+|---|---|
+| Transform, Property, 컷 등 시간의 함수인 트랙 | 바꿀 것 없음 |
+| Event 키 | `reverse` 플래그가 있는 키만 (지금과 같음). 한 프레임에 여러 개면 시간의 역순으로 낸다 (지금은 정순) |
+| 역방향 `skip()` | `on_skip`과 `reverse`가 모두 있는 키만, 시간의 역순 |
+| 서브시퀀스 구간의 양 끝 | 구간을 벗어나는 프레임에도 자식의 남은 Event 키를 낸다. 정방향도 같다 (5장 `_scope_steps`) |
+| Repeater | 계속 발동. `local_t`가 줄어든다 |
+| Audio, Haptic 키 | 내지 않는다 (지금과 같음). Haptic 채널의 세기는 낸다 |
+| 리그 댐핑 | 계속 동작. 지나온 과정에 따른 값이라 정방향과 같지 않다 |
+| 반복하는 서브시퀀스 | 회차마다 자식의 끝에서 0 까지 (5장 `_scope_steps`) |
+
+- 양 끝의 키: 한 방향의 진행이 끝에서 시작하면 그 끝에 있는 키도 포함한다 (`play()`의 `time - _EPS`와 대칭).
+  중간에서 `reverse()`하면 현재 시각의 키는 다시 내지 않는다.
+
+**양방향 게이트**
+
+게이트는 방향과 상관없이 동작한다. 멈출지는 방향이 아니라 **이미 열렸거나 조건을 만족했는지**로 정한다.
+
+| 상황 | 동작 |
+|---|---|
+| 이 회차에 `open_gate()`로 열림 | 양방향 모두 통과 |
+| `pass_condition`이 맞음 | `open_gate()` 없이 통과. `gate_reached`를 내지 않는다. 기다리는 중에 맞게 되어도 풀린다 |
+| 둘 다 아님 | 멈추고 `gate_reached` |
+| 기다리는 중에 방향을 바꿈 | 온 쪽으로는 나간다 (닿은 방향을 기억한다). 없으면 같은 시각에서 다시 걸려 갇힌다 |
+
+- 빈 `pass_condition`은 "조건 없음"이다. `CineCondition.passes()`는 빈 조건에 true 를 주므로 `is_empty()`를 먼저 본다.
+- `pass_condition`은 `every_frame` 값과 상관없이 매번 플래그를 읽는다 (한 번만 읽으면 기다리는 중에 풀릴 수 없다).
+  `CineCondition.flags_of()`가 마커의 플래그도 모으게 한다.
+- 연 기록(`ctx.gates_open`)은 새 회차에서 지운다: `play()`, `LOOP`의 다음 회차, `PINGPONG`이 출발점으로 돌아왔을 때.
+  세션을 유지한 `play_reverse()` / `reverse()`와 `PINGPONG`의 돌아오는 길은 지우지 않으므로 갈 때 연 게이트를 지나간다.
+- 세션 없이 `play_reverse()`하면 연 기록이 없어 조건이 맞지 않는 게이트마다 멈춘다. 그대로 지나가야 하면 `HOLD`나
+  `pass_condition`을 쓴다.
+- 멈추는 곳은 진행 방향에서 나가는 쪽 끝이다:
+
+| 종류 | 정방향 | 역방향 |
+|---|---|---|
+| `gate` | `time` | `time` |
+| `loop_gate` | `time`에서 `loop_from`으로 | `loop_from`에서 `time`으로 |
+| `hold_until_done` | 구간의 끝 | 구간의 시작 |
+
+- 4.6 의 "게이트 시각에 시작하는 구간" 규칙은 역방향에서 "게이트 시각에 끝나는 구간은 아직 들어가지 않은 것"이 된다.
+- 한 프레임에 게이트가 여럿이면 진행 방향에서 가장 먼저 만나는 것에서 멈춘다.
+- `loop_gate`는 구간 안으로 들어온 쪽으로는 언제나 나간다: 한 바퀴 돌기 전에 방향을 바꿔도 갇히지 않는다.
+- 구현: `advance()`는 `dt`를 다리(leg)로 나눠 쓴다. 다음 게이트나 끝까지 평가하고(`_next_stop`), 거기서 시간이 건너뛰거나
+  돌면 남은 `dt`로 이어 간다. 이벤트 처리기가 재생을 바꾸면(`stop`, `reverse`, `seek`...) 그 프레임의 나머지는 버린다.
+
+**에디터**: 게이트 마커의 인스펙터 `pass_condition` (`"a, !b"`), 툴바 fps 메뉴의 "At the End", View > Condition Flags 에
+게이트의 플래그도 나온다. `recorder.record_player()`는 기록하는 동안 플레이어의 `end_mode`를 `FINISH`로 바꾼다.
+
+**시험**
+
+- 같은 시각에서 seek, 정방향, 역방향의 결과가 같다 (댐핑과 노이즈의 `held_time`은 제외).
+- `end_mode` x 방향마다 `finished` / `looped` 횟수, 긴 `dt`, 길이 0.
+- 게이트: 연 뒤 되돌리기, 닫힌 채 방향 전환, 기다리는 중에 조건이 맞음, 회차마다 다시 닫힘, 세 종류의 역방향.
+- `HOLD` 뒤 되돌리면 `pre`와 스폰한 노드가 그대로다.
+
+이번 범위 밖: 게임 카메라에 흔들림만 더하기 (지금 `CineImpulse`는 컷이 있을 때만 화면에 보인다), 반복 횟수 지정, 에디터의 역재생
+(J / K / L).
 
 ## 8. CineBuilder (코드로 시퀀스 만들기)
 

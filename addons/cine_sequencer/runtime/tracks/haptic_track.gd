@@ -48,17 +48,26 @@ static func request_of(item: Dictionary) -> Dictionary:
 			"ms": int(item.get("ms", 100))}
 
 
-func evaluate(t: float, active: Array, _target: Object, ctx: CineContext) -> void:
+func evaluate(t: float, active: Array, target: Object, ctx: CineContext) -> void:
+	rumble(active, ctx)
+	fire_keys(t, target, ctx)
+
+
+## The level of the active sections.
+func rumble(active: Array, ctx: CineContext) -> void:
 	if has_channel(active, &"weak"):
 		ctx.haptic_weak += clampf(mix(active, &"weak", 0.0), 0.0, 1.0)
 	if has_channel(active, &"strong"):
 		ctx.haptic_strong += clampf(mix(active, &"strong", 0.0), 0.0, 1.0)
+
+
+## The pulses between ctx.prev_time and t. In a subsequence the evaluator calls it once for every piece of
+## the child's time a step passed.
+func fire_keys(t: float, _target: Object, ctx: CineContext) -> void:
 	if ctx.mode != CineContext.Mode.PLAY or ctx.in_editor or t <= ctx.prev_time:
 		return
 	var fired: Array = []
-	for s in sections:
-		if s == null:
-			continue
+	for s in live_sections(ctx):
 		for item in s.items:
 			var st := CineEventTrack.item_time(s, item)
 			if not is_nan(st) and ctx.prev_time < st and st <= t:
